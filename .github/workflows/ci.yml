@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Compile all Python files (fail on warnings)
+        run: |
+          python3 -W error -c '
+          import pathlib, py_compile
+          files = sorted(pathlib.Path(".").rglob("*.py"))
+          assert files, "No Python files found"
+          for f in files:
+              py_compile.compile(str(f), doraise=True)
+          print(f"Compiled {len(files)} Python files cleanly.")
+          '
+
+      - name: Verify zero-dependency core & CLI imports
+        run: |
+          python3 -c '
+          from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, prefixes, ssh_askpass, ssh_telemetry, sys_info, themes
+          from cli import terminal_box, terminal_prefs, terminal_props, terminal_theme, terminal_views
+          print("All core and CLI modules imported cleanly.")
+          '
+
+      - name: Verify executable permissions
+        run: |
+          for f in boinc_watch.py boinc_gtk.py core/ssh_askpass.py install.sh; do
+            test -x "$f" || { echo "Missing +x permission on $f"; exit 1; }
+          done
+
