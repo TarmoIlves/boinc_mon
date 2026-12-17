@@ -1,0 +1,176 @@
+from core.themes import APP_HEX_PALETTE, PRESET_THEMES, get_project_hex, resolve_theme
+
+def clear_box(box):
+    child = box.get_first_child()
+    while child is not None:
+        nxt = child.get_next_sibling()
+        box.remove(child)
+        child = nxt
+
+def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
+    return f"""
+    window, dialog, .background {{
+        background-color: {bg_hex};
+        color: #f0f4f8;
+    }}
+    headerbar {{
+        background-color: shade({bg_hex}, 0.85);
+        background-image: none;
+        color: #ffffff;
+        border-bottom: 1px solid alpha({accent_hex}, 0.25);
+        box-shadow: none;
+    }}
+    button {{
+        background-color: shade({bg_hex}, 1.18);
+        background-image: none;
+        color: #f0f4f8;
+        border: 1px solid alpha({accent_hex}, 0.3);
+        box-shadow: none;
+    }}
+    button:hover {{
+        background-color: shade({bg_hex}, 1.38);
+        border-color: {accent_hex};
+    }}
+    button.suggested-action {{
+        background-color: alpha({accent_hex}, 0.25);
+        color: {accent_hex};
+        border-color: {accent_hex};
+        font-weight: bold;
+    }}
+    button.suggested-action:hover {{
+        background-color: alpha({accent_hex}, 0.38);
+    }}
+    /* Dropdown menus & popovers (single clean frame, no double box) */
+    popover {{
+        background-color: transparent;
+        background-image: none;
+        border: none;
+        box-shadow: none;
+        padding: 0;
+    }}
+    popover > contents {{
+        background-color: shade({bg_hex}, 0.92);
+        background-image: none;
+        color: #f0f4f8;
+        border: 1px solid alpha({accent_hex}, 0.45);
+        border-radius: 6px;
+        padding: 4px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    }}
+    popover scrolledwindow, popover viewport, popover listview {{
+        background-color: transparent;
+        background-image: none;
+        border: none;
+    }}
+    popover listview row {{
+        background-color: transparent;
+        color: #f0f4f8;
+        border-radius: 4px;
+        padding: 4px 8px;
+    }}
+    popover listview row:hover, popover listview row:selected {{
+        background-color: alpha({accent_hex}, 0.22);
+        color: {accent_hex};
+    }}
+    /* Settings Notebook tabs & inputs */
+    notebook > header {{
+        background-color: shade({bg_hex}, 0.88);
+        border-bottom: 1px solid alpha({accent_hex}, 0.25);
+    }}
+    notebook > header tab {{
+        background-color: transparent;
+        color: #8fa6bf;
+        padding: 6px 14px;
+    }}
+    notebook > header tab:checked {{
+        color: {accent_hex};
+        border-bottom: 2px solid {accent_hex};
+        font-weight: bold;
+    }}
+    notebook > stack {{
+        background-color: {bg_hex};
+    }}
+    entry, spinbutton, spinbutton text {{
+        background-color: shade({bg_hex}, 0.82);
+        color: #f0f4f8;
+        border: 1px solid alpha({accent_hex}, 0.32);
+        caret-color: {accent_hex};
+    }}
+    entry:focus, spinbutton:focus-within {{
+        border-color: {accent_hex};
+    }}
+    stackswitcher button {{
+        background-color: shade({bg_hex}, 1.1);
+        background-image: none;
+        color: #cbd5e1;
+        border: 1px solid alpha({accent_hex}, 0.25);
+    }}
+    stackswitcher button:checked {{
+        background-color: alpha({accent_hex}, 0.22);
+        color: {accent_hex};
+        font-weight: bold;
+    }}
+    .card-box {{
+        background-color: shade({bg_hex}, 1.18);
+        border: 1px solid alpha({accent_hex}, 0.28);
+        border-radius: 8px;
+        padding: 10px 14px;
+    }}
+    .section-title {{
+        color: {accent_hex};
+        font-weight: bold;
+        font-size: 13px;
+    }}
+    .muted {{
+        color: #8fa6bf;
+    }}
+    .accent {{
+        color: {accent_hex};
+        font-weight: bold;
+    }}
+    .status-ok {{
+        color: #4ade80;
+        font-weight: bold;
+    }}
+    .status-warn {{
+        color: #facc15;
+        font-weight: bold;
+    }}
+    .status-err {{
+        color: #f87171;
+        font-weight: bold;
+    }}
+    .mini-btn {{
+        padding: 2px 7px;
+        min-height: 22px;
+        background-color: shade({bg_hex}, 1.25);
+        background-image: none;
+        border: 1px solid alpha({accent_hex}, 0.3);
+    }}
+    progressbar trough {{
+        min-height: 10px;
+        border-radius: 5px;
+        background-color: shade({bg_hex}, 0.7);
+    }}
+    progressbar progress {{
+        min-height: 10px;
+        border-radius: 5px;
+        background-color: {accent_hex};
+    }}
+    progressbar.prog-low progress {{
+        background-color: #f87171;
+    }}
+    progressbar.prog-mid progress {{
+        background-color: #facc15;
+    }}
+    progressbar.prog-high progress {{
+        background-color: #4ade80;
+    }}
+    textview.log-view, textview.log-view text {{
+        background-color: shade({bg_hex}, 0.88);
+        color: #e2e8f0;
+        font-family: monospace;
+        font-size: 12px;
+    }}
+    """
+

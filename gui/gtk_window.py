@@ -1,0 +1,404 @@
+import threading
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from core import boinc_actions, boinc_rpc, config_manager, ssh_telemetry, sys_info
+from gui.gtk_prefs import ComputingPrefsDialog
+from gui.gtk_props import HostPropertiesDialog, TaskPropertiesDialog
+from gui.gtk_projects import ProjectsPanel
+from gui.gtk_settings import SettingsDialog
+from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
+from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
+from gui.gtk_theme import build_css, resolve_theme
+
+class BoincMonitorWindow(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="BOINC Monitor")
+        self.cfg = config_manager.load_config()
+        if self.cfg.get("remember_window_size", False):
+            w = max(800, int(self.cfg.get("window_width", 1320)))
+            h = max(550, int(self.cfg.get("window_height", 800)))
+            self.set_default_size(w, h)
+            if self.cfg.get("window_maximized", False):
+                self.maximize()
+        else:
+            self.set_default_size(1320, 800)
+        self.connect("close-request", self._on_close_request)
+        self.data_dir = boinc_rpc.find_data_dir()
+        self.host_idx = 0
+        self._fetching = False
+        self._pending_refresh = False
+        self._syncing_modes = False
+        self._timer_id = None
+        self._prompted_ssh_hosts = set()
+
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            settings.set_property("gtk-application-prefer-dark-theme", True)
+
+        self.css_provider = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+        self._apply_theme()
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+        header = Gtk.HeaderBar()
+        self.set_titlebar(header)
+
+        left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        lbl_title = Gtk.Label(label="⚡ BOINC MONITOR")
+        lbl_title.add_css_class("accent")
+        self.lbl_stats = Gtk.Label(label="Loading...")
+        left_box.append(lbl_title)
+        left_box.append(self.lbl_stats)
+        header.pack_start(left_box)
+
+        right_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        self.dd_cpu_mode = Gtk.DropDown.new_from_strings(["CPU: Auto", "CPU: Always", "CPU: Never"])
+        self.dd_cpu_mode.connect("notify::selected", self._on_cpu_mode_changed)
+        self.dd_gpu_mode = Gtk.DropDown.new_from_strings(["GPU: Auto", "GPU: Always", "GPU: Never"])
+        self.dd_gpu_mode.connect("notify::selected", self._on_gpu_mode_changed)
+        self.dd_net_mode = Gtk.DropDown.new_from_strings(["Net: Auto", "Net: Always", "Net: Never"])
+        self.dd_net_mode.connect("notify::selected", self._on_net_mode_changed)
+
+        btn_net = Gtk.Button(label="↻")
+        btn_net.set_tooltip_text("Retry Network Communications Now")
+        btn_net.connect("clicked", lambda b: self._run_action(boinc_actions.network_available, btn=b))
+
+        btn_bench = Gtk.Button(label="⏱")
+        btn_bench.set_tooltip_text("Run CPU Benchmarks")
+        btn_bench.connect("clicked", lambda b: self._run_action(boinc_actions.run_benchmarks, btn=b))
+
+        btn_cc_cfg = Gtk.Button(label="📄")
+        btn_cc_cfg.set_tooltip_text("Reload cc_config.xml")
+        btn_cc_cfg.connect("clicked", lambda b: self._run_action(boinc_actions.read_cc_config, btn=b))
+
+        self.btn_prev = Gtk.Button(label="◀")
+        self.btn_prev.connect("clicked", lambda *_: self._switch_host(-1))
+        self.lbl_host = Gtk.Label(label="Localhost")
+        self.lbl_host.add_css_class("accent")
+        self.lbl_host.set_margin_start(6)
+        self.lbl_host.set_margin_end(6)
+        self.btn_next = Gtk.Button(label="▶")
+        self.btn_next.connect("clicked", lambda *_: self._switch_host(1))
+
+        btn_host_info = Gtk.Button(label="ℹ Host")
+        btn_host_info.set_tooltip_text("Host Specs & BOINC Benchmarks")
+        btn_host_info.connect("clicked", self._open_host_info)
+
+        btn_comp_prefs = Gtk.Button(label="⚡ Prefs")
+        btn_comp_prefs.set_tooltip_text("Computing Preferences (CPU / RAM / Disk / Network)")
+        btn_comp_prefs.connect("clicked", self._open_computing_prefs)
+
+        btn_settings = Gtk.Button(label="⚙")
+        btn_settings.set_tooltip_text("App Preferences")
+        btn_settings.connect("clicked", self._open_settings)
+
+        for w in (self.dd_cpu_mode, self.dd_gpu_mode, self.dd_net_mode, btn_net, btn_bench, btn_cc_cfg, btn_host_info, btn_comp_prefs, self.btn_prev, self.lbl_host, self.btn_next, btn_settings):
+            right_box.append(w)
+        header.pack_end(right_box)
+
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        main_box.set_margin_top(12)
+        main_box.set_margin_bottom(12)
+        main_box.set_margin_start(12)
+        main_box.set_margin_end(12)
+        self.set_child(main_box)
+
+        self.projects_panel = ProjectsPanel(
+            self._on_project_action,
+            self._on_attach_project,
+            lambda: self.cfg,
+        )
+        main_box.append(self.projects_panel)
+
+        tasks_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, vexpand=True)
+        tasks_card.add_css_class("card-box")
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
+        self.stack.connect("notify::visible-child-name", lambda *_: self._poll_async())
+        tasks_card.append(Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START))
+
+        self.running_panel = RunningTasksPanel(self._on_task_action)
+        self.stack.add_titled(self.running_panel, "running", "Running Tasks")
+
+        self.all_tasks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sc_all = Gtk.ScrolledWindow(vexpand=True)
+        sc_all.set_child(self.all_tasks_box)
+        self.stack.add_titled(sc_all, "all", "All Tasks")
+
+        self.transfers_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sc_xfer = Gtk.ScrolledWindow(vexpand=True)
+        sc_xfer.set_child(self.transfers_box)
+        self.stack.add_titled(sc_xfer, "transfers", "File Transfers")
+
+        tasks_card.append(self.stack)
+        main_box.append(tasks_card)
+
+        self.telemetry_panel = TelemetryPanel(on_ssh_unlock=self._prompt_ssh_secret)
+        main_box.append(self.telemetry_panel)
+
+        self.log_panel = EventLogPanel()
+        main_box.append(self.log_panel)
+
+        sys_info.get_cpu_usage()
+        self._poll_async()
+        self._restart_timer()
+
+    def _on_close_request(self, *_):
+        if self.cfg.get("remember_window_size", False):
+            is_max = self.is_maximized()
+            self.cfg["window_maximized"] = is_max
+            if not is_max:
+                w, h = self.get_default_size()
+                if w > 0 and h > 0:
+                    self.cfg["window_width"] = w
+                    self.cfg["window_height"] = h
+            config_manager.save_config(self.cfg)
+        return False
+
+    def _reset_panels(self):
+        self.projects_panel.reset()
+        self.running_panel.reset()
+        self.telemetry_panel.reset()
+        self.log_panel.reset()
+
+    def _active_host(self):
+        hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
+        self.host_idx = self.host_idx % len(hosts)
+        return hosts[self.host_idx], len(hosts)
+
+    def _apply_theme(self):
+        th = resolve_theme(self.cfg)
+        self.css_provider.load_from_data(build_css(th["bg_hex"], th["accent_hex"]).encode("utf-8"))
+
+    def _restart_timer(self):
+        if self._timer_id is not None:
+            GLib.source_remove(self._timer_id)
+        interval = max(1, int(self.cfg.get("refresh_seconds", 2)))
+        self._timer_id = GLib.timeout_add_seconds(interval, self._poll_async)
+
+    def _on_key_pressed(self, _ctrl, keyval, _keycode, _state):
+        if keyval == Gdk.KEY_Left:
+            self._switch_host(-1)
+            return True
+        if keyval == Gdk.KEY_Right:
+            self._switch_host(1)
+            return True
+        return False
+
+    def _switch_host(self, delta):
+        hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
+        if len(hosts) > 1:
+            self.host_idx = (self.host_idx + delta) % len(hosts)
+            self._prompted_ssh_hosts.clear()
+            self._reset_panels()
+            self._poll_async()
+
+    def _open_host_info(self, *_):
+        active, _ = self._active_host()
+        HostPropertiesDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _open_computing_prefs(self, *_):
+        active, _ = self._active_host()
+        ComputingPrefsDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _open_settings(self, *_):
+        SettingsDialog(self, self.cfg, self._on_settings_saved).present()
+
+    def _on_settings_saved(self, new_cfg):
+        self.cfg = new_cfg
+        self._prompted_ssh_hosts.clear()
+        self._apply_theme()
+        self._restart_timer()
+        self._reset_panels()
+        self._poll_async()
+
+    def _prompt_ssh_secret(self, host_cfg):
+        host = host_cfg.get("host") or ""
+        user = host_cfg.get("ssh_user") or ""
+        port = int(host_cfg.get("ssh_port") or 22)
+        target = f"{user}@{host}" if user else host
+        dlg = Gtk.Window(title="SSH Authentication", transient_for=self, modal=True, default_width=400)
+        dlg.set_titlebar(Gtk.HeaderBar())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        dlg.set_child(box)
+        entry = Gtk.Entry(placeholder_text="Password or key passphrase", visibility=False, hexpand=True)
+        chk_show = Gtk.CheckButton(label="Show")
+        chk_show.connect("toggled", lambda b: entry.set_visibility(b.get_active()))
+        in_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        in_row.append(entry)
+        in_row.append(chk_show)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        b_cancel, b_ok = Gtk.Button(label="Cancel"), Gtk.Button(label="Connect")
+        b_ok.add_css_class("suggested-action")
+        dlg.set_default_widget(b_ok)
+        def submit(*_):
+            sec = entry.get_text()
+            dlg.close()
+            if sec:
+                ssh_telemetry.set_session_secret(host, user, port, sec)
+                self._poll_async()
+        b_cancel.connect("clicked", lambda *_: dlg.close())
+        b_ok.connect("clicked", submit)
+        entry.connect("activate", submit)
+        row.append(b_cancel); row.append(b_ok)
+        box.append(Gtk.Label(label=f"Enter SSH password or key passphrase for {target}:", wrap=True, xalign=0))
+        box.append(in_row); box.append(row)
+        dlg.present()
+        entry.grab_focus()
+
+    def _run_action(self, fn, *args, btn=None):
+        if btn is not None:
+            btn.set_sensitive(False)
+        active, _ = self._active_host()
+        h_addr, h_pass = active.get("host"), active.get("passwd")
+
+        def worker():
+            ok, msg = fn(*args, cwd=self.data_dir, host=h_addr, passwd=h_pass)
+            GLib.idle_add(self._on_action_done, ok, msg, btn)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_action_done(self, ok, msg, btn=None):
+        if btn is not None and btn.get_parent() is not None:
+            btn.set_sensitive(True)
+        if not ok:
+            self.lbl_stats.set_text(f"Action failed: {msg}")
+            self.lbl_stats.add_css_class("status-err")
+        elif self._fetching:
+            self._pending_refresh = True
+        else:
+            self._poll_async()
+        return False
+
+    def _on_cpu_mode_changed(self, *_):
+        if not self._syncing_modes:
+            modes = ["auto", "always", "never"]
+            self._run_action(boinc_actions.set_run_mode, modes[self.dd_cpu_mode.get_selected()])
+
+    def _on_gpu_mode_changed(self, *_):
+        if not self._syncing_modes:
+            modes = ["auto", "always", "never"]
+            self._run_action(boinc_actions.set_gpu_mode, modes[self.dd_gpu_mode.get_selected()])
+
+    def _on_net_mode_changed(self, *_):
+        if not self._syncing_modes:
+            modes = ["auto", "always", "never"]
+            self._run_action(boinc_actions.set_network_mode, modes[self.dd_net_mode.get_selected()])
+
+    def _on_project_action(self, proj, action, btn=None):
+        self._run_action(boinc_actions.project_action, proj["url"], action, btn=btn)
+
+    def _on_attach_project(self, url, key):
+        self._run_action(boinc_actions.attach_project, url, key)
+
+    def _on_task_action(self, task, action):
+        if action == "properties":
+            TaskPropertiesDialog(self, task).present()
+            return
+        self._run_action(boinc_actions.task_action, task["project_url"], task["name"], action)
+
+    def _on_retry_transfer(self, ft):
+        self._run_action(boinc_actions.retry_transfer, ft["project_url"], ft["name"])
+
+    def _poll_async(self):
+        if self._fetching:
+            return True
+        self._fetching = True
+
+        active, host_count = self._active_host()
+        h_addr, h_pass = active.get("host"), active.get("passwd")
+        boinc_rpc.set_rpc_timeout(self.cfg.get("rpc_timeout_seconds", 4.0))
+        custom_pfx = self.cfg.get("custom_prefixes")
+        msg_limit = max(int(self.cfg.get("message_count", 6)), 60)
+        visible_tab = self.stack.get_visible_child_name() or "running"
+
+        def worker():
+            all_tasks, err = boinc_rpc.get_all_tasks(
+                cwd=self.data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
+            )
+            projects = boinc_rpc.get_projects(cwd=self.data_dir, host=h_addr, passwd=h_pass) if not err else []
+            cc_status = (
+                boinc_rpc.get_cc_status(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+                if not err
+                else {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
+            )
+            transfers = (
+                boinc_rpc.get_file_transfers(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+                if (not err and visible_tab == "transfers")
+                else []
+            )
+            messages = (
+                boinc_rpc.get_messages(cwd=self.data_dir, host=h_addr, passwd=h_pass, limit=msg_limit)
+                if not err
+                else []
+            )
+            hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
+            GLib.idle_add(
+                self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, err
+            )
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, err):
+        self._fetching = False
+        if self._pending_refresh:
+            self._pending_refresh = False
+            GLib.idle_add(self._poll_async)
+
+        prefix = f"[{self.host_idx + 1}/{host_count}] " if host_count > 1 else ""
+        self.lbl_host.set_text(f"{prefix}{active['name']}")
+        self.btn_prev.set_sensitive(host_count > 1)
+        self.btn_next.set_sensitive(host_count > 1)
+
+        if err:
+            self.lbl_stats.set_text(err)
+            self.lbl_stats.add_css_class("status-err")
+            return False
+
+        self.lbl_stats.remove_css_class("status-err")
+        running = [t for t in all_tasks if t["state_key"] == "running"]
+        queued = [t for t in all_tasks if t["state_key"] == "queued"]
+        self.lbl_stats.set_markup(
+            f'<span foreground="#4ade80" weight="bold">● {len(running)} Running</span>   '
+            f'<span foreground="#facc15" weight="bold">◷ {len(queued)} Queued</span>'
+        )
+
+        mode_order = ["auto", "always", "never"]
+        self._syncing_modes = True
+        self.dd_cpu_mode.set_selected(mode_order.index(cc_status["cpu_mode"]))
+        self.dd_gpu_mode.set_selected(mode_order.index(cc_status["gpu_mode"]))
+        self.dd_net_mode.set_selected(mode_order.index(cc_status.get("network_mode", "auto")))
+        self._syncing_modes = False
+
+        self.projects_panel.update(projects)
+
+        if visible_tab == "running":
+            self.running_panel.update(running)
+        elif visible_tab == "all":
+            populate_tasks_grid(self.all_tasks_box, all_tasks or [], self._on_task_action)
+        elif visible_tab == "transfers":
+            populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer)
+
+        self.telemetry_panel.update(hw, active)
+        if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":
+            h_key = (active.get("host"), active.get("ssh_user"), active.get("ssh_port", 22))
+            if h_key not in self._prompted_ssh_hosts:
+                self._prompted_ssh_hosts.add(h_key)
+                self._prompt_ssh_secret(active)
+        self.log_panel.update(messages)
+        return False
+

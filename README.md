@@ -1,0 +1,71 @@
+# ⚡ BOINC Monitor (`boinc_mon`)
+
+A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS over SSH), featuring both a **GTK 4 desktop GUI** (`boinc_gtk.py`) and an interactive **Terminal UI** (`boinc_watch.py`).
+
+## Features
+
+- **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core.
+- **Multi-Host Management**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys).
+- **Remote OS Hardware Telemetry (SSH)**: Monitors CPU load, RAM usage, CPU/GPU temperatures, VRAM, and GPU power draw on remote Linux and macOS hosts via `ControlMaster` SSH multiplexing. Supports SSH keys, passphrase-protected keys, and standard SSH passwords (`SSH_ASKPASS`).
+- **Full Project & Task Control**:
+  - Attach projects from the official BOINC directory or saved account keys, detach, update, suspend/resume, and toggle *No New Tasks*.
+  - Suspend, resume, or abort individual tasks; retry deferred file transfers.
+  - Inspect detailed **Host**, **Project**, and **Task Properties** (checkpoint CPU time, slot directory, scheduler backoff timers, Whetstone/Dhrystone benchmarks).
+- **Live Computing Preferences**: Edit and apply `global_prefs_override.xml` (CPU %, CPU time %, RAM limits, disk limits, bandwidth caps, work buffer) locally or remotely via BOINC GUI RPC.
+- **Activity Controls & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`), run CPU benchmarks, reload `cc_config.xml`, and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
+
+## Requirements
+
+- **Python 3.9+** (standard library only — zero `pip` packages required)
+- **BOINC Client** (`boinccmd` in `PATH`)
+- **OpenSSH Client** (`ssh`, optional — required only for remote host hardware telemetry)
+- **GTK 4 Python bindings** (required only for `boinc_gtk.py`):
+  - **Debian / Ubuntu**: `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 boinc-client`
+  - **Fedora**: `sudo dnf install python3-gobject gtk4 boinc-client`
+  - **Arch Linux**: `sudo pacman -S python-gobject gtk4 boinc`
+
+## Quick Start
+
+```bash
+git clone https://github.com<YOUR_USERNAME>/boinc_mon.git
+cd boinc_mon
+
+# Run Terminal UI
+./boinc_watch.py
+
+# Run GTK 4 Desktop UI
+./boinc_gtk.py
+
+# Optional: install ~/.local/bin symlinks & desktop menu entry
+./install.sh
+```
+
+## Terminal UI (`boinc_watch.py`) Shortcuts
+
+| Key / Mouse | Action |
+| :--- | :--- |
+| `◀` / `▶` or `h` / `l` | Switch active host |
+| `1` / `2` / `3` or `Tab` | Switch tab (*Running*, *All Tasks*, *Transfers*) |
+| `↑` / `↓` or `j` / `k` or Click | Select task or file transfer row |
+| `Space` | Suspend / Resume selected task (or Retry selected transfer) |
+| `x` / `Delete` | Abort selected task (with confirmation) |
+| `Enter` / `v` | View selected task properties |
+| `c` / `g` / `n` | Cycle CPU / GPU / Network mode (`Auto` / `Always` / `Never`) |
+| `a` / `d` / `U` / `P` | Attach project / Detach project / Update all / Project properties |
+| `p` / `i` / `b` / `R` | Computing Preferences / Host Info / Run Benchmarks / Reload `cc_config.xml` |
+| `s` / `t` / `q` | Enter SSH password or passphrase / Cycle theme / Quit |
+
+## Configuration & Permissions
+
+Configuration is stored automatically in `~/.config/boinc-watch/config.json`.
+
+- **Local BOINC RPC**: On Linux, add your user to the `boinc` group so `boinc_mon` can read `gui_rpc_auth.cfg` automatically without needing root:
+  ```bash
+  sudo usermod -aG boinc "\$USER"
+  ```
+- **Remote BOINC Nodes**: Enable remote GUI RPC on the target machine (`--allow_remote_gui_rpc` or `remote_hosts.cfg` + `gui_rpc_auth.cfg`) and add the host in **Preferences (`⚙`) → Hosts** (or `config.json`).
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.
+

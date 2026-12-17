@@ -1,0 +1,147 @@
+import shutil
+import os
+import re
+import select
+import sys
+import time
+from cli.terminal_theme import (
+    BOLD,
+    GRAY,
+    GREEN,
+    PARTIAL_BLOCKS,
+    RED,
+    RESET,
+    YELLOW,
+    visible_width,
+)
+
+MIN_BOX_WIDTH = 76
+
+def get_target_box_width():
+    cols = shutil.get_terminal_size((120, 36)).columns
+    return max(76, cols - 4)
+MOUSE_SGR_RE = re.compile(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
+
+# Clickable regions updated on each render: list of (row_min, row_max, col_start, col_end, action_str)
+_hitboxes = []
+
+def set_hitboxes(boxes):
+    global _hitboxes
+    _hitboxes = boxes
+
+def paint_bg(text, bg):
+    return f"{bg}{text.replace(RESET, RESET + bg)}{RESET}"
+
+def truncate(text, max_len):
+    return text if len(text) <= max_len else text[: max_len - 3] + "..."
+
+def make_progress_bar(frac, width=22):
+    try:
+        frac = max(0.0, min(1.0, float(frac)))
+    except (ValueError, TypeError):
+        return f"{GRAY}{'─' * width}   N/A{RESET}"
+
+    pct = frac * 100
+    bar_color = RED if pct < 25 else (YELLOW if pct < 75 else GREEN)
+
+    total_eighths = int(round(frac * width * 8))
+    full = total_eighths // 8
+    rem = total_eighths % 8
+
+    filled = "█" * full
+    partial = PARTIAL_BLOCKS[rem] if full < width else ""
+    empty = "─" * (width - full - (1 if partial else 0))
+
+    return f"{bar_color}{filled}{partial}{GRAY}{empty}{RESET} {BOLD}{bar_color}{pct:5.1f}%{RESET}"
+
+def render_box(items, bg_ansi, min_width=MIN_BOX_WIDTH):
+    content_widths = [visible_width(line) for line in items if line is not None]
+    inner_width = max([min_width] + content_widths)
+
+    lines = [paint_bg(f"{GRAY}╭{'─' * (inner_width + 2)}╮{RESET}", bg_ansi)]
+    for item in items:
+        if item is None:
+            lines.append(paint_bg(f"{GRAY}├{'─' * (inner_width + 2)}┤{RESET}", bg_ansi))
+        else:
+            pad = max(0, inner_width - visible_width(item))
+            lines.append(paint_bg(f"{GRAY}│{RESET} {item}{' ' * pad} {GRAY}│{RESET}", bg_ansi))
+    lines.append(paint_bg(f"{GRAY}╰{'─' * (inner_width + 2)}╯{RESET}", bg_ansi))
+    return "\n".join(lines)
+
+def read_input(timeout):
+    if not sys.stdin.isatty():
+        time.sleep(timeout)
+        return None
+
+    rlist, _, _ = select.select([sys.stdin], [], [], timeout)
+    if not rlist:
+        return None
+
+    data = os.read(sys.stdin.fileno(), 64)
+
+    m = MOUSE_SGR_RE.search(data)
+    if m:
+        btn = int(m.group(1))
+        col = int(m.group(2))
+        row = int(m.group(3))
+        action = m.group(4)
+        if btn == 0 and action == b"M":
+            for r_min, r_max, c_min, c_max, act in _hitboxes:
+                if r_min <= row <= r_max and c_min <= col <= c_max:
+                    return act
+        return None
+
+    if data in (b"\x03", b"q", b"Q"):
+        return "QUIT"
+    if data in (b"\x1b[D", b"\x1bOD", b"h", b"H"):
+        return "PREV_HOST"
+    if data in (b"\x1b[C", b"\x1bOC", b"l", b"L"):
+        return "NEXT_HOST"
+    if data in (b"\x1b[A", b"\x1bOA", b"k", b"K"):
+        return "ROW_UP"
+    if data in (b"\x1b[B", b"\x1bOB", b"j", b"J"):
+        return "ROW_DOWN"
+    if data == b" ":
+        return "ROW_TOGGLE"
+    if data in (b"\r", b"\n", b"v", b"V"):
+        return "ROW_PROPS"
+    if data in (b"i", b"I"):
+        return "HOST_PROPS"
+    if data in (b"x", b"X", b"\x1b[3~"):
+        return "ROW_ABORT"
+    if data == b"\t":
+        return "NEXT_TAB"
+    if data == b"1":
+        return "TAB_0"
+    if data == b"2":
+        return "TAB_1"
+    if data == b"3":
+        return "TAB_2"
+    if data in (b"u", b"U"):
+        return "UPDATE_ALL"
+    if data in (b"u", b"U"):
+        return "UPDATE_ALL"
+    if data in (b"c", b"C"):
+        return "CYCLE_CPU"
+    if data in (b"g", b"G"):
+        return "CYCLE_GPU"
+    if data in (b"a", b"A"):
+        return "ATTACH_PROJECT"
+    if data in (b"d", b"D"):
+        return "DETACH_PROJECT"
+    if data in (b"t", b"T"):
+        return "CYCLE_THEME"
+    if data in (b"s", b"S"):
+        return "SSH_AUTH"
+    if data == b"p":
+        return "COMPUTING_PREFS"
+    if data == b"P":
+        return "PROJ_PROPS"
+    if data in (b"n", b"N"):
+        return "CYCLE_NET"
+    if data in (b"b", b"B"):
+        return "RUN_BENCH"
+    if data == b"R":
+        return "READ_CC_CFG"
+    return None
+

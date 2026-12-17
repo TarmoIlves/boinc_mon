@@ -1,0 +1,158 @@
+import threading
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import GLib, Gtk
+from core import boinc_actions, boinc_rpc
+
+def _make_prop_grid(rows):
+    grid = Gtk.Grid(column_spacing=16, row_spacing=8)
+    for idx, (k, v) in enumerate(rows):
+        lbl_k = Gtk.Label(label=f"{k}:", xalign=0)
+        lbl_k.add_css_class("muted")
+        lbl_v = Gtk.Label(label=str(v), xalign=0, hexpand=True, selectable=True, wrap=True)
+        grid.attach(lbl_k, 0, idx, 1, 1)
+        grid.attach(lbl_v, 1, idx, 1, 1)
+    return grid
+
+class TaskPropertiesDialog(Gtk.Window):
+    def __init__(self, parent, task):
+        super().__init__(title="Task Properties", transient_for=parent, modal=True, default_width=520)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        self.set_child(box)
+
+        unckpt_sec = max(0.0, task.get("cpu_sec", 0.0) - task.get("ckpt_sec", 0.0))
+        rows = [
+            ("Application", f"{task.get('app', 'Unknown')} (v{task.get('ver_num', 'N/A')})"),
+            ("Task Name", task.get("name", "")),
+            ("Workunit Name", task.get("wu_name", "")),
+            ("Project URL", task.get("project_url", "")),
+            ("State", f"{task.get('state_label', '')} ({task.get('fraction', 0.0) * 100:.2f}%)"),
+            ("Elapsed Time", task.get("elapsed", "0:00:00")),
+            ("CPU Time", task.get("cpu", "0:00:00")),
+            ("Checkpoint CPU Time", f"{task.get('checkpoint', '0:00:00')} (uncheckpointed: {boinc_rpc.fmt_seconds(unckpt_sec)})"),
+            ("Remaining Time", task.get("remaining", "0:00:00")),
+            ("Report Deadline", task.get("deadline", "N/A")),
+            ("Slot / PID", f"Slot {task.get('slot', '-')}  |  PID {task.get('pid', '-')}"),
+            ("Memory (RSS / Swap)", f"{task.get('wss_mb', 0.0):.1f} MB  /  {task.get('swap_mb', 0.0):.1f} MB"),
+        ]
+        box.append(_make_prop_grid(rows))
+
+        btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
+        btn_close.connect("clicked", lambda *_: self.close())
+        box.append(btn_close)
+
+class ProjectPropertiesDialog(Gtk.Window):
+    def __init__(self, parent, proj):
+        super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=500)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        self.set_child(box)
+
+        rows = [
+            ("Project Name", proj.get("name", "")),
+            ("Master URL", proj.get("url", "")),
+            ("Account / User", proj.get("user_name", "N/A")),
+            ("Team", proj.get("team_name", "None")),
+            ("Resource Share", proj.get("resource_share", "100")),
+            ("Status", proj.get("status_label", "Active")),
+            ("Account Manager", "Yes" if proj.get("acct_mgr") else "No"),
+            ("User Credit / RAC", f"{proj.get('user_credit', '0.0')}  (RAC: {proj.get('rac', '0.0')})"),
+            ("Host Credit / RAC", f"{proj.get('host_credit', '0.0')}  (RAC: {proj.get('host_rac', '0.0')})"),
+            ("Disk Usage", proj.get("disk_mb", "0.0 MB")),
+            ("Tasks (Succeeded / Failed)", f"{proj.get('jobs_ok', '0')}  /  {proj.get('jobs_err', '0')}"),
+            ("Scheduler RPC Status", proj.get("backoff", "Ready")),
+        ]
+        box.append(_make_prop_grid(rows))
+
+        btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
+        btn_close.connect("clicked", lambda *_: self.close())
+        box.append(btn_close)
+
+class HostPropertiesDialog(Gtk.Window):
+    def __init__(self, parent, active_host, data_dir, on_action_done):
+        title = f"Host Properties — {active_host.get('name', 'Host')}"
+        super().__init__(title=title, transient_for=parent, modal=True, default_width=520)
+        self.set_titlebar(Gtk.HeaderBar())
+        self.active_host = active_host
+        self.data_dir = data_dir
+        self.on_action_done = on_action_done
+
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(self.box, f"set_margin_{m}")(16)
+        self.set_child(self.box)
+
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.content.append(Gtk.Label(label="Loading BOINC host info...", xalign=0))
+        self.box.append(self.content)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_bench = Gtk.Button(label="⏱ Run CPU Benchmarks")
+        self.btn_bench.connect("clicked", self._run_bench)
+        spacer = Gtk.Box(hexpand=True)
+        btn_close = Gtk.Button(label="Close")
+        btn_close.connect("clicked", lambda *_: self.close())
+        for w in (self.btn_bench, spacer, btn_close):
+            bar.append(w)
+        self.box.append(bar)
+
+        self._load_async()
+
+    def _load_async(self):
+        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+
+        def worker():
+            info, err = boinc_rpc.get_host_info(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+            GLib.idle_add(self._on_loaded, info, err)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_loaded(self, info, err):
+        child = self.content.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            self.content.remove(child)
+            child = nxt
+
+        if err or not info:
+            lbl = Gtk.Label(label=f"Error fetching host info: {err}", xalign=0, wrap=True)
+            lbl.add_css_class("status-err")
+            self.content.append(lbl)
+            return False
+
+        rows = [
+            ("Hostname / Domain", info["domain"]),
+            ("Operating System", f"{info['os_name']} ({info['os_version']})"),
+            ("CPU Model", f"{info['cpu_vendor']} {info['cpu_model']}"),
+            ("Logical CPUs", info["ncpus"]),
+            ("Floating Point (Whetstone)", info["fp_mips"]),
+            ("Integer (Dhrystone)", info["int_mips"]),
+            ("Total RAM / Swap", f"{info['ram_gb']}  /  {info['swap_gb']}"),
+            ("BOINC Disk Space", info["disk_gb"]),
+        ]
+        self.content.append(_make_prop_grid(rows))
+        return False
+
+    def _run_bench(self, *_):
+        self.btn_bench.set_sensitive(False)
+        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+
+        def worker():
+            ok, msg = boinc_actions.run_benchmarks(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+            GLib.idle_add(self._on_bench_done, ok, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_bench_done(self, ok, msg):
+        self.on_action_done(ok, msg)
+        self.close()
+        return False
+

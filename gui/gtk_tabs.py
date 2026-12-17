@@ -1,0 +1,231 @@
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import GLib, Gtk
+from gui.gtk_theme import clear_box, get_project_hex
+
+class RunningTasksPanel(Gtk.ScrolledWindow):
+    def __init__(self, on_task_action):
+        super().__init__(vexpand=True)
+        self.on_task_action = on_task_action
+        self._widgets = {}
+        self._grid = None
+
+        self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.set_child(self.container)
+
+    def reset(self):
+        self._widgets.clear()
+        self._grid = None
+
+    def update(self, running):
+        if not running:
+            self.reset()
+            clear_box(self.container)
+            self.container.append(Gtk.Label(label="No tasks currently executing.", xalign=0))
+            return
+
+        keys = [t["name"] for t in running]
+        if self._grid is None or list(self._widgets.keys()) != keys:
+            self._widgets.clear()
+            clear_box(self.container)
+            grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+            headers = [
+                ("APPLICATION", 0, False),
+                ("TASK NAME", 0, True),
+                ("PROGRESS", 0.5, False),
+                ("ELAPSED", 1, False),
+                ("CPU TIME", 1, False),
+                ("REMAINING", 1, False),
+                ("ACTIONS", 0.5, False),
+            ]
+            for col_idx, (title, align, expand) in enumerate(headers):
+                h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
+                h_lbl.add_css_class("muted")
+                grid.attach(h_lbl, col_idx, 0, 1, 1)
+            grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+
+            for idx, t in enumerate(running):
+                r_idx = idx + 2
+                tname = t["name"]
+                app_hex = get_project_hex(t["app"])
+                safe_app = GLib.markup_escape_text(t["app"])
+                lbl_app = Gtk.Label(xalign=0)
+                lbl_app.set_markup(f'<span foreground="{app_hex}" weight="bold">{safe_app}</span>')
+
+                lbl_name = Gtk.Label(label=tname, xalign=0, hexpand=True, ellipsize=3)
+                pbar = Gtk.ProgressBar(show_text=True)
+                pbar.set_size_request(200, -1)
+
+                lbl_el = Gtk.Label(xalign=1)
+                lbl_cpu = Gtk.Label(xalign=1)
+                lbl_cpu.add_css_class("muted")
+                lbl_rem = Gtk.Label(xalign=1)
+                lbl_rem.add_css_class("accent")
+
+                act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                btn_info = Gtk.Button(label="ℹ")
+                btn_info.add_css_class("mini-btn")
+                btn_info.set_tooltip_text("Task Properties")
+                btn_info.connect("clicked", lambda *_, k=tname: self.on_task_action(self._widgets[k]["data"], "properties"))
+                btn_sus = Gtk.Button(label="⏸")
+                btn_sus.add_css_class("mini-btn")
+                btn_sus.connect("clicked", lambda *_, k=tname: self.on_task_action(self._widgets[k]["data"], "suspend"))
+                btn_ab = Gtk.Button(label="✕")
+                btn_ab.add_css_class("mini-btn")
+                btn_ab.connect("clicked", lambda *_, k=tname: self.on_task_action(self._widgets[k]["data"], "abort"))
+                act_box.append(btn_info)
+                act_box.append(btn_sus)
+                act_box.append(btn_ab)
+
+                grid.attach(lbl_app, 0, r_idx, 1, 1)
+                grid.attach(lbl_name, 1, r_idx, 1, 1)
+                grid.attach(pbar, 2, r_idx, 1, 1)
+                grid.attach(lbl_el, 3, r_idx, 1, 1)
+                grid.attach(lbl_cpu, 4, r_idx, 1, 1)
+                grid.attach(lbl_rem, 5, r_idx, 1, 1)
+                grid.attach(act_box, 6, r_idx, 1, 1)
+
+                self._widgets[tname] = {
+                    "data": t,
+                    "pbar": pbar,
+                    "el": lbl_el,
+                    "cpu": lbl_cpu,
+                    "rem": lbl_rem,
+                }
+
+            self._grid = grid
+            self.container.append(grid)
+
+        for t in running:
+            w = self._widgets[t["name"]]
+            w["data"] = t
+            w["pbar"].set_fraction(t["fraction"])
+            pct = t["fraction"] * 100
+            for cls in ("prog-low", "prog-mid", "prog-high"):
+                w["pbar"].remove_css_class(cls)
+            w["pbar"].add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
+            w["el"].set_text(t["elapsed"])
+            w["cpu"].set_text(t["cpu"])
+            w["rem"].set_text(t["remaining"])
+
+def populate_tasks_grid(container, tasks, on_task_action):
+    clear_box(container)
+    if not tasks:
+        container.append(Gtk.Label(label="No tasks in queue.", xalign=0))
+        return
+
+    grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+    headers = [
+        ("APPLICATION", 0, False),
+        ("TASK NAME", 0, True),
+        ("STATE", 0, False),
+        ("PROGRESS", 0.5, False),
+        ("REMAINING", 1, False),
+        ("ACTIONS", 0.5, False),
+    ]
+    for col_idx, (title, align, expand) in enumerate(headers):
+        h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
+        h_lbl.add_css_class("muted")
+        grid.attach(h_lbl, col_idx, 0, 1, 1)
+
+    grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+
+    for idx, t in enumerate(tasks):
+        r_idx = idx + 2
+        app_hex = get_project_hex(t["app"])
+        safe_app = GLib.markup_escape_text(t["app"])
+        lbl_app = Gtk.Label(xalign=0)
+        lbl_app.set_markup(f'<span foreground="{app_hex}" weight="bold">{safe_app}</span>')
+
+        lbl_name = Gtk.Label(label=t["name"], xalign=0, hexpand=True, ellipsize=3)
+
+        lbl_st = Gtk.Label(label=t["state_label"], xalign=0)
+        lbl_st.add_css_class("status-ok" if t["state_key"] == "running" else ("status-err" if t["state_key"] == "error" else "status-warn"))
+
+        pbar = Gtk.ProgressBar(fraction=t["fraction"], show_text=True)
+        pbar.set_size_request(200, -1)
+        pct = t["fraction"] * 100
+        pbar.add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
+
+        lbl_rem = Gtk.Label(label=t["remaining"], xalign=1)
+        lbl_rem.add_css_class("accent")
+
+        act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        btn_info = Gtk.Button(label="ℹ")
+        btn_info.add_css_class("mini-btn")
+        btn_info.set_tooltip_text("Task Properties")
+        btn_info.connect("clicked", lambda *_, task=t: on_task_action(task, "properties"))
+
+        toggle_act = "resume" if t["suspended"] else "suspend"
+        btn_toggle = Gtk.Button(label="▶" if t["suspended"] else "⏸")
+        btn_toggle.add_css_class("mini-btn")
+        btn_toggle.connect("clicked", lambda *_, task=t, act=toggle_act: on_task_action(task, act))
+
+        btn_abort = Gtk.Button(label="✕")
+        btn_abort.add_css_class("mini-btn")
+        btn_abort.connect("clicked", lambda *_, task=t: on_task_action(task, "abort"))
+
+        act_box.append(btn_info)
+        act_box.append(btn_toggle)
+        act_box.append(btn_abort)
+
+        grid.attach(lbl_app, 0, r_idx, 1, 1)
+        grid.attach(lbl_name, 1, r_idx, 1, 1)
+        grid.attach(lbl_st, 2, r_idx, 1, 1)
+        grid.attach(pbar, 3, r_idx, 1, 1)
+        grid.attach(lbl_rem, 4, r_idx, 1, 1)
+        grid.attach(act_box, 5, r_idx, 1, 1)
+
+    container.append(grid)
+
+def populate_transfers_grid(container, transfers, on_retry_transfer):
+    clear_box(container)
+    if not transfers:
+        container.append(Gtk.Label(label="No active or pending file transfers.", xalign=0))
+        return
+
+    grid = Gtk.Grid(column_spacing=16, row_spacing=6)
+    headers = [
+        ("DIRECTION", 0, False),
+        ("FILE NAME", 0, True),
+        ("SIZE", 1, False),
+        ("PROGRESS", 0.5, False),
+        ("STATUS", 0, False),
+        ("ACTION", 0.5, False),
+    ]
+    for col_idx, (title, align, expand) in enumerate(headers):
+        h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
+        h_lbl.add_css_class("muted")
+        grid.attach(h_lbl, col_idx, 0, 1, 1)
+
+    grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+
+    for idx, ft in enumerate(transfers):
+        r_idx = idx + 2
+        lbl_dir = Gtk.Label(label=ft["direction"], xalign=0)
+        lbl_dir.add_css_class("accent")
+
+        lbl_name = Gtk.Label(label=ft["name"], xalign=0, hexpand=True, ellipsize=3)
+        lbl_size = Gtk.Label(label=f"{ft['size_mb']:.1f} MB", xalign=1)
+        lbl_size.add_css_class("muted")
+
+        pbar = Gtk.ProgressBar(fraction=ft["fraction"], show_text=True)
+        pbar.set_size_request(180, -1)
+
+        lbl_st = Gtk.Label(label=ft["status"], xalign=0)
+        lbl_st.add_css_class("status-warn")
+
+        btn_retry = Gtk.Button(label="↻ Retry")
+        btn_retry.add_css_class("mini-btn")
+        btn_retry.connect("clicked", lambda *_, item=ft: on_retry_transfer(item))
+
+        grid.attach(lbl_dir, 0, r_idx, 1, 1)
+        grid.attach(lbl_name, 1, r_idx, 1, 1)
+        grid.attach(lbl_size, 2, r_idx, 1, 1)
+        grid.attach(pbar, 3, r_idx, 1, 1)
+        grid.attach(lbl_st, 4, r_idx, 1, 1)
+        grid.attach(btn_retry, 5, r_idx, 1, 1)
+
+    container.append(grid)
+

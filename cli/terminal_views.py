@@ -1,0 +1,320 @@
+import shutil
+from cli.terminal_box import (
+    get_target_box_width,
+    make_progress_bar,
+    render_box,
+    set_hitboxes,
+    truncate,
+)
+from cli.terminal_theme import (
+    BLUE,
+    BOLD,
+    CYAN,
+    GRAY,
+    GREEN,
+    ICON_GPU,
+    ICON_PROJECT,
+    ICON_QUEUED,
+    ICON_RUNNING,
+    ICON_SYS,
+    ICON_TITLE,
+    MAGENTA,
+    RED,
+    RESET,
+    WHITE,
+    YELLOW,
+    get_app_color,
+    hex_to_ansi_bg,
+    hex_to_ansi_fg,
+    resolve_theme,
+    visible_width,
+)
+
+TABS = ["1: Running", "2: All Tasks", "3: Transfers"]
+
+def _pad_ansi(colored_str, target_width):
+    pad = max(0, target_width - visible_width(colored_str))
+    return colored_str + (" " * pad)
+
+def format_hardware_lines(hw, active_host):
+    err = hw.get("ssh_error") if isinstance(hw, dict) else "SSH telemetry disabled"
+    if hw is None or err:
+        reason = "Authentication required (press 's' to enter SSH password/passphrase)" if err == "auth_required" else err
+        return [
+            f"{BOLD}{CYAN}◈ REMOTE HOST{RESET}   "
+            f"{WHITE}Address:{RESET} {CYAN}{active_host.get('host')}{RESET}   "
+            f"{GRAY}│{RESET}   {YELLOW}{reason}{RESET}"
+        ]
+
+    COL_TAG = 10
+    COL_1 = 30
+    COL_2 = 46
+    COL_3 = 18
+    SEP = f" {GRAY}│{RESET} "
+
+    sys_tag = _pad_ansi(f"{BOLD}{BLUE}{ICON_SYS} SYS{RESET}", COL_TAG)
+    cpu_pct = hw["cpu_pct"]
+    if cpu_pct is not None:
+        c_bar = make_progress_bar(cpu_pct / 100.0, width=10)
+        col1 = _pad_ansi(f"{WHITE}CPU:{RESET}  {c_bar}", COL_1)
+    else:
+        col1 = _pad_ansi(f"{WHITE}CPU:{RESET}  {GRAY}sampling...{RESET}", COL_1)
+
+    mem_pct = hw["mem_pct"]
+    if mem_pct is not None:
+        m_bar = make_progress_bar(mem_pct / 100.0, width=10)
+        col2 = _pad_ansi(
+            f"{WHITE}MEM:{RESET}  {m_bar} {GRAY}({hw['mem_used_gb']:.1f}/{hw['mem_total_gb']:.1f}GB){RESET}",
+            COL_2,
+        )
+    else:
+        col2 = _pad_ansi(f"{WHITE}MEM:{RESET}  {GRAY}N/A{RESET}", COL_2)
+
+    temp_c = hw["cpu_temp"]
+    if temp_c is not None:
+        t_col = RED if temp_c >= 85 else (YELLOW if temp_c >= 70 else GREEN)
+        col3 = _pad_ansi(f"{WHITE}TEMP:{RESET} {BOLD}{t_col}{temp_c:5.1f}°C{RESET}", COL_3)
+    else:
+        col3 = _pad_ansi(f"{WHITE}TEMP:{RESET} {GRAY}N/A{RESET}", COL_3)
+
+    col4 = f"{WHITE}LOAD:{RESET} {GRAY}{hw['load_str']}{RESET}"
+    lines = [f"{sys_tag}{col1}{SEP}{col2}{SEP}{col3}{SEP}{col4}"]
+
+    for g in hw.get("gpus", []):
+        tag_col = GREEN if g["vendor"] == "NVIDIA" else MAGENTA
+        gpu_tag = _pad_ansi(f"{BOLD}{tag_col}{ICON_GPU} GPU{RESET}", COL_TAG)
+
+        if g["busy"] is not None:
+            g_bar = make_progress_bar(g["busy"] / 100.0, width=10)
+            g_col1 = _pad_ansi(f"{WHITE}LOAD:{RESET} {g_bar}", COL_1)
+        else:
+            g_col1 = _pad_ansi(f"{WHITE}LOAD:{RESET} {GRAY}N/A{RESET}", COL_1)
+
+        if g["vram_used_gb"] is not None and g["vram_total_gb"]:
+            v_pct = (g["vram_used_gb"] / g["vram_total_gb"]) * 100.0
+            v_bar = make_progress_bar(v_pct / 100.0, width=10)
+            g_col2 = _pad_ansi(
+                f"{WHITE}VRAM:{RESET} {v_bar} {GRAY}({g['vram_used_gb']:.1f}/{g['vram_total_gb']:.1f}GB){RESET}",
+                COL_2,
+            )
+        else:
+            g_col2 = _pad_ansi(f"{WHITE}VRAM:{RESET} {GRAY}N/A{RESET}", COL_2)
+
+        if g["temp"] is not None:
+            gt_col = RED if g["temp"] >= 90 else (YELLOW if g["temp"] >= 75 else GREEN)
+            g_col3 = _pad_ansi(f"{WHITE}TEMP:{RESET} {BOLD}{gt_col}{g['temp']:5.1f}°C{RESET}", COL_3)
+        else:
+            g_col3 = _pad_ansi(f"{WHITE}TEMP:{RESET} {GRAY}N/A{RESET}", COL_3)
+
+        if g["power_w"] is not None:
+            cap_txt = f"{GRAY}/{g['power_cap_w']:.0f}W{RESET}" if g["power_cap_w"] else ""
+            g_col4 = f"{WHITE}PWR:{RESET}  {BOLD}{CYAN}{g['power_w']:5.1f}W{RESET}{cap_txt}"
+        else:
+            g_col4 = f"{WHITE}PWR:{RESET}  {GRAY}N/A{RESET}"
+
+        lines.append(f"{gpu_tag}{g_col1}{SEP}{g_col2}{SEP}{g_col3}{SEP}{g_col4}")
+
+    return lines
+def _format_mode_badge(label, mode):
+    m = (mode or "auto").lower()
+    col = GREEN if m == "always" else (RED if m == "never" else CYAN)
+    return f"{GRAY}[{WHITE}{label}:{RESET} {BOLD}{col}{m.title()}{RESET}{GRAY}]{RESET}"
+
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0):
+    refresh_sec = cfg.get("refresh_seconds", 2)
+    th = resolve_theme(cfg)
+    target_w = get_target_box_width()
+    bg_ansi = hex_to_ansi_bg(th["bg_hex"])
+    accent = hex_to_ansi_fg(th["accent_hex"])
+
+    running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
+    queued_count = len([t for t in (all_tasks or []) if t["state_key"] == "queued"])
+
+    rows = []
+    hitboxes = []
+
+    title = f"{BOLD}{accent}{ICON_TITLE} BOINC MONITOR{RESET}"
+    stats = (
+        f"{GREEN}{ICON_RUNNING} {len(running_tasks)} Running{RESET}  "
+        f"{YELLOW}{ICON_QUEUED} {queued_count} Queued{RESET}  "
+        f"{GRAY}({refresh_sec}s){RESET}"
+    ) if all_tasks is not None else f"{GRAY}(◀/▶ Host | q Quit){RESET}"
+
+    if status_notice:
+        stats += f"  {BOLD}{CYAN}[{status_notice}]{RESET}"
+    left_header = f"{title}  {stats}"
+
+    cpu_badge = _format_mode_badge("CPU", cc_status.get("cpu_mode"))
+    gpu_badge = _format_mode_badge("GPU", cc_status.get("gpu_mode"))
+    net_badge = _format_mode_badge("Net", cc_status.get("network_mode"))
+    modes_str = f"{cpu_badge} {gpu_badge} {net_badge}  " if all_tasks is not None else ""
+
+    host_label = active_host["name"]
+    counter = f"{GRAY}[{host_idx + 1}/{host_count}]{RESET} " if host_count > 1 else ""
+    arrow_col = accent if host_count > 1 else GRAY
+    host_switcher = f"{counter}{BOLD}{arrow_col}◀{RESET} {BOLD}{WHITE}{host_label}{RESET} {BOLD}{arrow_col}▶{RESET}"
+    right_header = f"{modes_str}{host_switcher}"
+
+    rows.append("")
+    if all_tasks is not None:
+        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ s SSH │ t Theme │ 1-3 Tab │ U Upd │ q Quit"
+        rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
+    rows.append(None)
+
+    if error:
+        rows.append(f"{BOLD}{RED}{error}{RESET}")
+    else:
+        if projects:
+            w_name = max([len("PROJECT")] + [visible_width(f"{ICON_PROJECT} {p['name']}") for p in projects])
+            w_ucred = max([len("USER CREDIT")] + [len(p["user_credit"]) for p in projects])
+            w_hcred = max([len("HOST CREDIT")] + [len(p["host_credit"]) for p in projects])
+            w_rac = max([len("RAC")] + [len(p["rac"]) for p in projects])
+            w_stat = max([len("STATUS")] + [visible_width(f"{ICON_RUNNING} {p['status_label']}") for p in projects])
+
+            right_block_w = w_ucred + 4 + w_hcred + 4 + w_rac + 4 + w_stat
+            name_col_w = max(w_name, target_w - right_block_w)
+
+            rows.append(
+                f"{BOLD}{WHITE}{'PROJECT':<{name_col_w}}{'USER CREDIT':>{w_ucred}}    "
+                f"{'HOST CREDIT':>{w_hcred}}    {'RAC':>{w_rac}}    {'STATUS':<{w_stat}}{RESET}"
+            )
+            rows.append(None)
+
+            for p in projects:
+                p_color = get_app_color(p["name"])
+                st_color = RED if p["status_key"] == "suspended" else (YELLOW if p["status_key"] == "no_new_tasks" else GREEN)
+                name_raw = f"{ICON_PROJECT} {p['name']}"
+                name_pad = " " * (name_col_w - visible_width(name_raw))
+                stat_raw = f"{ICON_RUNNING} {p['status_label']}"
+                stat_pad = " " * (w_stat - visible_width(stat_raw))
+                rows.append(
+                    f"{BOLD}{p_color}{name_raw}{RESET}{name_pad}"
+                    f"{BOLD}{CYAN}{p['user_credit']:>{w_ucred}}{RESET}    "
+                    f"{WHITE}{p['host_credit']:>{w_hcred}}{RESET}    "
+                    f"{BOLD}{YELLOW}{p['rac']:>{w_rac}}{RESET}    "
+                    f"{st_color}{stat_raw}{RESET}{stat_pad}"
+                )
+            rows.append(None)
+
+        tab_row_num = len(rows) + 2
+        tab_parts = []
+        cursor_col = 3
+        for idx, t_label in enumerate(TABS):
+            if idx == active_tab:
+                styled = f"{BOLD}{accent}[ {t_label} ]{RESET}"
+            else:
+                styled = f"{GRAY}  {t_label}  {RESET}"
+            plain_w = len(t_label) + 4
+            tab_parts.append(styled)
+            hitboxes.append((tab_row_num, tab_row_num, cursor_col, cursor_col + plain_w - 1, f"TAB_{idx}"))
+            cursor_col += plain_w + 2
+
+        rows.append("  ".join(tab_parts))
+        rows.append(None)
+        if active_tab in (0, 1):
+            shown = running_tasks if active_tab == 0 else (all_tasks or [])
+            if not shown:
+                msg = "No tasks currently executing." if active_tab == 0 else "No tasks in queue."
+                rows.append(f"{YELLOW}{msg}{RESET}")
+            else:
+                if active_tab == 0:
+                    name_w = max(14, target_w - 91)
+                    rows.append(
+                        f"{BOLD}{WHITE}{'APPLICATION':<24} {'TASK NAME':<{name_w}} {'PROGRESS':<29} "
+                        f"{'ELAPSED':>11} {'CPU TIME':>11} {'REMAINING':>11}{RESET}"
+                    )
+                    rows.append(None)
+                    for r_i, t in enumerate(shown):
+                        sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 22):<23}{RESET}"
+                        name_col = f"{WHITE}{truncate(t['name'], name_w - 1):<{name_w}}{RESET}"
+                        bar = make_progress_bar(t["fraction"])
+                        r_num = len(rows) + 2
+                        hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+                        rows.append(
+                            f"{sel}{app_col} {name_col} {bar} "
+                            f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {CYAN}{t['remaining']:>11}{RESET}"
+                        )
+                else:
+                    all_name_w = max(16, target_w - 81)
+                    rows.append(
+                        f"{BOLD}{WHITE}{'APPLICATION':<21} {'TASK NAME':<{all_name_w}} {'STATE':<16} "
+                        f"{'PROGRESS':<29} {'REMAINING':>11}{RESET}"
+                    )
+                    rows.append(None)
+                    for r_i, t in enumerate(shown[:25]):
+                        sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 19):<20}{RESET}"
+                        name_col = f"{WHITE}{truncate(t['name'], all_name_w - 1):<{all_name_w}}{RESET}"
+                        st_col = GREEN if t["state_key"] == "running" else (RED if t["state_key"] == "error" else YELLOW)
+                        bar = make_progress_bar(t["fraction"])
+                        r_num = len(rows) + 2
+                        hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+                        rows.append(
+                            f"{sel}{app_col} {name_col} {st_col}{t['state_label']:<16}{RESET} "
+                            f"{bar} {CYAN}{t['remaining']:>11}{RESET}"
+                        )
+        elif active_tab == 2:
+            if not transfers:
+                rows.append(f"{GREEN}No active or pending file transfers.{RESET}")
+            else:
+                rows.append(
+                    f"{BOLD}{WHITE}{'DIRECTION':<11} {'FILE NAME':<56} {'SIZE':>10} {'PROGRESS':<29} {'STATUS'}{RESET}"
+                )
+                rows.append(None)
+                for r_i, ft in enumerate(transfers[:20]):
+                    sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                    bar = make_progress_bar(ft["fraction"])
+                    r_num = len(rows) + 2
+                    hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+                    rows.append(
+                        f"{sel}{CYAN}{ft['direction']:<10}{RESET} {WHITE}{truncate(ft['name'], 55):<56}{RESET} "
+                        f"{GRAY}{ft['size_mb']:>7.1f} MB{RESET} {bar} {YELLOW}{ft['status']}{RESET}"
+                    )
+
+    rows.append(None)
+    rows.extend(format_hardware_lines(hw, active_host))
+
+    if messages:
+        rows.append(None)
+        min_lines = max(1, int(cfg.get("message_count", 6)))
+        term_rows = shutil.get_terminal_size((140, 36)).lines
+        avail_msg_rows = max(min_lines, term_rows - len(rows) - 3)
+        shown_msgs = messages[-avail_msg_rows:]
+
+        box_w = max([target_w] + [visible_width(r) for r in rows if r is not None])
+        for m in shown_msgs:
+            p_color = get_app_color(m["project"])
+            body_color = RED if m["priority"] == "2" else (YELLOW if m["priority"] == "3" else WHITE)
+            proj_tag = truncate(m["project"], 20)
+            prefix = f"{GRAY}{m['time']}{RESET} {BOLD}{p_color}{proj_tag:<20}{RESET} {GRAY}│{RESET} "
+            avail = max(20, box_w - visible_width(prefix))
+            rows.append(f"{prefix}{body_color}{truncate(m['body'], avail)}{RESET}")
+
+    final_w = max(
+        [target_w, visible_width(left_header) + 3 + visible_width(right_header)]
+        + [visible_width(r) for r in rows if r is not None]
+    )
+    header_gap = max(2, final_w - visible_width(left_header) - visible_width(right_header))
+    rows[0] = f"{left_header}{' ' * header_gap}{right_header}"
+
+    right_origin = 2 + visible_width(left_header) + header_gap + 1
+    if modes_str:
+        cpu_w = visible_width(cpu_badge)
+        gpu_w = visible_width(gpu_badge)
+        net_w = visible_width(net_badge)
+        hitboxes.append((1, 3, right_origin, right_origin + cpu_w - 1, "CYCLE_CPU"))
+        gpu_start = right_origin + cpu_w + 1
+        hitboxes.append((1, 3, gpu_start, gpu_start + gpu_w - 1, "CYCLE_GPU"))
+        net_start = gpu_start + gpu_w + 1
+        hitboxes.append((1, 3, net_start, net_start + net_w - 1, "CYCLE_NET"))
+
+    switcher_start = right_origin + visible_width(modes_str) + visible_width(counter)
+    prev_col = switcher_start
+    next_col = switcher_start + 1 + 1 + visible_width(host_label) + 1
+    hitboxes.append((1, 3, prev_col - 1, prev_col + 1, "PREV_HOST"))
+    hitboxes.append((1, 3, next_col - 1, next_col + 1, "NEXT_HOST"))
+    set_hitboxes(hitboxes)
+
+    return render_box(rows, bg_ansi, min_width=final_w)
+

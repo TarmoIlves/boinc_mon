@@ -1,0 +1,23 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Temporary patch & backup files
+*.bak
+*.orig
+patch_*.py
+fix_*.py
+create_repo_files.py
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Never commit personal config or secrets
+config.json
+gui_rpc_auth.cfg

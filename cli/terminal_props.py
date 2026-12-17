@@ -1,0 +1,93 @@
+from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW
+from core import boinc_actions, boinc_rpc
+
+def show_task_properties(task):
+    unckpt_sec = max(0.0, task.get("cpu_sec", 0.0) - task.get("ckpt_sec", 0.0))
+    rows = [
+        ("Application", f"{task.get('app', 'Unknown')} (v{task.get('ver_num', 'N/A')})"),
+        ("Task Name", task.get("name", "")),
+        ("Workunit Name", task.get("wu_name", "")),
+        ("Project URL", task.get("project_url", "")),
+        ("State", f"{task.get('state_label', '')} ({task.get('fraction', 0.0) * 100:.2f}%)"),
+        ("Elapsed Time", task.get("elapsed", "0:00:00")),
+        ("CPU Time", task.get("cpu", "0:00:00")),
+        ("Checkpoint CPU Time", f"{task.get('checkpoint', '0:00:00')} (uncheckpointed: {boinc_rpc.fmt_seconds(unckpt_sec)})"),
+        ("Remaining Time", task.get("remaining", "0:00:00")),
+        ("Report Deadline", task.get("deadline", "N/A")),
+        ("Slot / PID", f"Slot {task.get('slot', '-')}  |  PID {task.get('pid', '-')}"),
+        ("Memory (RSS / Swap)", f"{task.get('wss_mb', 0.0):.1f} MB  /  {task.get('swap_mb', 0.0):.1f} MB"),
+    ]
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}ℹ TASK PROPERTIES{RESET}\n")
+    for k, v in rows:
+        print(f"  {GRAY}{k + ':':<24}{RESET} {WHITE}{v}{RESET}")
+    input(f"\n{CYAN}Press Enter to return...{RESET}")
+    return ""
+
+def prompt_project_properties(projects):
+    if not projects:
+        return "No projects attached"
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}ℹ PROJECT PROPERTIES{RESET}\n")
+    for idx, p in enumerate(projects, 1):
+        print(f"  {CYAN}[{idx}]{RESET} {WHITE}{p['name']}{RESET} ({GRAY}{p['status_label']}{RESET})")
+    choice = input(f"\n{WHITE}Select project #[1-{len(projects)}] (blank to cancel): {RESET}").strip()
+    if not choice or not choice.isdigit():
+        return ""
+    num = int(choice)
+    if not (1 <= num <= len(projects)):
+        return "Invalid selection"
+
+    proj = projects[num - 1]
+    rows = [
+        ("Project Name", proj.get("name", "")),
+        ("Master URL", proj.get("url", "")),
+        ("Account / User", proj.get("user_name", "N/A")),
+        ("Team", proj.get("team_name", "None")),
+        ("Resource Share", proj.get("resource_share", "100")),
+        ("Status", proj.get("status_label", "Active")),
+        ("Account Manager", "Yes" if proj.get("acct_mgr") else "No"),
+        ("User Credit / RAC", f"{proj.get('user_credit', '0.0')}  (RAC: {proj.get('rac', '0.0')})"),
+        ("Host Credit / RAC", f"{proj.get('host_credit', '0.0')}  (RAC: {proj.get('host_rac', '0.0')})"),
+        ("Disk Usage", proj.get("disk_mb", "0.0 MB")),
+        ("Tasks (Succeeded / Failed)", f"{proj.get('jobs_ok', '0')}  /  {proj.get('jobs_err', '0')}"),
+        ("Scheduler RPC Status", proj.get("backoff", "Ready")),
+    ]
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}ℹ PROJECT PROPERTIES — {proj.get('name', '')}{RESET}\n")
+    for k, v in rows:
+        print(f"  {GRAY}{k + ':':<28}{RESET} {WHITE}{v}{RESET}")
+    input(f"\n{CYAN}Press Enter to return...{RESET}")
+    return ""
+
+def show_host_properties(active_host, data_dir):
+    host_label = active_host.get("name") or active_host.get("host") or "Localhost"
+    h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
+    info, err = boinc_rpc.get_host_info(cwd=data_dir, host=h_addr, passwd=h_pass)
+
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}ℹ HOST PROPERTIES — {host_label}{RESET}\n")
+    if err or not info:
+        print(f"  {RED}Error fetching host info: {err}{RESET}")
+        input(f"\n{CYAN}Press Enter to return...{RESET}")
+        return ""
+
+    rows = [
+        ("Hostname / Domain", info["domain"]),
+        ("Operating System", f"{info['os_name']} ({info['os_version']})"),
+        ("CPU Model", f"{info['cpu_vendor']} {info['cpu_model']}"),
+        ("Logical CPUs", info["ncpus"]),
+        ("Floating Point (Whetstone)", info["fp_mips"]),
+        ("Integer (Dhrystone)", info["int_mips"]),
+        ("Total RAM / Swap", f"{info['ram_gb']}  /  {info['swap_gb']}"),
+        ("BOINC Disk Space", info["disk_gb"]),
+    ]
+    for k, v in rows:
+        print(f"  {GRAY}{k + ':':<28}{RESET} {WHITE}{v}{RESET}")
+
+    choice = input(f"\n{WHITE}Press {GREEN}[b]{WHITE} to run CPU benchmarks, or {CYAN}[Enter]{WHITE} to return: {RESET}").strip().lower()
+    if choice == "b":
+        ok, msg = boinc_actions.run_benchmarks(cwd=data_dir, host=h_addr, passwd=h_pass)
+        return "Running CPU benchmarks..." if ok else f"Err: {msg}"
+    return ""
+

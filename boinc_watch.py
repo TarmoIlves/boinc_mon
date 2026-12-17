@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+import getpass
+import sys
+import termios
+import time
+import tty
+from cli.terminal_box import read_input
+from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
+from cli.terminal_prefs import prompt_computing_prefs
+from cli.terminal_props import prompt_project_properties, show_host_properties, show_task_properties
+from cli.terminal_views import TABS, build_dashboard
+from core import boinc_actions, boinc_rpc, config_manager, ssh_telemetry, sys_info
+from core.prefixes import get_official_boinc_projects
+
+MODE_CYCLE = ["auto", "always", "never"]
+
+
+def _cycle_theme(cfg):
+    names = list(PRESET_THEMES.keys())
+    current = cfg.get("theme", {}).get("preset", "Xed Cobalt")
+    idx = names.index(current) if current in names else -1
+    nxt = names[(idx + 1) % len(names)]
+    cfg["theme"]["preset"] = nxt
+    cfg["theme"]["bg_hex"] = PRESET_THEMES[nxt]["bg_hex"]
+    cfg["theme"]["accent_hex"] = PRESET_THEMES[nxt]["accent_hex"]
+    config_manager.save_config(cfg)
+    return nxt
+
+def _next_mode(current):
+    cur = (current or "auto").lower()
+    idx = MODE_CYCLE.index(cur) if cur in MODE_CYCLE else 0
+    return MODE_CYCLE[(idx + 1) % len(MODE_CYCLE)]
+
+def _cooked_input(fd, old_settings, prompt_fn):
+    """Temporarily restore normal terminal input for interactive prompts."""
+    if old_settings is not None:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    sys.stdout.write("\033[?1006l\033[?1000l\033[?25h\033[2J\033[H")
+    sys.stdout.flush()
+    try:
+        return prompt_fn()
+    finally:
+        sys.stdout.write("\033[?25l\033[?1000h\033[?1006h")
+        sys.stdout.flush()
+        if fd is not None:
+            tty.setcbreak(fd)
+
+def _prompt_attach(cfg, data_dir, h_addr, h_pass):
+    print(f"{BOLD}{CYAN}⚡ ATTACH BOINC PROJECT{RESET}\n")
+    saved = cfg.get("saved_projects", [])
+    if saved:
+        print(f"{BOLD}{WHITE}Saved Project Keys:{RESET}")
+        for idx, s in enumerate(saved, 1):
+            print(f"  {CYAN}[{idx}]{RESET} {s['name']} ({GRAY}{s['url']}{RESET})")
+        print()
+
+    directory = get_official_boinc_projects()
+    if directory:
+        print(f"{BOLD}{WHITE}Official BOINC Directory (or paste any custom URL):{RESET}")
+        cols = 3
+        for idx, p in enumerate(directory, 1):
+            entry = f"{GRAY}{idx:>2}.{RESET} {p['name'][:28]:<28}"
+            print(entry, end="\n" if idx % cols == 0 else "  ")
+        if len(directory) % cols != 0:
+            print()
+        print()
+
+    choice = input(f"{WHITE}Enter saved #[1-{len(saved)}], directory #[1-{len(directory)}], or full URL (blank to cancel): {RESET}").strip()
+    if not choice:
+        return "Cancelled"
+
+    url = ""
+    key = ""
+    proj_name = ""
+
+    if choice.isdigit():
+        num = int(choice)
+        if 1 <= num <= len(saved):
+            url = saved[num - 1]["url"]
+            key = saved[num - 1]["key"]
+            proj_name = saved[num - 1]["name"]
+        elif 1 <= num <= len(directory):
+            url = directory[num - 1]["url"]
+            proj_name = directory[num - 1]["name"]
+    else:
+        url = choice
+        proj_name = choice
+
+    if not url:
+        return "Invalid selection"
+
+    if not key:
+        key = input(f"{WHITE}Account Key for {CYAN}{proj_name}{WHITE}: {RESET}").strip()
+        if not key:
+            return "Cancelled"
+        save_ans = input(f"{WHITE}Save key to config.json for future hosts? [Y/n]: {RESET}").strip().lower()
+        if save_ans in ("", "y", "yes"):
+            updated = [s for s in saved if s.get("url") != url]
+            updated.append({"name": proj_name, "url": url, "key": key})
+            cfg["saved_projects"] = updated
+            config_manager.save_config(cfg)
+
+    ok, msg = boinc_actions.attach_project(url, key, cwd=data_dir, host=h_addr, passwd=h_pass)
+    return f"Attached {proj_name}" if ok else f"Err: {msg}"
+
+def _prompt_abort_task(task, data_dir, h_addr, h_pass):
+    print(f"{BOLD}{RED}✕ ABORT WORKUNIT{RESET}\n")
+    confirm = input(f"{YELLOW}Abort task '{task['name']}'? Progress will be lost [y/N]: {RESET}").strip().lower()
+    if confirm not in ("y", "yes"):
+        return "Cancelled"
+    ok, msg = boinc_actions.task_action(task["project_url"], task["name"], "abort", cwd=data_dir, host=h_addr, passwd=h_pass)
+    return f"Aborted {task['name'][:28]}" if ok else f"Err: {msg}"
+
+def _prompt_detach(projects, data_dir, h_addr, h_pass):
+    if not projects:
+        return "No projects to detach"
+    print(f"{BOLD}{RED}✕ DETACH BOINC PROJECT{RESET}\n")
+    for idx, p in enumerate(projects, 1):
+        print(f"  {CYAN}[{idx}]{RESET} {p['name']} ({GRAY}{p['url']}{RESET})")
+    print()
+
+    choice = input(f"{WHITE}Select project #[1-{len(projects)}] to detach (blank to cancel): {RESET}").strip()
+    if not choice or not choice.isdigit():
+        return "Cancelled"
+    num = int(choice)
+    if not (1 <= num <= len(projects)):
+        return "Invalid selection"
+
+    target = projects[num - 1]
+    confirm = input(f"{YELLOW}Confirm detach '{target['name']}'? All unfinished workunits will abort [y/N]: {RESET}").strip().lower()
+    if confirm not in ("y", "yes"):
+        return "Cancelled"
+
+    ok, msg = boinc_actions.project_action(target["url"], "detach", cwd=data_dir, host=h_addr, passwd=h_pass)
+    return f"Detached {target['name']}" if ok else f"Err: {msg}"
+
+def _prompt_ssh_cli(host_cfg):
+    host = host_cfg.get("host") or ""
+    user = host_cfg.get("ssh_user") or ""
+    port = int(host_cfg.get("ssh_port") or 22)
+    target = f"{user}@{host}" if user else host
+    print(f"{BOLD}{CYAN}🔑 SSH AUTHENTICATION REQUIRED{RESET}\n")
+    sec = getpass.getpass(f"{WHITE}Password or key passphrase for {CYAN}{target}{WHITE} (blank to skip): {RESET}")
+    if sec:
+        ssh_telemetry.set_session_secret(host, user, port, sec)
+        return f"Authenticating SSH to {target}..."
+    return "SSH telemetry skipped"
+
+def main():
+    data_dir = boinc_rpc.find_data_dir()
+    host_idx = 0
+    active_tab = 0
+    selected_row = 0
+    notice = ""
+    prompted_ssh_hosts = set()
+
+    sys_info.get_cpu_usage()
+    time.sleep(0.15)
+
+    fd = sys.stdin.fileno() if sys.stdin.isatty() else None
+    old_settings = termios.tcgetattr(fd) if fd is not None else None
+
+    sys.stdout.write("\033[?25l\033[?1000h\033[?1006h")
+    try:
+        if fd is not None:
+            tty.setcbreak(fd)
+
+        while True:
+            cfg = config_manager.load_config()
+            hosts = cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
+            host_idx = host_idx % len(hosts)
+
+            active = hosts[host_idx]
+            h_addr = active.get("host")
+            h_pass = active.get("passwd")
+            boinc_rpc.set_rpc_timeout(cfg.get("rpc_timeout_seconds", 4.0))
+            custom_pfx = cfg.get("custom_prefixes")
+            msg_limit = max(int(cfg.get("message_count", 6)), 60)
+
+            all_tasks, err = boinc_rpc.get_all_tasks(
+                cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
+            )
+            projects = boinc_rpc.get_projects(cwd=data_dir, host=h_addr, passwd=h_pass) if not err else []
+            cc_status = (
+                boinc_rpc.get_cc_status(cwd=data_dir, host=h_addr, passwd=h_pass)
+                if not err
+                else {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
+            )
+            transfers = (
+                boinc_rpc.get_file_transfers(cwd=data_dir, host=h_addr, passwd=h_pass)
+                if (not err and active_tab == 2)
+                else []
+            )
+            messages = (
+                boinc_rpc.get_messages(cwd=data_dir, host=h_addr, passwd=h_pass, limit=msg_limit)
+                if not err
+                else []
+            )
+            hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
+
+            running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
+            tab_items = running_tasks if active_tab == 0 else ((all_tasks or [])[:25] if active_tab == 1 else transfers[:20])
+            selected_row = max(0, min(selected_row, len(tab_items) - 1)) if tab_items else 0
+
+            sys.stdout.write("\033[2J\033[H")
+            print(
+                build_dashboard(
+                    all_tasks, projects, transfers, messages, hw, cc_status,
+                    active, host_idx, len(hosts), active_tab, cfg, err, notice, selected_row
+                )
+            )
+            sys.stdout.flush()
+            notice = ""
+
+            if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":
+                h_key = (active.get("host"), active.get("ssh_user"), active.get("ssh_port", 22))
+                if h_key not in prompted_ssh_hosts:
+                    prompted_ssh_hosts.add(h_key)
+                    notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
+                    continue
+
+            action = read_input(cfg.get("refresh_seconds", 2))
+            if action == "QUIT":
+                break
+            elif action == "PREV_HOST" and len(hosts) > 1:
+                host_idx = (host_idx - 1) % len(hosts)
+                selected_row = 0
+                prompted_ssh_hosts.clear()
+            elif action == "NEXT_HOST" and len(hosts) > 1:
+                host_idx = (host_idx + 1) % len(hosts)
+                selected_row = 0
+                prompted_ssh_hosts.clear()
+            elif action == "NEXT_TAB":
+                active_tab = (active_tab + 1) % len(TABS)
+                selected_row = 0
+            elif action and action.startswith("TAB_"):
+                active_tab = int(action.split("_")[1])
+                selected_row = 0
+            elif action and action.startswith("SEL_"):
+                selected_row = int(action.split("_")[1])
+            elif action == "ROW_UP" and tab_items:
+                selected_row = (selected_row - 1) % len(tab_items)
+            elif action == "ROW_DOWN" and tab_items:
+                selected_row = (selected_row + 1) % len(tab_items)
+            elif action == "ROW_TOGGLE" and tab_items and not err:
+                item = tab_items[selected_row]
+                if active_tab in (0, 1):
+                    act = "resume" if item.get("suspended") else "suspend"
+                    ok, msg = boinc_actions.task_action(item["project_url"], item["name"], act, cwd=data_dir, host=h_addr, passwd=h_pass)
+                    notice = f"{act.title()}d {item['name'][:24]}" if ok else f"Err: {msg}"
+                elif active_tab == 2:
+                    ok, msg = boinc_actions.retry_transfer(item["project_url"], item["name"], cwd=data_dir, host=h_addr, passwd=h_pass)
+                    notice = f"Retried {item['name'][:24]}" if ok else f"Err: {msg}"
+            elif action == "ROW_ABORT" and tab_items and active_tab in (0, 1) and not err:
+                item = tab_items[selected_row]
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, h_addr, h_pass))
+            elif action == "ROW_PROPS" and tab_items and active_tab in (0, 1) and not err:
+                item = tab_items[selected_row]
+                notice = _cooked_input(fd, old_settings, lambda: show_task_properties(item))
+            elif action == "HOST_PROPS" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: show_host_properties(active, data_dir))
+            elif action == "PROJ_PROPS" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: prompt_project_properties(projects))
+            elif action == "UPDATE_ALL" and projects:
+                for p in projects:
+                    boinc_actions.project_action(p["url"], "update", cwd=data_dir, host=h_addr, passwd=h_pass)
+                notice = "Updated all projects"
+            elif action == "CYCLE_CPU" and not err:
+                nxt = _next_mode(cc_status.get("cpu_mode"))
+                ok, msg = boinc_actions.set_run_mode(nxt, cwd=data_dir, host=h_addr, passwd=h_pass)
+                notice = f"CPU: {nxt.title()}" if ok else f"Err: {msg}"
+            elif action == "CYCLE_GPU" and not err:
+                nxt = _next_mode(cc_status.get("gpu_mode"))
+                ok, msg = boinc_actions.set_gpu_mode(nxt, cwd=data_dir, host=h_addr, passwd=h_pass)
+                notice = f"GPU: {nxt.title()}" if ok else f"Err: {msg}"
+            elif action == "CYCLE_NET" and not err:
+                nxt = _next_mode(cc_status.get("network_mode"))
+                ok, msg = boinc_actions.set_network_mode(nxt, cwd=data_dir, host=h_addr, passwd=h_pass)
+                notice = f"Net: {nxt.title()}" if ok else f"Err: {msg}"
+            elif action == "RUN_BENCH" and not err:
+                ok, msg = boinc_actions.run_benchmarks(cwd=data_dir, host=h_addr, passwd=h_pass)
+                notice = "Running CPU benchmarks..." if ok else f"Err: {msg}"
+            elif action == "READ_CC_CFG" and not err:
+                ok, msg = boinc_actions.read_cc_config(cwd=data_dir, host=h_addr, passwd=h_pass)
+                notice = "Reloaded cc_config.xml" if ok else f"Err: {msg}"
+            elif action == "ATTACH_PROJECT" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_attach(cfg, data_dir, h_addr, h_pass))
+            elif action == "DETACH_PROJECT" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_detach(projects, data_dir, h_addr, h_pass))
+            elif action == "CYCLE_THEME":
+                notice = f"Theme: {_cycle_theme(cfg)}"
+            elif action == "SSH_AUTH" and h_addr:
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
+            elif action == "COMPUTING_PREFS":
+                notice = _cooked_input(fd, old_settings, lambda: prompt_computing_prefs(active, data_dir))
+
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if old_settings is not None:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        sys.stdout.write("\033[?1006l\033[?1000l\033[?25h")
+        sys.stdout.flush()
+        print(f"\n{CYAN}Exited.{RESET}")
+
+if __name__ == "__main__":
+    main()
+
