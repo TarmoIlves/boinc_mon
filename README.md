@@ -4,7 +4,6 @@
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
-
 A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS over SSH), featuring both a **GTK 4 desktop GUI** (`boinc_gtk.py`) and an interactive **Terminal UI** (`boinc_watch.py`).
 
 ## Screenshots
@@ -35,10 +34,24 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
   - **Fedora**: `sudo dnf install python3-gobject gtk4 boinc-client`
   - **Arch Linux**: `sudo pacman -S python-gobject gtk4 boinc`
 
-## Quick Start
+## Installation
+
+### Option 1: Install via `pipx` or `pip` (Recommended)
 
 ```bash
-git clone https://github.com<YOUR_USERNAME>/boinc_mon.git
+# Install via pipx (keeps system PyGObject/GTK 4 accessible)
+pipx install --system-site-packages git+https://github.com/TarmoIlves/boinc_mon.git
+
+# Or install via pip into user site-packages
+pip install --user git+https://github.com/TarmoIlves/boinc_mon.git
+```
+
+Once installed, run `boinc-watch` (Terminal UI) or `boinc-gtk` (GTK 4 Desktop UI) from anywhere.
+
+### Option 2: Run from Source
+
+```bash
+git clone https://github.com/TarmoIlves/boinc_mon.git
 cd boinc_mon
 
 # Run Terminal UI

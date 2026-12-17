@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "boinc-mon"
+version = "1.0.1"
+description = "Zero-dependency GTK 4 desktop and interactive Terminal monitor for local and remote BOINC clients"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [
+    { name = "Tarmo Ilves" }
+]
+keywords = ["boinc", "distributed-computing", "monitor", "gtk4", "terminal", "tui", "ssh"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Environment :: X11 Applications :: GTK",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/TarmoIlves/boinc_mon"
+Repository = "https://github.com/TarmoIlves/boinc_mon"
+Issues = "https://github.com/TarmoIlves/boinc_mon/issues"
+
+[project.scripts]
+boinc-watch = "boinc_watch:main"
+boinc-gtk = "boinc_gtk:main"
+
+[tool.setuptools]
+py-modules = ["boinc_watch", "boinc_gtk"]
+packages = ["core", "cli", "gui"]
+include-package-data = true
