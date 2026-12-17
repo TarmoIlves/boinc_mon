@@ -1,8 +1,8 @@
 # ⚡ BOINC Monitor (`boinc_mon`)
 
 [![CI](https://github.com/TarmoIlves/boinc_mon/actions/workflows/ci.yml/badge.svg)](https://github.com/TarmoIlves/boinc_mon/actions/workflows/ci.yml)
-![Python](https://shields.io)
-![License: MIT](https://shields.io)
+![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
 
 A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS over SSH), featuring both a **GTK 4 desktop GUI** (`boinc_gtk.py`) and an interactive **Terminal UI** (`boinc_watch.py`).
