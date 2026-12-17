@@ -7,6 +7,12 @@
 
 A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS over SSH), featuring both a **GTK 4 desktop GUI** (`boinc_gtk.py`) and an interactive **Terminal UI** (`boinc_watch.py`).
 
+## Screenshots
+
+| GTK 4 Desktop UI (`boinc_gtk.py`) | Terminal UI (`boinc_watch.py`) |
+| :---: | :---: |
+| ![GTK 4 Desktop UI](docs/screenshot-gtk.png) | ![Terminal UI](docs/screenshot-cli.png) |
+
 ## Features
 
 - **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core.
