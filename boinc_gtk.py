@@ -15,7 +15,10 @@ class BoincMonitorApp(Gtk.Application):
             win = BoincMonitorWindow(self)
         win.present()
 
-if __name__ == "__main__":
+def main():
     app = BoincMonitorApp()
-    app.run(None)
+    return app.run(None)
+
+if __name__ == "__main__":
+    main()
 
