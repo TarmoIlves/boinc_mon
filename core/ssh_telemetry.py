@@ -1,3 +1,5 @@
+import atexit
+import glob
 import getpass
 import json
 import os
@@ -7,6 +9,7 @@ import subprocess
 
 _SESSION_SECRETS = {}
 _PREV_REMOTE_CPU = {}
+_ACTIVE_TARGETS = set()
 _LOCAL_NAMES = {"", "localhost", "127.0.0.1", "::1"}
 
 _REMOTE_PROBE = r"""
@@ -146,6 +149,7 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
     env["BOINC_MON_SSH_SECRET"] = _SESSION_SECRETS.get(key, "")
     env.setdefault("DISPLAY", ":0")
 
+    _ACTIVE_TARGETS.add((host.strip(), user, port))
     cmd = [
         "ssh", "-o", "ControlMaster=auto",
         "-o", f"ControlPath=/tmp/boinc_mon_{os.getuid()}_%C",
@@ -193,4 +197,26 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
         "mem_total_gb": data.get("mem_total_gb", 0.0), "cpu_temp": data.get("cpu_temp"),
         "gpus": data.get("gpus", []), "source": "remote", "ssh_error": None,
     }
+
+def close_all_sockets():
+    """Gracefully stop ControlMaster SSH mux processes and wipe session secrets."""
+    _SESSION_SECRETS.clear()
+    ctrl_pat = f"/tmp/boinc_mon_{os.getuid()}_%C"
+    for host, user, port in list(_ACTIVE_TARGETS):
+        try:
+            subprocess.run(
+                ["ssh", "-o", f"ControlPath={ctrl_pat}", "-O", "exit", "-p", str(port), f"{user}@{host}"],
+                capture_output=True,
+                timeout=1.5,
+            )
+        except Exception:
+            pass
+    _ACTIVE_TARGETS.clear()
+    for sock in glob.glob(f"/tmp/boinc_mon_{os.getuid()}_*"):
+        try:
+            os.remove(sock)
+        except OSError:
+            pass
+
+atexit.register(close_all_sockets)
 

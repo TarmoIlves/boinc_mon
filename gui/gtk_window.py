@@ -155,6 +155,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._restart_timer()
 
     def _on_close_request(self, *_):
+        ssh_telemetry.close_all_sockets()
         if self.cfg.get("remember_window_size", False):
             is_max = self.is_maximized()
             self.cfg["window_maximized"] = is_max

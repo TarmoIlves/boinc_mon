@@ -297,6 +297,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        ssh_telemetry.close_all_sockets()
         if old_settings is not None:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
         sys.stdout.write("\033[?1006l\033[?1000l\033[?25h")
