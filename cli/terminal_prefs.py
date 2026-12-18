@@ -50,11 +50,8 @@ def prompt_computing_prefs(active_host, data_dir):
         )
         choice = input(f"\n{WHITE}Select #[1-{len(FIELDS)}] to edit, or action [w/c/q]: {RESET}").strip().lower()
 
-        if choice in ("q", "quit", "exit", ""):
-            if not choice and not dirty:
-                return "Cancelled"
-            if choice in ("q", "quit", "exit"):
-                return "Cancelled"
+        if choice in ("q", "quit", "exit") or (not choice and not dirty):
+            return "Cancelled"
         elif choice == "w":
             ok, msg = boinc_prefs.save_computing_prefs(prefs, active_host, cwd=data_dir, clear=False)
             return msg if ok else f"Err: {msg}"
@@ -81,6 +78,8 @@ def prompt_computing_prefs(active_host, data_dir):
 
 CC_FIELDS = [
     ("opt", "use_all_gpus", "Use all GPUs (use_all_gpus)", "bool", 0, 1),
+    ("opt", "report_results_immediately", "Report results immediately", "bool", 0, 1),
+    ("opt", "allow_remote_gui_rpc", "Allow remote GUI RPC", "bool", 0, 1),
     ("opt", "ncpus", "Override CPU count (-1=auto)", "int", -1, 512),
     ("opt", "max_file_xfers", "Max concurrent file transfers", "int", 1, 64),
     ("opt", "max_file_xfers_per_project", "Max transfers per project", "int", 1, 32),
@@ -98,10 +97,13 @@ CC_FIELDS = [
 def prompt_cc_config(active_host, data_dir):
     host_label = active_host.get("name") or active_host.get("host") or "Localhost"
     h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
-    opts, flags, base_xml, has_ex, err = boinc_cc_config.load_cc_config(active_host, cwd=data_dir)
+    opts, flags, extra_opts, base_xml, has_ex, err = boinc_cc_config.load_cc_config(active_host, cwd=data_dir)
     dirty = False
 
     while True:
+        dynamic_fields = list(CC_FIELDS) + [
+            ("extra", tag, f"Custom <{tag}>", "str", 0, 0) for tag in sorted(extra_opts.keys())
+        ]
         print("\033[2J\033[H", end="")
         print(f"{BOLD}{CYAN}📄 CLIENT CONFIGURATION (cc_config.xml) — {host_label}{RESET}")
         if err:
@@ -112,44 +114,73 @@ def prompt_cc_config(active_host, data_dir):
             print(f"{GRAY}Status: No cc_config.xml on host (showing defaults){RESET}")
         print()
 
-        for idx, (sec, key, label, ftype, _, _) in enumerate(CC_FIELDS, 1):
-            val = opts.get(key) if sec == "opt" else flags.get(key)
+        for idx, (sec, key, label, ftype, _, _) in enumerate(dynamic_fields, 1):
+            if sec == "opt":
+                val = opts.get(key)
+            elif sec == "flg":
+                val = flags.get(key)
+            else:
+                val = extra_opts.get(key, "")
+
             if ftype == "bool":
                 disp = f"{GREEN}Yes{RESET}" if val else f"{RED}No{RESET}"
-            else:
+            elif ftype == "int":
                 disp = f"{CYAN}{int(val)}{RESET}"
-            print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{label:<38}{RESET} {disp}")
+            else:
+                disp = f"{YELLOW}{val}{RESET}" if val else f"{GRAY}(removed){RESET}"
+            print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{label:<40}{RESET} {disp}")
 
         print()
         print(
             f"  {BOLD}{GREEN}[w]{RESET} Save & Apply   "
-            f"{BOLD}{CYAN}[r]{RESET} Reload Disk XML Only   "
+            f"{BOLD}{YELLOW}[a]{RESET} Add/Set Custom <option>   "
+            f"{BOLD}{CYAN}[r]{RESET} Reload Disk XML   "
             f"{BOLD}{GRAY}[q]{RESET} Cancel"
         )
-        choice = input(f"\n{WHITE}Select #[1-{len(CC_FIELDS)}] to edit, or action [w/r/q]: {RESET}").strip().lower()
+        choice = input(f"\n{WHITE}Select #[1-{len(dynamic_fields)}] to edit, or action [w/a/r/q]: {RESET}").strip().lower()
 
         if choice in ("q", "quit", "exit") or (not choice and not dirty):
             return "Cancelled"
         elif choice == "r":
             ok, msg = boinc_actions.read_cc_config(cwd=data_dir, host=h_addr, passwd=h_pass)
             return "Reloaded cc_config.xml" if ok else f"Err: {msg}"
+        elif choice == "a":
+            tag = input(f"{WHITE}Option tag name (e.g. max_tasks_reported): {RESET}").strip().strip("<>")
+            if tag:
+                val = input(f"{WHITE}Value for <{CYAN}{tag}{WHITE}>: {RESET}").strip()
+                if val:
+                    if tag in opts:
+                        if tag in boinc_cc_config.BOOL_OPTIONS:
+                            opts[tag] = val in ("1", "true", "True", "yes")
+                        else:
+                            try:
+                                opts[tag] = int(float(val))
+                            except ValueError:
+                                pass
+                    else:
+                        extra_opts[tag] = val
+                    dirty = True
         elif choice == "w":
-            merged = boinc_cc_config.merge_cc_config_xml(base_xml, opts, flags)
+            merged = boinc_cc_config.merge_cc_config_xml(base_xml, opts, flags, extra_opts)
             ok, msg = boinc_cc_config.save_cc_config(merged, active_host, cwd=data_dir)
             return msg if ok else f"Err: {msg}"
         elif choice.isdigit():
             num = int(choice)
-            if 1 <= num <= len(CC_FIELDS):
-                sec, key, label, ftype, lo, hi = CC_FIELDS[num - 1]
-                target = opts if sec == "opt" else flags
-                if ftype == "bool":
-                    target[key] = not bool(target.get(key))
-                    dirty = True
-                else:
-                    raw = input(f"{WHITE}New integer for {CYAN}{label}{WHITE} [{lo}..{hi}]: {RESET}").strip()
-                    try:
-                        target[key] = max(int(lo), min(int(hi), int(raw)))
+            if 1 <= num <= len(dynamic_fields):
+                sec, key, label, ftype, lo, hi = dynamic_fields[num - 1]
+                if sec in ("opt", "flg"):
+                    target = opts if sec == "opt" else flags
+                    if ftype == "bool":
+                        target[key] = not bool(target.get(key))
                         dirty = True
-                    except ValueError:
-                        pass
-
+                    else:
+                        raw = input(f"{WHITE}New integer for {CYAN}{label}{WHITE} [{lo}..{hi}]: {RESET}").strip()
+                        try:
+                            target[key] = max(int(lo), min(int(hi), int(raw)))
+                            dirty = True
+                        except ValueError:
+                            pass
+                else:
+                    raw = input(f"{WHITE}New value for <{CYAN}{key}{WHITE}> (blank to remove): {RESET}").strip()
+                    extra_opts[key] = raw
+                    dirty = True
