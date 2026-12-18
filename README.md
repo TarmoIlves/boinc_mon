@@ -68,15 +68,15 @@ cd boinc_mon
 
 | Key / Mouse | Action |
 | :--- | :--- |
-| `◀` / `▶` or `h` / `l` | Switch active host |
-| `1` / `2` / `3` / `4` or `Tab` | Switch tab (*Running*, *All Tasks*, *Transfers*, *Fleet*) |
+| `◀` / `▶` or `h` / `l` or Click | Switch active host |
+| `1` / `2` / `3` / `4` or `Tab` or Click | Switch tab (*Running*, *All Tasks*, *Transfers*, *Fleet*) |
 | `↑` / `↓` or `j` / `k` or Click | Select task, file transfer, or fleet host row |
 | `Space` | Suspend / Resume selected task, Retry selected transfer, or Jump to fleet host |
 | `x` / `Delete` | Abort selected task (with confirmation) |
 | `Enter` / `v` | View selected task properties (or jump to selected fleet host) |
-| `c` / `g` / `n` | Cycle CPU / GPU / Network mode (`Auto` / `Always` / `Never`) |
-| `a` / `d` / `U` / `P` | Attach project / Detach project / Update all / Project properties |
-| `p` / `i` / `b` / `R` | Computing Preferences / Host Info / Run Benchmarks / Edit & Reload `cc_config.xml` |
+| `c` / `g` / `n` or Click | Cycle CPU / GPU / Network mode (`Auto` / `Always` / `Never`) |
+| `a` / `d` / `U` / `P` | Attach project / Detach project / Update all / Project properties (`P` is uppercase) |
+| `p` / `i` / `b` / `R` | Computing Preferences (`p`) / Host Info / Run Benchmarks / Edit & Reload `cc_config.xml` (`R`) |
 | `s` / `t` / `q` | Enter SSH password or passphrase / Cycle theme / Quit |
 
 ## Configuration & Permissions
@@ -85,9 +85,19 @@ Configuration is stored automatically in `~/.config/boinc-watch/config.json`.
 
 - **Local BOINC RPC**: On Linux, add your user to the `boinc` group so `boinc_mon` can read `gui_rpc_auth.cfg` automatically without needing root:
   ```bash
-  sudo usermod -aG boinc "\$USER"
+  sudo usermod -aG boinc "$USER"
   ```
+  If BOINC uses a non-standard data directory, set `BOINC_DATA_DIR` before launching so `gui_rpc_auth.cfg` is discovered automatically.
 - **Remote BOINC Nodes**: Enable remote GUI RPC on the target machine (`--allow_remote_gui_rpc` or `remote_hosts.cfg` + `gui_rpc_auth.cfg`) and add the host in **Preferences (`⚙`) → Hosts** (or `config.json`).
+
+## Testing
+
+Run the zero-dependency unit test suite and warning-strict compilation check:
+
+```bash
+python3 -W error -c 'import pathlib, py_compile; [py_compile.compile(str(f), doraise=True) for f in pathlib.Path(".").rglob("*.py")]'
+python3 -W error -m unittest discover -s tests -v
+```
 
 ## License
 
