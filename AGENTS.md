@@ -40,7 +40,8 @@ This document defines mandatory coding standards, architectural invariants, deli
 	• Every push to main is tested across Python 3.10, 3.11, 3.12, and 3.13 for:
 		1. Zero-warning compilation (python3 -W error + py_compile across all *.py files).
 		2. Clean imports of all core.* and cli.* modules without GTK installed.
-		3. Executable (test -x) verification on all four entrypoint/helper scripts.
+		3. Unit tests (python3 -W error -m unittest discover -s tests -v).
+		4. Executable (test -x) verification on all four entrypoint/helper scripts.
 3. Excluded Deployment Targets:
 	• Do not include rsync / scp / SSH deployment commands for the debdd appliance in routine workflows or commit instructions unless the user explicitly asks to deploy to debdd.
 4. Security & Secrets:
@@ -49,9 +50,10 @@ This document defines mandatory coding standards, architectural invariants, deli
 4. Pre-Commit Verification Checklist
 
 Before committing any change to main:
-bash
-rm -f patch_*.py fix_*.py *.bak core/*.bak gui/*.bak cli/*.bak
+```bash
+rm -f patch_*.py fix_*.py *.bak core/*.bak gui/*.bak cli/*.bak tests/*.bak
 chmod +x boinc_watch.py boinc_gtk.py core/ssh_askpass.py install.sh
 python3 -W error -c 'import pathlib, py_compile; [py_compile.compile(str(f), doraise=True) for f in pathlib.Path(".").rglob("*.py")]'
+python3 -W error -m unittest discover -s tests -v
 git status
-Olge koodi kasutamisel ettevaatlik.
+```
