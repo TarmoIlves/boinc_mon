@@ -1,5 +1,5 @@
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW
-from core import boinc_prefs
+from core import boinc_actions, boinc_cc_config, boinc_prefs
 
 FIELDS = [
     ("max_ncpus_pct", "Max % of CPUs", "float", 1.0, 100.0),
@@ -75,6 +75,80 @@ def prompt_computing_prefs(active_host, data_dir):
                     try:
                         v = max(float(lo), min(float(hi), float(raw)))
                         prefs[key] = v
+                        dirty = True
+                    except ValueError:
+                        pass
+
+CC_FIELDS = [
+    ("opt", "use_all_gpus", "Use all GPUs (use_all_gpus)", "bool", 0, 1),
+    ("opt", "ncpus", "Override CPU count (-1=auto)", "int", -1, 512),
+    ("opt", "max_file_xfers", "Max concurrent file transfers", "int", 1, 64),
+    ("opt", "max_file_xfers_per_project", "Max transfers per project", "int", 1, 32),
+    ("opt", "fetch_minimal_work", "Fetch minimal work", "bool", 0, 1),
+    ("opt", "skip_cpu_benchmarks", "Skip automatic CPU benchmarks", "bool", 0, 1),
+    ("opt", "http_1_0", "Force HTTP/1.0", "bool", 0, 1),
+    ("flg", "sched_op_debug", "Log: sched_op_debug", "bool", 0, 1),
+    ("flg", "cpu_sched_debug", "Log: cpu_sched_debug", "bool", 0, 1),
+    ("flg", "coproc_debug", "Log: coproc_debug", "bool", 0, 1),
+    ("flg", "work_fetch_debug", "Log: work_fetch_debug", "bool", 0, 1),
+    ("flg", "file_xfer_debug", "Log: file_xfer_debug", "bool", 0, 1),
+    ("flg", "http_debug", "Log: http_debug", "bool", 0, 1),
+]
+
+def prompt_cc_config(active_host, data_dir):
+    host_label = active_host.get("name") or active_host.get("host") or "Localhost"
+    h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
+    opts, flags, base_xml, has_ex, err = boinc_cc_config.load_cc_config(active_host, cwd=data_dir)
+    dirty = False
+
+    while True:
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}📄 CLIENT CONFIGURATION (cc_config.xml) — {host_label}{RESET}")
+        if err:
+            print(f"{YELLOW}Note: {err}{RESET}")
+        elif has_ex:
+            print(f"{GREEN}Status: Loaded active cc_config.xml from daemon{RESET}")
+        else:
+            print(f"{GRAY}Status: No cc_config.xml on host (showing defaults){RESET}")
+        print()
+
+        for idx, (sec, key, label, ftype, _, _) in enumerate(CC_FIELDS, 1):
+            val = opts.get(key) if sec == "opt" else flags.get(key)
+            if ftype == "bool":
+                disp = f"{GREEN}Yes{RESET}" if val else f"{RED}No{RESET}"
+            else:
+                disp = f"{CYAN}{int(val)}{RESET}"
+            print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{label:<38}{RESET} {disp}")
+
+        print()
+        print(
+            f"  {BOLD}{GREEN}[w]{RESET} Save & Apply   "
+            f"{BOLD}{CYAN}[r]{RESET} Reload Disk XML Only   "
+            f"{BOLD}{GRAY}[q]{RESET} Cancel"
+        )
+        choice = input(f"\n{WHITE}Select #[1-{len(CC_FIELDS)}] to edit, or action [w/r/q]: {RESET}").strip().lower()
+
+        if choice in ("q", "quit", "exit") or (not choice and not dirty):
+            return "Cancelled"
+        elif choice == "r":
+            ok, msg = boinc_actions.read_cc_config(cwd=data_dir, host=h_addr, passwd=h_pass)
+            return "Reloaded cc_config.xml" if ok else f"Err: {msg}"
+        elif choice == "w":
+            merged = boinc_cc_config.merge_cc_config_xml(base_xml, opts, flags)
+            ok, msg = boinc_cc_config.save_cc_config(merged, active_host, cwd=data_dir)
+            return msg if ok else f"Err: {msg}"
+        elif choice.isdigit():
+            num = int(choice)
+            if 1 <= num <= len(CC_FIELDS):
+                sec, key, label, ftype, lo, hi = CC_FIELDS[num - 1]
+                target = opts if sec == "opt" else flags
+                if ftype == "bool":
+                    target[key] = not bool(target.get(key))
+                    dirty = True
+                else:
+                    raw = input(f"{WHITE}New integer for {CYAN}{label}{WHITE} [{lo}..{hi}]: {RESET}").strip()
+                    try:
+                        target[key] = max(int(lo), min(int(hi), int(raw)))
                         dirty = True
                     except ValueError:
                         pass

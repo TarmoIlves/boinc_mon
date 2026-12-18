@@ -6,7 +6,7 @@ import time
 import tty
 from cli.terminal_box import read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
-from cli.terminal_prefs import prompt_computing_prefs
+from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs
 from cli.terminal_props import prompt_project_properties, show_host_properties, show_task_properties
 from cli.terminal_views import TABS, build_dashboard
 from core import boinc_actions, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
@@ -305,8 +305,7 @@ def main():
                 ok, msg = boinc_actions.run_benchmarks(cwd=data_dir, host=h_addr, passwd=h_pass)
                 notice = "Running CPU benchmarks..." if ok else f"Err: {msg}"
             elif action == "READ_CC_CFG" and not err:
-                ok, msg = boinc_actions.read_cc_config(cwd=data_dir, host=h_addr, passwd=h_pass)
-                notice = "Reloaded cc_config.xml" if ok else f"Err: {msg}"
+                notice = _cooked_input(fd, old_settings, lambda: prompt_cc_config(active, data_dir))
             elif action == "ATTACH_PROJECT" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_attach(cfg, data_dir, h_addr, h_pass))
             elif action == "DETACH_PROJECT" and not err:

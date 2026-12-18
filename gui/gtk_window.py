@@ -11,6 +11,7 @@ from gui.gtk_props import HostPropertiesDialog, TaskPropertiesDialog
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
+from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
 from gui.gtk_theme import build_css, resolve_theme
@@ -80,9 +81,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         btn_bench.set_tooltip_text("Run CPU Benchmarks")
         btn_bench.connect("clicked", lambda b: self._run_action(boinc_actions.run_benchmarks, btn=b))
 
-        btn_cc_cfg = Gtk.Button(label="📄")
-        btn_cc_cfg.set_tooltip_text("Reload cc_config.xml")
-        btn_cc_cfg.connect("clicked", lambda b: self._run_action(boinc_actions.read_cc_config, btn=b))
+        btn_cc_cfg = Gtk.Button(label="📄 Cfg")
+        btn_cc_cfg.set_tooltip_text("Edit & Reload cc_config.xml")
+        btn_cc_cfg.connect("clicked", self._open_cc_config)
 
         self.btn_prev = Gtk.Button(label="◀")
         self.btn_prev.connect("clicked", lambda *_: self._switch_host(-1))
@@ -220,6 +221,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_host_info(self, *_):
         active, _ = self._active_host()
         HostPropertiesDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _open_cc_config(self, *_):
+        active, _ = self._active_host()
+        CcConfigDialog(self, active, self.data_dir, self._on_action_done).present()
 
     def _open_computing_prefs(self, *_):
         active, _ = self._active_host()
