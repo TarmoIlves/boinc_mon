@@ -15,13 +15,13 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
 ## Features
 
 - **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core.
-- **Multi-Host Management**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys).
+- **Multi-Host Management & Fleet Overview**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys) or monitor all configured nodes at once in the **Fleet** tab (live task counts, CPU/GPU/Net modes, combined RAC, temps, and GPU power).
 - **Remote OS Hardware Telemetry (SSH)**: Monitors CPU load, RAM usage, CPU/GPU temperatures, VRAM, and GPU power draw on remote Linux and macOS hosts via `ControlMaster` SSH multiplexing. Supports SSH keys, passphrase-protected keys, and standard SSH passwords (`SSH_ASKPASS`).
 - **Full Project & Task Control**:
   - Attach projects from the official BOINC directory or saved account keys, detach, update, suspend/resume, and toggle *No New Tasks*.
   - Suspend, resume, or abort individual tasks; retry deferred file transfers.
   - Inspect detailed **Host**, **Project**, and **Task Properties** (checkpoint CPU time, slot directory, scheduler backoff timers, Whetstone/Dhrystone benchmarks).
-- **Live Computing Preferences**: Edit and apply `global_prefs_override.xml` (CPU %, CPU time %, RAM limits, disk limits, bandwidth caps, work buffer) locally or remotely via BOINC GUI RPC.
+- **Live Preferences & `cc_config.xml` RPC Editors**: Edit and apply `global_prefs_override.xml` (CPU %, CPU time %, RAM limits, disk limits, bandwidth caps, work buffer) and `cc_config.xml` (curated flags, custom `<options>`, log flags, and raw XML) locally or remotely via BOINC GUI RPC.
 - **Activity Controls & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`), run CPU benchmarks, reload `cc_config.xml`, and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
 
 ## Requirements
@@ -69,14 +69,14 @@ cd boinc_mon
 | Key / Mouse | Action |
 | :--- | :--- |
 | `◀` / `▶` or `h` / `l` | Switch active host |
-| `1` / `2` / `3` or `Tab` | Switch tab (*Running*, *All Tasks*, *Transfers*) |
-| `↑` / `↓` or `j` / `k` or Click | Select task or file transfer row |
-| `Space` | Suspend / Resume selected task (or Retry selected transfer) |
+| `1` / `2` / `3` / `4` or `Tab` | Switch tab (*Running*, *All Tasks*, *Transfers*, *Fleet*) |
+| `↑` / `↓` or `j` / `k` or Click | Select task, file transfer, or fleet host row |
+| `Space` | Suspend / Resume selected task, Retry selected transfer, or Jump to fleet host |
 | `x` / `Delete` | Abort selected task (with confirmation) |
-| `Enter` / `v` | View selected task properties |
+| `Enter` / `v` | View selected task properties (or jump to selected fleet host) |
 | `c` / `g` / `n` | Cycle CPU / GPU / Network mode (`Auto` / `Always` / `Never`) |
 | `a` / `d` / `U` / `P` | Attach project / Detach project / Update all / Project properties |
-| `p` / `i` / `b` / `R` | Computing Preferences / Host Info / Run Benchmarks / Reload `cc_config.xml` |
+| `p` / `i` / `b` / `R` | Computing Preferences / Host Info / Run Benchmarks / Edit & Reload `cc_config.xml` |
 | `s` / `t` / `q` | Enter SSH password or passphrase / Cycle theme / Quit |
 
 ## Configuration & Permissions

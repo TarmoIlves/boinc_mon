@@ -70,3 +70,18 @@ Directory & Module Map
 
 • No Active Code Bugs: All syntax, runtime, and UI issues discovered during development (remote SSH shell-quoting, remote global_prefs_override.xml permissions, --get_host_info regex mismatch, CLI narrow-window wrapping, Auto vs Always fleet ambiguity, and prompt_cc_config 6-tuple unpacking) have been resolved and verified in v1.1.1.
 • Operational Edge Cases to Keep in Mind:
+	• Nextcloud sync across workstations can strip +x file modes on boinc_watch.py, boinc_gtk.py, core/ssh_askpass.py, and install.sh — always verify +x before committing.
+	• Remote BOINC nodes without --allow_remote_gui_rpc or remote_hosts.cfg + gui_rpc_auth.cfg will reject TCP GUI RPC on port 31416.
+	• On Python 3.12+, invalid regex/string escape sequences trigger SyntaxWarning; CI compiles with python3 -W error to catch these early.
+
+4. Next Roadmap Candidates
+
+1. CI Unit Tests & Docs Catch-Up (Done in Step 1):
+	• Zero-dependency unittest suite under tests/ wired into .github/workflows/ci.yml, README.md updated for Fleet & cc_config.xml editor, PLAN.md completed.
+2. Fleet-Wide Bulk Actions (GTK 4 + TUI Parity):
+	• Bulk actions across all online hosts (Update All Projects, Set CPU/GPU/Net mode across fleet, Retry All Transfers).
+3. Direct TCP GUI RPC Polling Migration (core/boinc_rpc.py):
+	• Migrate get_all_tasks(), get_wu_to_app_map(), get_file_transfers(), get_messages(), and get_cc_status() from boinccmd subprocesses to direct _rpc_call XML RPC.
+4. Task & Project Control Parity / Safety Polish:
+	• Task abort confirmation dialog in GTK 4, per-project Suspend/NNT controls in TUI, and windowed scrolling for long TUI task/transfer lists.
+

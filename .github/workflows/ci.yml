@@ -36,10 +36,14 @@ jobs:
       - name: Verify zero-dependency core & CLI imports
         run: |
           python3 -c '
-          from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, prefixes, ssh_askpass, ssh_telemetry, sys_info, themes
+          from core import boinc_actions, boinc_cc_config, boinc_prefs, boinc_rpc, config_manager, fleet_poller, prefixes, ssh_askpass, ssh_telemetry, sys_info, themes
           from cli import terminal_box, terminal_prefs, terminal_props, terminal_theme, terminal_views
           print("All core and CLI modules imported cleanly.")
           '
+
+      - name: Run unit tests
+        run: |
+          python3 -W error -m unittest discover -s tests -v
 
       - name: Verify executable permissions
         run: |
