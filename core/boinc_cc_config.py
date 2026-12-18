@@ -4,6 +4,8 @@ from core.boinc_rpc import run_boinccmd
 
 DEFAULT_OPTIONS = {
     "use_all_gpus": False,
+    "report_results_immediately": False,
+    "allow_remote_gui_rpc": False,
     "ncpus": -1,
     "max_file_xfers": 8,
     "max_file_xfers_per_project": 2,
@@ -12,7 +14,14 @@ DEFAULT_OPTIONS = {
     "http_1_0": False,
 }
 
-BOOL_OPTIONS = {"use_all_gpus", "fetch_minimal_work", "skip_cpu_benchmarks", "http_1_0"}
+BOOL_OPTIONS = {
+    "use_all_gpus",
+    "report_results_immediately",
+    "allow_remote_gui_rpc",
+    "fetch_minimal_work",
+    "skip_cpu_benchmarks",
+    "http_1_0",
+}
 INT_OPTIONS = {"ncpus", "max_file_xfers", "max_file_xfers_per_project"}
 
 DEFAULT_LOG_FLAGS = {
@@ -45,26 +54,31 @@ def _extract_cc_xml(raw_reply):
 def parse_cc_config(xml_text):
     opts = dict(DEFAULT_OPTIONS)
     flags = dict(DEFAULT_LOG_FLAGS)
+    extra_opts = {}
     clean_xml = _extract_cc_xml(xml_text)
 
     try:
         root = ET.fromstring(clean_xml)
     except ET.ParseError:
-        return opts, flags, BASE_XML
+        return opts, flags, extra_opts, BASE_XML
 
     opt_el = root.find("options")
     if opt_el is not None:
-        for k in DEFAULT_OPTIONS:
-            val = (opt_el.findtext(k) or "").strip()
-            if not val:
-                continue
-            if k in BOOL_OPTIONS:
-                opts[k] = val in ("1", "true", "True", "yes")
-            elif k in INT_OPTIONS:
-                try:
-                    opts[k] = int(float(val))
-                except ValueError:
-                    pass
+        for child in opt_el:
+            k = child.tag.strip()
+            val = (child.text or "").strip()
+            if k in DEFAULT_OPTIONS:
+                if not val:
+                    continue
+                if k in BOOL_OPTIONS:
+                    opts[k] = val in ("1", "true", "True", "yes")
+                elif k in INT_OPTIONS:
+                    try:
+                        opts[k] = int(float(val))
+                    except ValueError:
+                        pass
+            elif len(child) == 0 and val:
+                extra_opts[k] = val
 
     flg_el = root.find("log_flags")
     if flg_el is not None:
@@ -73,10 +87,10 @@ def parse_cc_config(xml_text):
             if val:
                 flags[k] = val in ("1", "true", "True", "yes")
 
-    return opts, flags, clean_xml
+    return opts, flags, extra_opts, clean_xml
 
-def merge_cc_config_xml(base_xml, opts, flags):
-    """Merge edited options & log_flags into existing XML without losing custom tags."""
+def merge_cc_config_xml(base_xml, opts, flags, extra_opts=None):
+    """Merge curated options, custom <options> tags, and log_flags into existing XML."""
     try:
         root = ET.fromstring(_extract_cc_xml(base_xml))
     except ET.ParseError:
@@ -98,10 +112,22 @@ def merge_cc_config_xml(base_xml, opts, flags):
         child = opt_el.find(k)
         if child is None:
             child = ET.SubElement(opt_el, k)
-        if k in BOOL_OPTIONS:
-            child.text = "1" if v else "0"
-        else:
-            child.text = str(int(v))
+        child.text = ("1" if v else "0") if k in BOOL_OPTIONS else str(int(v))
+
+    if isinstance(extra_opts, dict):
+        for k, v in extra_opts.items():
+            tag = k.strip()
+            if not tag or tag in DEFAULT_OPTIONS:
+                continue
+            val = str(v).strip()
+            child = opt_el.find(tag)
+            if not val:
+                if child is not None:
+                    opt_el.remove(child)
+            else:
+                if child is None:
+                    child = ET.SubElement(opt_el, tag)
+                child.text = val
 
     if hasattr(ET, "indent"):
         ET.indent(root, space="   ")
@@ -112,10 +138,10 @@ def load_cc_config(host_cfg=None, cwd=None):
     try:
         reply = _rpc_call(host_cfg, cwd, "<get_cc_config/>")
         has_existing = "<cc_config" in reply
-        opts, flags, xml_str = parse_cc_config(reply)
-        return opts, flags, xml_str, has_existing, None
+        opts, flags, extra_opts, xml_str = parse_cc_config(reply)
+        return opts, flags, extra_opts, xml_str, has_existing, None
     except Exception as e:
-        return dict(DEFAULT_OPTIONS), dict(DEFAULT_LOG_FLAGS), BASE_XML, False, str(e)
+        return dict(DEFAULT_OPTIONS), dict(DEFAULT_LOG_FLAGS), {}, BASE_XML, False, str(e)
 
 def save_cc_config(xml_body, host_cfg=None, cwd=None):
     """Write cc_config.xml via BOINC GUI RPC and trigger --read_cc_config."""
