@@ -5,12 +5,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from core import boinc_actions, boinc_rpc, config_manager, ssh_telemetry, sys_info
+from core import boinc_actions, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from gui.gtk_prefs import ComputingPrefsDialog
 from gui.gtk_props import HostPropertiesDialog, TaskPropertiesDialog
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
+from gui.gtk_fleet import FleetPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
 from gui.gtk_theme import build_css, resolve_theme
 
@@ -141,6 +142,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         sc_xfer.set_child(self.transfers_box)
         self.stack.add_titled(sc_xfer, "transfers", "File Transfers")
 
+        self.fleet_panel = FleetPanel(self._jump_to_host)
+        self.stack.add_titled(self.fleet_panel, "fleet", "Fleet Overview")
+
         tasks_card.append(self.stack)
         main_box.append(tasks_card)
 
@@ -167,9 +171,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             config_manager.save_config(self.cfg)
         return False
 
+    def _jump_to_host(self, target_idx):
+        self.host_idx = target_idx
+        self._prompted_ssh_hosts.clear()
+        self._reset_panels()
+        self.stack.set_visible_child_name("running")
+        self._poll_async()
+
     def _reset_panels(self):
         self.projects_panel.reset()
         self.running_panel.reset()
+        self.fleet_panel.reset()
         self.telemetry_panel.reset()
         self.log_panel.reset()
 
@@ -327,6 +339,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         visible_tab = self.stack.get_visible_child_name() or "running"
 
         def worker():
+            fleet_rows = (
+                fleet_poller.poll_fleet(
+                    self.cfg.get("hosts", []), data_dir=self.data_dir, custom_prefixes=custom_pfx
+                )
+                if visible_tab == "fleet"
+                else None
+            )
             all_tasks, err = boinc_rpc.get_all_tasks(
                 cwd=self.data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
             )
@@ -348,13 +367,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             )
             hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
             GLib.idle_add(
-                self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, err
+                self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, err
             )
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, err):
+    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, err):
         self._fetching = False
         if self._pending_refresh:
             self._pending_refresh = False
@@ -393,6 +412,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             populate_tasks_grid(self.all_tasks_box, all_tasks or [], self._on_task_action)
         elif visible_tab == "transfers":
             populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer)
+        elif visible_tab == "fleet":
+            self.fleet_panel.update(fleet_rows, self.host_idx)
 
         self.telemetry_panel.update(hw, active)
         if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":

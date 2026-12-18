@@ -117,6 +117,8 @@ def read_input(timeout):
         return "TAB_1"
     if data == b"3":
         return "TAB_2"
+    if data == b"4":
+        return "TAB_3"
     if data in (b"u", b"U"):
         return "UPDATE_ALL"
     if data in (b"u", b"U"):

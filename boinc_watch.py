@@ -9,7 +9,7 @@ from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESE
 from cli.terminal_prefs import prompt_computing_prefs
 from cli.terminal_props import prompt_project_properties, show_host_properties, show_task_properties
 from cli.terminal_views import TABS, build_dashboard
-from core import boinc_actions, boinc_rpc, config_manager, ssh_telemetry, sys_info
+from core import boinc_actions, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from core.prefixes import get_official_boinc_projects
 
 MODE_CYCLE = ["auto", "always", "never"]
@@ -198,15 +198,29 @@ def main():
             )
             hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
 
+            fleet_rows = (
+                fleet_poller.poll_fleet(
+                    hosts, data_dir=data_dir, custom_prefixes=cfg.get("custom_prefixes")
+                )
+                if active_tab == 3
+                else None
+            )
             running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
-            tab_items = running_tasks if active_tab == 0 else ((all_tasks or [])[:25] if active_tab == 1 else transfers[:20])
+            if active_tab == 0:
+                tab_items = running_tasks
+            elif active_tab == 1:
+                tab_items = (all_tasks or [])[:25]
+            elif active_tab == 2:
+                tab_items = transfers[:20]
+            else:
+                tab_items = fleet_rows or []
             selected_row = max(0, min(selected_row, len(tab_items) - 1)) if tab_items else 0
 
             sys.stdout.write("\033[2J\033[H")
             print(
                 build_dashboard(
                     all_tasks, projects, transfers, messages, hw, cc_status,
-                    active, host_idx, len(hosts), active_tab, cfg, err, notice, selected_row
+                    active, host_idx, len(hosts), active_tab, cfg, err, notice, selected_row, fleet_rows
                 )
             )
             sys.stdout.flush()
@@ -251,12 +265,22 @@ def main():
                 elif active_tab == 2:
                     ok, msg = boinc_actions.retry_transfer(item["project_url"], item["name"], cwd=data_dir, host=h_addr, passwd=h_pass)
                     notice = f"Retried {item['name'][:24]}" if ok else f"Err: {msg}"
+                elif active_tab == 3:
+                    host_idx = item["idx"]
+                    active_tab = 0
+                    selected_row = 0
+                    prompted_ssh_hosts.clear()
             elif action == "ROW_ABORT" and tab_items and active_tab in (0, 1) and not err:
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, h_addr, h_pass))
             elif action == "ROW_PROPS" and tab_items and active_tab in (0, 1) and not err:
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: show_task_properties(item))
+            elif action == "ROW_PROPS" and tab_items and active_tab == 3:
+                host_idx = tab_items[selected_row]["idx"]
+                active_tab = 0
+                selected_row = 0
+                prompted_ssh_hosts.clear()
             elif action == "HOST_PROPS" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_host_properties(active, data_dir))
             elif action == "PROJ_PROPS" and not err:

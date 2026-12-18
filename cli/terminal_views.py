@@ -1,4 +1,5 @@
 import shutil
+from core.boinc_rpc import fmt_credit
 from cli.terminal_box import (
     get_target_box_width,
     make_progress_bar,
@@ -30,7 +31,7 @@ from cli.terminal_theme import (
     visible_width,
 )
 
-TABS = ["1: Running", "2: All Tasks", "3: Transfers"]
+TABS = ["1: Running", "2: All Tasks", "3: Transfers", "4: Fleet"]
 
 def _pad_ansi(colored_str, target_width):
     pad = max(0, target_width - visible_width(colored_str))
@@ -120,7 +121,7 @@ def _format_mode_badge(label, mode):
     col = GREEN if m == "always" else (RED if m == "never" else CYAN)
     return f"{GRAY}[{WHITE}{label}:{RESET} {BOLD}{col}{m.title()}{RESET}{GRAY}]{RESET}"
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -157,7 +158,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     rows.append("")
     if all_tasks is not None:
-        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ s SSH │ t Theme │ 1-3 Tab │ U Upd │ q Quit"
+        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
         rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
     rows.append(None)
 
@@ -271,6 +272,70 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         f"{sel}{CYAN}{ft['direction']:<10}{RESET} {WHITE}{truncate(ft['name'], 55):<56}{RESET} "
                         f"{GRAY}{ft['size_mb']:>7.1f} MB{RESET} {bar} {YELLOW}{ft['status']}{RESET}"
                     )
+        elif active_tab == 3:
+            if not fleet_rows:
+                rows.append(f"{YELLOW}Polling all configured hosts...{RESET}")
+            else:
+                online_cnt = sum(1 for r in fleet_rows if r["online"])
+                tot_run = sum(r["running"] for r in fleet_rows)
+                tot_que = sum(r["queued"] for r in fleet_rows)
+                tot_rac = sum(r["rac"] for r in fleet_rows)
+                watts_list = [r["gpu_watts"] for r in fleet_rows if r["gpu_watts"] is not None]
+                pwr_tot = f"  │  {CYAN}GPU: {sum(watts_list):.1f}W{RESET}" if watts_list else ""
+                rows.append(
+                    f"{BOLD}{accent}FLEET ({online_cnt}/{len(fleet_rows)} Online):{RESET}  "
+                    f"{GREEN}{ICON_RUNNING} {tot_run} Run{RESET}  {YELLOW}{ICON_QUEUED} {tot_que} Que{RESET}  "
+                    f"{WHITE}RAC: {BOLD}{YELLOW}{fmt_credit(tot_rac)}{RESET}{pwr_tot}  "
+                    f"{GRAY}(Enter: open host){RESET}"
+                )
+                rows.append(None)
+                host_w = max(20, target_w - 71)
+                rows.append(
+                    f"{BOLD}{WHITE}{'HOST':<{host_w}} {'STATUS':<10} {'RUN/QUE':>9} {'MODES':>9} "
+                    f"{'RAC':>11} {'CPU/RAM':>9} {'TEMP':>8} {'GPU PWR':>8}{RESET}"
+                )
+                rows.append(None)
+                for r_i, fr in enumerate(fleet_rows):
+                    sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                    cur = "*" if fr["idx"] == host_idx else ""
+                    label = truncate(f"{fr['name']} ({fr['host']}){cur}", host_w - 2)
+                    h_col = f"{BOLD}{WHITE}{label:<{host_w - 1}}{RESET}"
+                    r_num = len(rows) + 2
+                    hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+                    if fr["online"]:
+                        st_col = f"{GREEN}{'● Online':<10}{RESET}"
+                        rq_txt = f"{fr['running']}/{fr['queued']}"
+                        rq_col = f"{WHITE}{rq_txt:>9}{RESET}"
+                        def _m_tag(m):
+                            ml = (m or "auto").lower()
+                            if ml == "always":
+                                return f"{BOLD}{GREEN}Al{RESET}"
+                            if ml == "never":
+                                return f"{BOLD}{RED}Nv{RESET}"
+                            return f"{BOLD}{CYAN}Au{RESET}"
+
+                        m_col = f" {_m_tag(fr['cpu_mode'])}{GRAY}/{RESET}{_m_tag(fr['gpu_mode'])}{GRAY}/{RESET}{_m_tag(fr['net_mode'])}"
+                        rac_col = f"{YELLOW}{fmt_credit(fr['rac']):>11}{RESET}"
+                        hw_txt = f"{fr['cpu_pct']:.0f}%/{fr['mem_pct']:.0f}%" if (fr["cpu_pct"] is not None and fr["mem_pct"] is not None) else "N/A"
+                        hw_col = f"{WHITE}{hw_txt:>9}{RESET}"
+                        tv = fr["max_temp"]
+                        if tv is not None:
+                            tc = RED if tv >= 85 else (YELLOW if tv >= 72 else GREEN)
+                            t_txt = f"{tv:.1f}°C"
+                            t_col = f"{tc}{t_txt:>8}{RESET}"
+                        else:
+                            t_col = f"{GRAY}{'N/A':>8}{RESET}"
+                        pw = f"{fr['gpu_watts']:.1f}W" if fr["gpu_watts"] is not None else "N/A"
+                        p_col = f"{CYAN}{pw:>8}{RESET}"
+                    else:
+                        st_col = f"{RED}{'✕ Offline':<10}{RESET}"
+                        rq_col = f"{GRAY}{'-':>9}{RESET}"
+                        m_col = f"{GRAY}{'-':>9}{RESET}"
+                        rac_col = f"{GRAY}{'-':>11}{RESET}"
+                        hw_col = f"{GRAY}{'-':>9}{RESET}"
+                        t_col = f"{GRAY}{'-':>8}{RESET}"
+                        p_col = f"{GRAY}{'-':>8}{RESET}"
+                    rows.append(f"{sel}{h_col} {st_col} {rq_col} {m_col} {rac_col} {hw_col} {t_col} {p_col}")
 
     rows.append(None)
     rows.extend(format_hardware_lines(hw, active_host))
