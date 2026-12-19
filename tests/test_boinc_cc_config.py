@@ -95,13 +95,13 @@ class TestBoincCcConfig(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("rejected", msg)
 
-        with patch("core.boinc_cc_config._rpc_call", return_value="<boinc_gui_rpc_reply><success/></boinc_gui_rpc_reply>") as rpc_mock, \
-             patch("core.boinc_cc_config.run_boinccmd", return_value="") as cmd_mock:
+        with patch("core.boinc_cc_config._rpc_call", return_value="<boinc_gui_rpc_reply><success/></boinc_gui_rpc_reply>") as rpc_mock:
             ok, msg = boinc_cc_config.save_cc_config("<cc_config><options/></cc_config>", {"host": "h1", "passwd": "pw"})
         self.assertTrue(ok)
         self.assertIn("saved", msg)
-        rpc_mock.assert_called_once()
-        cmd_mock.assert_called_once_with(["--read_cc_config"], cwd=None, host="h1", passwd="pw")
+        self.assertEqual(rpc_mock.call_count, 2)
+        self.assertIn("<set_cc_config>", rpc_mock.call_args_list[0][0][2])
+        self.assertEqual(rpc_mock.call_args_list[1][0][2], "<read_cc_config/>")
 
 
 if __name__ == "__main__":

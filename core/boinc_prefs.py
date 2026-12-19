@@ -2,7 +2,7 @@ import hashlib
 import os
 import socket
 import xml.etree.ElementTree as ET
-from core.boinc_rpc import DATA_DIRS, find_local_passwd, run_boinccmd
+from core.boinc_rpc import DATA_DIRS, find_local_passwd
 
 DEFAULT_PREFS = {
     "run_on_batteries": False,
@@ -134,8 +134,6 @@ def load_computing_prefs(host_cfg=None, cwd=None):
 
 def save_computing_prefs(prefs, host_cfg=None, cwd=None, clear=False):
     """Set or clear global_prefs_override.xml via BOINC GUI RPC and reload immediately."""
-    host = host_cfg.get("host") if isinstance(host_cfg, dict) else None
-    passwd = host_cfg.get("passwd") if isinstance(host_cfg, dict) else None
     payload = "<set_global_prefs_override>\n</set_global_prefs_override>" if clear else (
         f"<set_global_prefs_override>\n{build_prefs_xml(prefs)}</set_global_prefs_override>"
     )
@@ -144,7 +142,9 @@ def save_computing_prefs(prefs, host_cfg=None, cwd=None, clear=False):
         reply = _rpc_call(host_cfg, cwd, payload)
         if "<error>" in reply:
             return False, f"BOINC RPC rejected override: {reply.strip()}"
-        run_boinccmd(["--read_global_prefs_override"], cwd=cwd, host=host, passwd=passwd)
+        reload_reply = _rpc_call(host_cfg, cwd, "<read_global_prefs_override/>")
+        if "<error>" in reload_reply:
+            return False, f"BOINC RPC reload failed: {reload_reply.strip()}"
         return True, "Cleared preference overrides" if clear else "Computing preferences applied"
     except Exception as e:
         return False, str(e)

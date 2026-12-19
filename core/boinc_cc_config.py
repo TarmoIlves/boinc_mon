@@ -1,6 +1,5 @@
 import xml.etree.ElementTree as ET
 from core.boinc_prefs import _rpc_call
-from core.boinc_rpc import run_boinccmd
 
 DEFAULT_OPTIONS = {
     "use_all_gpus": False,
@@ -144,9 +143,7 @@ def load_cc_config(host_cfg=None, cwd=None):
         return dict(DEFAULT_OPTIONS), dict(DEFAULT_LOG_FLAGS), {}, BASE_XML, False, str(e)
 
 def save_cc_config(xml_body, host_cfg=None, cwd=None):
-    """Write cc_config.xml via BOINC GUI RPC and trigger --read_cc_config."""
-    host = host_cfg.get("host") if isinstance(host_cfg, dict) else None
-    passwd = host_cfg.get("passwd") if isinstance(host_cfg, dict) else None
+    """Write cc_config.xml via BOINC GUI RPC and trigger <read_cc_config/>."""
     clean_xml = _extract_cc_xml(xml_body)
     try:
         ET.fromstring(clean_xml)
@@ -157,7 +154,9 @@ def save_cc_config(xml_body, host_cfg=None, cwd=None):
         reply = _rpc_call(host_cfg, cwd, f"<set_cc_config>\n{clean_xml}\n</set_cc_config>")
         if "<error>" in reply:
             return False, f"BOINC RPC rejected cc_config: {reply.strip()}"
-        run_boinccmd(["--read_cc_config"], cwd=cwd, host=host, passwd=passwd)
+        reload_reply = _rpc_call(host_cfg, cwd, "<read_cc_config/>")
+        if "<error>" in reload_reply:
+            return False, f"BOINC RPC reload failed: {reload_reply.strip()}"
         return True, "cc_config.xml saved & reloaded"
     except Exception as e:
         return False, str(e)

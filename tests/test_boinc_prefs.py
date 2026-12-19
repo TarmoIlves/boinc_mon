@@ -47,21 +47,24 @@ class TestBoincPrefs(unittest.TestCase):
         self.assertEqual(prefs, boinc_prefs.DEFAULT_PREFS)
 
     def test_save_computing_prefs_apply_and_clear(self):
-        with patch("core.boinc_prefs._rpc_call", return_value="<boinc_gui_rpc_reply><success/></boinc_gui_rpc_reply>") as rpc_mock, \
-             patch("core.boinc_prefs.run_boinccmd", return_value="") as cmd_mock:
+        with patch("core.boinc_prefs._rpc_call", return_value="<boinc_gui_rpc_reply><success/></boinc_gui_rpc_reply>") as rpc_mock:
             ok, msg = boinc_prefs.save_computing_prefs(boinc_prefs.DEFAULT_PREFS, {"host": "h1", "passwd": "pw"}, clear=False)
             self.assertTrue(ok)
             self.assertIn("applied", msg)
-            self.assertIn("<global_preferences>", rpc_mock.call_args[0][2])
-            cmd_mock.assert_called_with(["--read_global_prefs_override"], cwd=None, host="h1", passwd="pw")
+            self.assertEqual(rpc_mock.call_count, 2)
+            self.assertIn("<global_preferences>", rpc_mock.call_args_list[0][0][2])
+            self.assertEqual(rpc_mock.call_args_list[1][0][2], "<read_global_prefs_override/>")
 
+            rpc_mock.reset_mock()
             ok2, msg2 = boinc_prefs.save_computing_prefs(boinc_prefs.DEFAULT_PREFS, {"host": "h1", "passwd": "pw"}, clear=True)
             self.assertTrue(ok2)
             self.assertIn("Cleared", msg2)
+            self.assertEqual(rpc_mock.call_count, 2)
             self.assertEqual(
-                rpc_mock.call_args[0][2],
+                rpc_mock.call_args_list[0][0][2],
                 "<set_global_prefs_override>\n</set_global_prefs_override>",
             )
+            self.assertEqual(rpc_mock.call_args_list[1][0][2], "<read_global_prefs_override/>")
 
 
 if __name__ == "__main__":
