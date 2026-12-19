@@ -10,7 +10,7 @@ from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESE
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs
 from cli.terminal_props import prompt_project_properties, show_host_properties, show_task_properties
 from cli.terminal_views import TABS, build_dashboard
-from core import boinc_actions, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from core.prefixes import get_official_boinc_projects
 
 MODE_CYCLE = ["auto", "always", "never"]
@@ -467,6 +467,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        boinc_prefs.close_all_rpc_sockets()
         ssh_telemetry.close_all_sockets()
         if old_settings is not None:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)

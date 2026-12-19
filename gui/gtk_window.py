@@ -5,7 +5,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from core import boinc_actions, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from gui.gtk_prefs import ComputingPrefsDialog
 from gui.gtk_props import AbortTaskConfirmDialog, HostPropertiesDialog, TaskPropertiesDialog
 from gui.gtk_projects import ProjectsPanel
@@ -186,6 +186,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._restart_timer()
 
     def _on_close_request(self, *_):
+        boinc_prefs.close_all_rpc_sockets()
         ssh_telemetry.close_all_sockets()
         if self.cfg.get("remember_window_size", False):
             is_max = self.is_maximized()

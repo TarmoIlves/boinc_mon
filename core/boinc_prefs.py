@@ -1,6 +1,9 @@
+import atexit
 import hashlib
 import os
 import socket
+import threading
+import time
 import xml.etree.ElementTree as ET
 from core.boinc_rpc import DATA_DIRS, find_local_passwd
 
@@ -82,8 +85,100 @@ def build_prefs_xml(prefs):
     lines.append("</global_preferences>\n")
     return "\n".join(lines)
 
+_RPC_POOL = {}
+_RPC_POOL_LOCK = threading.Lock()
+_MAX_IDLE_PER_HOST = 4
+_MAX_IDLE_AGE_SEC = 60.0
+
+
+def _close_socket(sock):
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
+def close_all_rpc_sockets():
+    """Close and clear all pooled persistent BOINC GUI RPC sockets."""
+    with _RPC_POOL_LOCK:
+        for entries in _RPC_POOL.values():
+            for sock, _ts in entries:
+                _close_socket(sock)
+        _RPC_POOL.clear()
+
+
+atexit.register(close_all_rpc_sockets)
+
+
+def _pop_rpc_socket(key):
+    now = time.monotonic()
+    stale = []
+    chosen = None
+    with _RPC_POOL_LOCK:
+        entries = _RPC_POOL.get(key)
+        while entries:
+            sock, ts = entries.pop()
+            if (now - ts) <= _MAX_IDLE_AGE_SEC:
+                chosen = sock
+                break
+            stale.append(sock)
+        if entries is not None and not entries:
+            _RPC_POOL.pop(key, None)
+    for sock in stale:
+        _close_socket(sock)
+    return chosen
+
+
+def _put_rpc_socket(key, sock):
+    overflow = None
+    with _RPC_POOL_LOCK:
+        entries = _RPC_POOL.setdefault(key, [])
+        if len(entries) >= _MAX_IDLE_PER_HOST:
+            overflow = sock
+        else:
+            entries.append((sock, time.monotonic()))
+    if overflow is not None:
+        _close_socket(overflow)
+
+
+def _send_recv(sock, payload):
+    msg = f"<boinc_gui_rpc_request>\n{payload}\n</boinc_gui_rpc_request>\n\x03".encode("utf-8")
+    sock.sendall(msg)
+    chunks = []
+    while True:
+        buf = sock.recv(4096)
+        if not buf:
+            break
+        chunks.append(buf)
+        if b"\x03" in buf:
+            break
+    if not chunks:
+        raise ConnectionError("BOINC RPC connection closed")
+    return b"".join(chunks).replace(b"\x03", b"").decode("utf-8", errors="replace")
+
+
+def _connect_and_auth(h_name, port, passwd, timeout):
+    sock = socket.create_connection((h_name, port), timeout=timeout)
+    try:
+        sock.settimeout(timeout)
+        if passwd:
+            r1 = _send_recv(sock, "<auth1/>")
+            m_start = r1.find("<nonce>")
+            m_end = r1.find("</nonce>")
+            if m_start != -1 and m_end != -1:
+                nonce = r1[m_start + 7:m_end].strip()
+                nonce_hash = hashlib.md5((nonce + passwd).encode("utf-8")).hexdigest()
+                r2 = _send_recv(sock, f"<auth2>\n<nonce_hash>{nonce_hash}</nonce_hash>\n</auth2>")
+                if "<unauthorized/>" in r2:
+                    raise PermissionError("BOINC RPC unauthorized (check RPC password)")
+        return sock
+    except Exception:
+        _close_socket(sock)
+        raise
+
+
 def _rpc_call(host_cfg, cwd, request_xml, timeout=4.0):
-    """Send an authenticated BOINC GUI RPC request over TCP (port 31416)."""
+    """Send an authenticated BOINC GUI RPC request over TCP (port 31416) with socket reuse."""
     raw_host = (host_cfg.get("host") if isinstance(host_cfg, dict) else None) or "127.0.0.1"
     passwd = (host_cfg.get("passwd") if isinstance(host_cfg, dict) else None) or cwd or find_local_passwd() or ""
 
@@ -93,32 +188,26 @@ def _rpc_call(host_cfg, cwd, request_xml, timeout=4.0):
     else:
         h_name, port = raw_host, 31416
 
-    def send_recv(sock, payload):
-        msg = f"<boinc_gui_rpc_request>\n{payload}\n</boinc_gui_rpc_request>\n\x03".encode("utf-8")
-        sock.sendall(msg)
-        chunks = []
-        while True:
-            buf = sock.recv(4096)
-            if not buf:
-                break
-            chunks.append(buf)
-            if b"\x03" in buf:
-                break
-        return b"".join(chunks).replace(b"\x03", b"").decode("utf-8", errors="replace")
+    key = (h_name, port, passwd)
 
-    with socket.create_connection((h_name, port), timeout=timeout) as s:
-        s.settimeout(timeout)
-        if passwd:
-            r1 = send_recv(s, "<auth1/>")
-            m_start = r1.find("<nonce>")
-            m_end = r1.find("</nonce>")
-            if m_start != -1 and m_end != -1:
-                nonce = r1[m_start + 7:m_end].strip()
-                nonce_hash = hashlib.md5((nonce + passwd).encode("utf-8")).hexdigest()
-                r2 = send_recv(s, f"<auth2>\n<nonce_hash>{nonce_hash}</nonce_hash>\n</auth2>")
-                if "<unauthorized/>" in r2:
-                    raise PermissionError("BOINC RPC unauthorized (check RPC password)")
-        return send_recv(s, request_xml)
+    pooled = _pop_rpc_socket(key)
+    if pooled is not None:
+        try:
+            pooled.settimeout(timeout)
+            reply = _send_recv(pooled, request_xml)
+            _put_rpc_socket(key, pooled)
+            return reply
+        except (OSError, EOFError, ConnectionError):
+            _close_socket(pooled)
+
+    sock = _connect_and_auth(h_name, port, passwd, timeout)
+    try:
+        reply = _send_recv(sock, request_xml)
+    except Exception:
+        _close_socket(sock)
+        raise
+    _put_rpc_socket(key, sock)
+    return reply
 
 def load_computing_prefs(host_cfg=None, cwd=None):
     """Fetch active global_prefs_override.xml directly from the BOINC daemon via GUI RPC."""

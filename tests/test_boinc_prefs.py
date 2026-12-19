@@ -66,6 +66,71 @@ class TestBoincPrefs(unittest.TestCase):
             )
             self.assertEqual(rpc_mock.call_args_list[1][0][2], "<read_global_prefs_override/>")
 
+    def test_rpc_socket_reuse_reconnect_and_cleanup(self):
+        class FakeSocket:
+            def __init__(self, responses):
+                self._responses = list(responses)
+                self.sent = []
+                self.closed = False
+
+            def settimeout(self, _t):
+                pass
+
+            def sendall(self, data):
+                self.sent.append(data)
+
+            def recv(self, _n):
+                item = self._responses.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+            def close(self):
+                self.closed = True
+
+        boinc_prefs.close_all_rpc_sockets()
+        s1 = FakeSocket([
+            b"<nonce>abc</nonce>\x03",
+            b"<authorized/>\x03",
+            b"<reply1/>\x03",
+            b"<reply2/>\x03",
+            ConnectionResetError("drop"),
+        ])
+        s2 = FakeSocket([
+            b"<nonce>def</nonce>\x03",
+            b"<authorized/>\x03",
+            b"<reply3/>\x03",
+        ])
+
+        try:
+            with patch("core.boinc_prefs.socket.create_connection", side_effect=[s1, s2]) as mk:
+                r1 = boinc_prefs._rpc_call({"host": "h1", "passwd": "pw"}, None, "<get_state/>")
+                r2 = boinc_prefs._rpc_call({"host": "h1", "passwd": "pw"}, None, "<get_cc_status/>")
+                self.assertEqual(r1, "<reply1/>")
+                self.assertEqual(r2, "<reply2/>")
+                self.assertEqual(mk.call_count, 1)
+                self.assertEqual(sum(b"<auth1/>" in c for c in s1.sent), 1)
+
+                # Pooled s1 fails with ConnectionResetError -> closes s1, opens s2, retries cleanly
+                r3 = boinc_prefs._rpc_call({"host": "h1", "passwd": "pw"}, None, "<get_messages/>")
+                self.assertEqual(r3, "<reply3/>")
+                self.assertTrue(s1.closed)
+                self.assertFalse(s2.closed)
+                self.assertEqual(mk.call_count, 2)
+
+            boinc_prefs.close_all_rpc_sockets()
+            self.assertTrue(s2.closed)
+            self.assertEqual(boinc_prefs._RPC_POOL, {})
+
+            s_unauth = FakeSocket([b"<nonce>xyz</nonce>\x03", b"<unauthorized/>\x03"])
+            with patch("core.boinc_prefs.socket.create_connection", return_value=s_unauth):
+                with self.assertRaises(PermissionError):
+                    boinc_prefs._rpc_call({"host": "h2", "passwd": "bad"}, None, "<get_state/>")
+            self.assertTrue(s_unauth.closed)
+            self.assertEqual(boinc_prefs._RPC_POOL, {})
+        finally:
+            boinc_prefs.close_all_rpc_sockets()
+
 
 if __name__ == "__main__":
     unittest.main()
