@@ -207,7 +207,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         tab_hints = {
             0: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Pause │ x Abort │ Ent Info │ q Quit",
             1: "? Help │ / Filter │ o/O Sort │ Spc Pause │ x Abort │ Ent Info │ q Quit",
-            2: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Retry │ 1-4 Tab │ q Quit",
+            2: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Retry │ x Abort │ 1-4 Tab │ q Quit",
             3: "? Help │ ↑/↓ Host │ Ent Open │ f Bulk Actions │ 1-4 Tab │ q Quit",
         }
         help_line = tab_hints.get(active_tab, tab_hints[0])

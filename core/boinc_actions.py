@@ -79,6 +79,18 @@ def retry_transfer(project_url, filename, cwd=None, host=None, passwd=None):
     return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
 
 
+def abort_transfer(project_url, filename, cwd=None, host=None, passwd=None):
+    url = xml_escape((project_url or "").strip())
+    fname = xml_escape((filename or "").strip())
+    payload = (
+        f"<abort_file_transfer>\n"
+        f"<project_url>{url}</project_url>\n"
+        f"<filename>{fname}</filename>\n"
+        f"</abort_file_transfer>"
+    )
+    return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
+
+
 SNOOZE_DURATION_SEC = 3600
 
 

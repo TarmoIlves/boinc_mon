@@ -180,6 +180,20 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertEqual(msg2, "No New Tasks: ProjOne")
         mock_act2.assert_called_once_with("https://p1.example/", "nomorework", cwd=None, host="h1", passwd=None)
 
+        with redirect_stdout(io.StringIO()), \
+             patch("builtins.input", side_effect=["r", "n"]), \
+             patch("core.boinc_actions.project_action", return_value=(True, "OK")) as mock_act3:
+            msg3 = terminal_props.prompt_project_properties([proj], host="h1", selected_idx=0)
+        self.assertEqual(msg3, "Cancelled")
+        mock_act3.assert_not_called()
+
+        with redirect_stdout(io.StringIO()), \
+             patch("builtins.input", side_effect=["r", "y"]), \
+             patch("core.boinc_actions.project_action", return_value=(True, "OK")) as mock_act4:
+            msg4 = terminal_props.prompt_project_properties([proj], host="h1", selected_idx=0)
+        self.assertEqual(msg4, "Reset ProjOne")
+        mock_act4.assert_called_once_with("https://p1.example/", "reset", cwd=None, host="h1", passwd=None)
+
     def test_event_log_filter_header_and_badges(self):
         msgs = [
             {"seq": 1, "time": "10:00:00", "project": "BOINC", "priority": "1", "severity": "info", "body": "General prefs"},

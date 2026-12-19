@@ -7,7 +7,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from gui.gtk_prefs import ComputingPrefsDialog
-from gui.gtk_props import AbortTaskConfirmDialog, HelpDialog, HostPropertiesDialog, TaskPropertiesDialog
+from gui.gtk_props import AbortTaskConfirmDialog, AbortTransferConfirmDialog, HelpDialog, HostPropertiesDialog, TaskPropertiesDialog
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
@@ -459,6 +459,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _on_retry_transfer(self, ft):
         self._run_action(boinc_actions.retry_transfer, ft["project_url"], ft["name"])
 
+    def _on_abort_transfer(self, ft):
+        AbortTransferConfirmDialog(
+            self,
+            ft,
+            lambda item: self._run_action(boinc_actions.abort_transfer, item["project_url"], item["name"]),
+        ).present()
+
     def _on_fleet_bulk_action(self, action, mode, online_indices):
         hosts = list(self.cfg.get("hosts") or [])
         self.fleet_panel.set_busy(True)
@@ -596,7 +603,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._last_all_tasks = list(all_tasks or [])
             self._render_all_tasks()
         elif visible_tab == "transfers":
-            populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer)
+            populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer, self._on_abort_transfer)
         elif visible_tab == "fleet":
             self.fleet_panel.update(fleet_rows, self.host_idx)
 

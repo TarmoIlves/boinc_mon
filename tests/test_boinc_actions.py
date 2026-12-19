@@ -31,6 +31,16 @@ class TestBoincActions(unittest.TestCase):
             self.assertIn("<retry_file_transfer>", f_payload)
             self.assertIn("f&amp;1.dat", f_payload)
 
+            ok, _ = boinc_actions.abort_transfer("https://p.example/", "f<2>.dat", host="h1")
+            self.assertTrue(ok)
+            a_payload = mock_rpc.call_args[0][2]
+            self.assertIn("<abort_file_transfer>", a_payload)
+            self.assertIn("f&lt;2&gt;.dat", a_payload)
+
+            ok, _ = boinc_actions.project_action("https://p.example/", "reset", host="h1")
+            self.assertTrue(ok)
+            self.assertIn("<project_reset>", mock_rpc.call_args[0][2])
+
     def test_modes_and_simple_rpcs(self):
         with patch("core.boinc_actions._rpc_call", return_value=OK_REPLY) as mock_rpc:
             self.assertTrue(boinc_actions.set_run_mode("always", 60, host="h1")[0])

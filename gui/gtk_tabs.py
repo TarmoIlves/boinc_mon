@@ -238,7 +238,7 @@ def populate_tasks_grid(container, tasks, on_task_action, sort_state=("default",
 
     container.append(grid)
 
-def populate_transfers_grid(container, transfers, on_retry_transfer):
+def populate_transfers_grid(container, transfers, on_retry_transfer, on_abort_transfer=None):
     clear_box(container)
     if not transfers:
         container.append(Gtk.Label(label="No active or pending file transfers.", xalign=0))
@@ -251,7 +251,7 @@ def populate_transfers_grid(container, transfers, on_retry_transfer):
         ("SIZE", 1, False),
         ("PROGRESS", 0.5, False),
         ("STATUS", 0, False),
-        ("ACTION", 0.5, False),
+        ("ACTIONS", 0.5, False),
     ]
     for col_idx, (title, align, expand) in enumerate(headers):
         h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
@@ -275,16 +275,25 @@ def populate_transfers_grid(container, transfers, on_retry_transfer):
         lbl_st = Gtk.Label(label=ft["status"], xalign=0)
         lbl_st.add_css_class("status-warn")
 
+        act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         btn_retry = Gtk.Button(label="↻ Retry")
         btn_retry.add_css_class("mini-btn")
         btn_retry.connect("clicked", lambda *_, item=ft: on_retry_transfer(item))
+        act_box.append(btn_retry)
+
+        if on_abort_transfer is not None:
+            btn_abort = Gtk.Button(label="✕")
+            btn_abort.add_css_class("mini-btn")
+            btn_abort.set_tooltip_text("Abort File Transfer")
+            btn_abort.connect("clicked", lambda *_, item=ft: on_abort_transfer(item))
+            act_box.append(btn_abort)
 
         grid.attach(lbl_dir, 0, r_idx, 1, 1)
         grid.attach(lbl_name, 1, r_idx, 1, 1)
         grid.attach(lbl_size, 2, r_idx, 1, 1)
         grid.attach(pbar, 3, r_idx, 1, 1)
         grid.attach(lbl_st, 4, r_idx, 1, 1)
-        grid.attach(btn_retry, 5, r_idx, 1, 1)
+        grid.attach(act_box, 5, r_idx, 1, 1)
 
     container.append(grid)
 

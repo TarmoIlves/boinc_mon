@@ -88,6 +88,44 @@ class AbortTaskConfirmDialog(Gtk.Window):
         box.append(btn_bar)
 
 
+class AbortTransferConfirmDialog(Gtk.Window):
+    def __init__(self, parent, ft, on_confirm):
+        super().__init__(title="Abort File Transfer", transient_for=parent, modal=True, default_width=460)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        self.set_child(box)
+
+        lbl = Gtk.Label(
+            label=(
+                f"Abort {ft.get('direction', 'File').lower()} '{ft.get('name', '')}' "
+                f"({ft.get('size_mb', 0.0):.1f} MB)?\n"
+                f"The associated task may fail if this file is still required."
+            ),
+            xalign=0,
+            wrap=True,
+        )
+        box.append(lbl)
+
+        btn_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=8,
+            halign=Gtk.Align.END,
+            vexpand=True,
+            valign=Gtk.Align.END,
+        )
+        btn_no = Gtk.Button(label="Cancel")
+        btn_no.connect("clicked", lambda *_: self.close())
+        btn_yes = Gtk.Button(label="Abort Transfer")
+        btn_yes.add_css_class("status-err")
+        btn_yes.connect("clicked", lambda *_: (on_confirm(ft), self.close()))
+        btn_bar.append(btn_no)
+        btn_bar.append(btn_yes)
+        box.append(btn_bar)
+
+
 class HelpDialog(Gtk.Window):
     def __init__(self, parent):
         super().__init__(title="Help & Shortcuts", transient_for=parent, modal=True)

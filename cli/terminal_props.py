@@ -70,8 +70,17 @@ def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, s
 
     choice = input(
         f"\n{WHITE}{CYAN}[u]{WHITE} Update  │  {YELLOW}[s]{WHITE} {sus_lbl}  │  "
-        f"{YELLOW}[n]{WHITE} {nnt_lbl}  │  {GRAY}[Enter]{WHITE} Return: {RESET}"
+        f"{YELLOW}[n]{WHITE} {nnt_lbl}  │  {RED}[r]{WHITE} Reset  │  {GRAY}[Enter]{WHITE} Return: {RESET}"
     ).strip().lower()
+
+    if choice == "r":
+        confirm = input(
+            f"{YELLOW}Confirm reset '{proj.get('name', '')}'? Unfinished workunits will be aborted [y/N]: {RESET}"
+        ).strip().lower()
+        if confirm not in ("y", "yes"):
+            return "Cancelled"
+        ok, msg = boinc_actions.project_action(proj["url"], "reset", cwd=data_dir, host=host, passwd=passwd)
+        return f"Reset {proj.get('name', '')}" if ok else f"Err: {msg}"
 
     action_map = {
         "u": ("update", f"Updated {proj.get('name', '')}"),

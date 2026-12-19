@@ -161,6 +161,44 @@ class DetachConfirmDialog(Gtk.Window):
         btn_bar.append(btn_yes)
         box.append(btn_bar)
 
+
+class ResetConfirmDialog(Gtk.Window):
+    def __init__(self, parent, proj, on_confirm):
+        super().__init__(title="Confirm Project Reset", transient_for=parent, modal=True)
+        self.set_default_size(440, 175)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        self.set_child(box)
+
+        lbl = Gtk.Label(
+            label=(
+                f"Reset '{proj['name']}' on this host?\n"
+                f"All unfinished workunits and cached files for this project will be aborted and re-downloaded."
+            ),
+            xalign=0,
+            wrap=True,
+        )
+        box.append(lbl)
+
+        btn_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=8,
+            halign=Gtk.Align.END,
+            vexpand=True,
+            valign=Gtk.Align.END,
+        )
+        btn_no = Gtk.Button(label="Cancel")
+        btn_no.connect("clicked", lambda *_: self.close())
+        btn_yes = Gtk.Button(label="Reset Project")
+        btn_yes.add_css_class("status-err")
+        btn_yes.connect("clicked", lambda *_: (on_confirm(proj), self.close()))
+        btn_bar.append(btn_no)
+        btn_bar.append(btn_yes)
+        box.append(btn_bar)
+
 class ProjectsPanel(Gtk.Box):
     def __init__(self, on_project_action, on_attach_project, get_cfg):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -191,6 +229,10 @@ class ProjectsPanel(Gtk.Box):
     def _confirm_detach(self, proj):
         root = self.get_root()
         DetachConfirmDialog(root, proj, lambda p: self.on_project_action(p, "detach")).present()
+
+    def _confirm_reset(self, proj):
+        root = self.get_root()
+        ResetConfirmDialog(root, proj, lambda p: self.on_project_action(p, "reset")).present()
 
     def reset(self):
         self._widgets.clear()
@@ -271,12 +313,17 @@ class ProjectsPanel(Gtk.Box):
                     ),
                 )
 
+                btn_rst = Gtk.Button(label="⟲")
+                btn_rst.add_css_class("mini-btn")
+                btn_rst.set_tooltip_text("Reset Project (abort unfinished work & re-download files)")
+                btn_rst.connect("clicked", lambda *_, k=key: self._confirm_reset(self._widgets[k]["data"]))
+
                 btn_det = Gtk.Button(label="✕")
                 btn_det.add_css_class("mini-btn")
                 btn_det.set_tooltip_text("Detach Project")
                 btn_det.connect("clicked", lambda *_, k=key: self._confirm_detach(self._widgets[k]["data"]))
 
-                for b in (btn_info, btn_upd, btn_nnt, btn_sus, btn_det):
+                for b in (btn_info, btn_upd, btn_nnt, btn_sus, btn_rst, btn_det):
                     p_acts.append(b)
 
                 grid.attach(lbl_n, 0, r_idx, 1, 1)

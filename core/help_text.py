@@ -17,7 +17,7 @@ HELP_SECTIONS = (
         "Tasks & File Transfers",
         (
             ("Space  (or ⏸ / ▶ button)", "Suspend / Resume selected task, retry transfer, or open fleet host"),
-            ("x  /  Delete  (or ✕ button)", "Abort selected task (asks for confirmation in both GTK 4 and TUI)"),
+            ("x  /  Delete  (or ✕ button)", "Abort selected task or file transfer (with confirmation in GTK 4 & TUI)"),
             ("Enter  /  v  (or ℹ button)", "Inspect Task Properties (slot, PID, checkpoint, deadline, RAM)"),
             ("/  (or Filter dropdown)", "Filter All Tasks: All, Running, Queued, Suspended, Ready, Error"),
             ("Click Column Header", "Sort Running Tasks or All Tasks by column (▲ asc / ▼ desc)"),
@@ -27,7 +27,7 @@ HELP_SECTIONS = (
     (
         "Projects & Host Controls",
         (
-            ("P  or  Click Project Row", "Project Properties & controls (Update, Suspend/Resume, NNT)"),
+            ("P  or  Click Project Row", "Project Properties & controls (Update, Suspend/Resume, NNT, Reset)"),
             ("U", "Update all attached projects on the active host"),
             ("a  /  d", "Attach project (directory or saved key) / Detach project"),
             ("c  /  g  /  n  (or Click)", "Cycle CPU / GPU / Network mode: Auto, Always, Never"),

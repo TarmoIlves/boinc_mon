@@ -112,6 +112,16 @@ def _prompt_abort_task(task, data_dir, h_addr, h_pass):
     ok, msg = boinc_actions.task_action(task["project_url"], task["name"], "abort", cwd=data_dir, host=h_addr, passwd=h_pass)
     return f"Aborted {task['name'][:28]}" if ok else f"Err: {msg}"
 
+def _prompt_abort_transfer(ft, data_dir, h_addr, h_pass):
+    print(f"{BOLD}{RED}✕ ABORT FILE TRANSFER{RESET}\n")
+    confirm = input(
+        f"{YELLOW}Abort {ft['direction'].lower()} '{ft['name']}' ({ft['size_mb']:.1f} MB)? [y/N]: {RESET}"
+    ).strip().lower()
+    if confirm not in ("y", "yes"):
+        return "Cancelled"
+    ok, msg = boinc_actions.abort_transfer(ft["project_url"], ft["name"], cwd=data_dir, host=h_addr, passwd=h_pass)
+    return f"Aborted {ft['name'][:28]}" if ok else f"Err: {msg}"
+
 def _prompt_detach(projects, data_dir, h_addr, h_pass):
     if not projects:
         return "No projects to detach"
@@ -367,6 +377,9 @@ def main():
             elif action == "ROW_ABORT" and tab_items and active_tab in (0, 1) and not err:
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, h_addr, h_pass))
+            elif action == "ROW_ABORT" and tab_items and active_tab == 2 and not err:
+                item = tab_items[selected_row]
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_transfer(item, data_dir, h_addr, h_pass))
             elif action == "ROW_PROPS" and tab_items and active_tab in (0, 1) and not err:
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: show_task_properties(item))
