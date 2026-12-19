@@ -8,7 +8,7 @@ import tty
 from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs
-from cli.terminal_props import prompt_project_properties, show_host_properties, show_task_properties
+from cli.terminal_props import prompt_project_properties, show_help_screen, show_host_properties, show_task_properties
 from cli.terminal_views import TABS, build_dashboard
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from core.prefixes import get_official_boinc_projects
@@ -410,6 +410,8 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_detach(projects, data_dir, h_addr, h_pass))
             elif action == "CYCLE_THEME":
                 notice = f"Theme: {_cycle_theme(cfg)}"
+            elif action == "HELP":
+                notice = _cooked_input(fd, old_settings, show_help_screen)
             elif action == "CYCLE_LOG_FILTER":
                 log_filter_idx = (log_filter_idx + 1) % len(boinc_rpc.LOG_FILTER_MODES)
                 lf_mode = boinc_rpc.LOG_FILTER_MODES[log_filter_idx]

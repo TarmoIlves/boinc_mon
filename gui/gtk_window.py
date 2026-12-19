@@ -7,7 +7,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from gui.gtk_prefs import ComputingPrefsDialog
-from gui.gtk_props import AbortTaskConfirmDialog, HostPropertiesDialog, TaskPropertiesDialog
+from gui.gtk_props import AbortTaskConfirmDialog, HelpDialog, HostPropertiesDialog, TaskPropertiesDialog
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
@@ -109,11 +109,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         btn_comp_prefs.set_tooltip_text("Computing Preferences (CPU / RAM / Disk / Network)")
         btn_comp_prefs.connect("clicked", self._open_computing_prefs)
 
+        btn_help = Gtk.Button(label="?")
+        btn_help.set_tooltip_text("Help & Shortcuts (? / F1)")
+        btn_help.connect("clicked", self._open_help)
+
         btn_settings = Gtk.Button(label="⚙")
         btn_settings.set_tooltip_text("App Preferences")
         btn_settings.connect("clicked", self._open_settings)
 
-        for w in (self.dd_cpu_mode, self.dd_gpu_mode, self.dd_net_mode, btn_net, btn_bench, btn_cc_cfg, btn_host_info, btn_comp_prefs, self.btn_prev, self.lbl_host, self.btn_next, btn_settings):
+        for w in (self.dd_cpu_mode, self.dd_gpu_mode, self.dd_net_mode, btn_net, btn_bench, btn_cc_cfg, btn_host_info, btn_comp_prefs, self.btn_prev, self.lbl_host, self.btn_next, btn_help, btn_settings):
             right_box.append(w)
         header.pack_end(right_box)
 
@@ -274,6 +278,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if keyval == Gdk.KEY_Right:
             self._switch_host(1)
             return True
+        if keyval in (Gdk.KEY_F1, Gdk.KEY_question):
+            self._open_help()
+            return True
         return False
 
     def _switch_host(self, delta):
@@ -298,6 +305,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _open_settings(self, *_):
         SettingsDialog(self, self.cfg, self._on_settings_saved).present()
+
+    def _open_help(self, *_):
+        HelpDialog(self).present()
 
     def _on_settings_saved(self, new_cfg):
         self.cfg = new_cfg

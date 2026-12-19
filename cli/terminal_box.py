@@ -155,6 +155,8 @@ def read_input(timeout):
         return "CYCLE_TASK_SORT"
     if data == b"O":
         return "TOGGLE_TASK_SORT_DIR"
+    if data in (b"?", b"\x1bOP", b"\x1b[[A"):
+        return "HELP"
     if data in (b"c", b"C"):
         return "CYCLE_CPU"
     if data in (b"g", b"G"):

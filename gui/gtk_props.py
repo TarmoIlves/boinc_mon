@@ -2,8 +2,10 @@ import threading
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_rpc
+from core.help_text import HELP_SECTIONS
 
 def _make_prop_grid(rows):
     grid = Gtk.Grid(column_spacing=16, row_spacing=8)
@@ -84,6 +86,53 @@ class AbortTaskConfirmDialog(Gtk.Window):
         btn_bar.append(btn_no)
         btn_bar.append(btn_yes)
         box.append(btn_bar)
+
+
+class HelpDialog(Gtk.Window):
+    def __init__(self, parent):
+        super().__init__(title="Help & Shortcuts", transient_for=parent, modal=True)
+        self.set_default_size(680, 560)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(16)
+        self.set_child(root)
+
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        content.set_margin_end(8)
+        scroll.set_child(content)
+
+        for section_title, items in HELP_SECTIONS:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.add_css_class("card-box")
+            lbl_sec = Gtk.Label(label=section_title.upper(), xalign=0)
+            lbl_sec.add_css_class("section-title")
+            card.append(lbl_sec)
+
+            grid = Gtk.Grid(column_spacing=18, row_spacing=4)
+            for idx, (key_txt, desc_txt) in enumerate(items):
+                lbl_k = Gtk.Label(label=key_txt, xalign=0, valign=Gtk.Align.START)
+                lbl_k.add_css_class("accent")
+                lbl_k.set_size_request(210, -1)
+                lbl_d = Gtk.Label(label=desc_txt, xalign=0, hexpand=True, wrap=True)
+                grid.attach(lbl_k, 0, idx, 1, 1)
+                grid.attach(lbl_d, 1, idx, 1, 1)
+            card.append(grid)
+            content.append(card)
+
+        root.append(scroll)
+        btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
+        btn_close.connect("clicked", lambda *_: self.close())
+        root.append(btn_close)
 
 class ProjectPropertiesDialog(Gtk.Window):
     def __init__(self, parent, proj):

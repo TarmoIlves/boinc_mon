@@ -201,7 +201,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     rows.append("")
     if all_tasks is not None:
-        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ f Fleet │ m Log │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
+        help_line = "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ / Filt │ o/O Sort │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ f Fleet │ m Log │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
+        hitboxes.append((3, 3, 3, 8, "HELP"))
         rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
     rows.append(None)
 

@@ -1,5 +1,6 @@
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW
 from core import boinc_actions, boinc_rpc
+from core.help_text import HELP_SECTIONS
 
 def show_task_properties(task):
     unckpt_sec = max(0.0, task.get("cpu_sec", 0.0) - task.get("ckpt_sec", 0.0))
@@ -112,5 +113,34 @@ def show_host_properties(active_host, data_dir):
     if choice == "b":
         ok, msg = boinc_actions.run_benchmarks(cwd=data_dir, host=h_addr, passwd=h_pass)
         return "Running CPU benchmarks..." if ok else f"Err: {msg}"
+    return ""
+
+
+def _style_help_key(key_txt):
+    styles = {
+        "[ERR]": f"{BOLD}{RED}",
+        "[WRN]": YELLOW,
+        "[OK ]": GREEN,
+        "info": WHITE,
+        "● Online!": f"{BOLD}{RED}",
+    }
+    if key_txt in styles:
+        return f"{styles[key_txt]}{key_txt:<28}{RESET}"
+    if "Yellow" in key_txt:
+        return f"{BOLD}{YELLOW}{key_txt:<28}{RESET}"
+    if "Red" in key_txt:
+        return f"{BOLD}{RED}{key_txt:<28}{RESET}"
+    return f"{BOLD}{CYAN}{key_txt:<28}{RESET}"
+
+
+def show_help_screen():
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}? BOINC MONITOR — HELP & SHORTCUTS{RESET}")
+    for section_title, items in HELP_SECTIONS:
+        print(f"\n{BOLD}{WHITE}{section_title}{RESET}")
+        print(f"{GRAY}{'─' * 72}{RESET}")
+        for key_txt, desc_txt in items:
+            print(f"  {_style_help_key(key_txt)}  {WHITE}{desc_txt}{RESET}")
+    input(f"\n{CYAN}Press Enter to return...{RESET}")
     return ""
 

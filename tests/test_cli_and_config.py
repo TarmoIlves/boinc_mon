@@ -305,6 +305,36 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertIn("! 1 Err, 1 Due, 1 Hot", rendered)
         self.assertIn("● Online!", rendered)
 
+    def test_help_screen_and_tui_hitbox(self):
+        from core import help_text
+
+        titles = [sec for sec, _ in help_text.HELP_SECTIONS]
+        self.assertIn("Navigation & Views", titles)
+        self.assertIn("Event Log Filter & Severity Badges", titles)
+        self.assertIn("Mode, Status & Alert Indicators", titles)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf), patch("builtins.input", return_value=""):
+            res = terminal_props.show_help_screen()
+        self.assertEqual(res, "")
+        out = buf.getvalue()
+        self.assertIn("HELP & SHORTCUTS", out)
+        self.assertIn("[ERR]", out)
+        self.assertIn("[WRN]", out)
+        self.assertIn("[OK ]", out)
+
+        rendered = terminal_views.build_dashboard(
+            all_tasks=[], projects=[], transfers=[], messages=[], hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=0, cfg={"refresh_seconds": 2}, error=None,
+        )
+        lines = rendered.splitlines()
+        actions = {act: (r_min, c_min, c_max) for r_min, _r_max, c_min, c_max, act in terminal_box._hitboxes}
+        self.assertIn("HELP", actions)
+        r_min, c_min, c_max = actions["HELP"]
+        self.assertEqual(terminal_theme.ANSI_RE.sub("", lines[r_min - 1])[c_min - 1 : c_max], "? Help")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,70 @@
+"""Shared Help & Shortcuts legend content for both GTK 4 and Terminal TUI."""
+
+HELP_SECTIONS = (
+    (
+        "Navigation & Views",
+        (
+            ("◀ / ▶  or  h / l  or  Click", "Switch active BOINC host (also Left/Right arrows in GTK 4)"),
+            ("1 – 4  or  Tab  or  Click", "Switch tab: Running, All Tasks, Transfers, Fleet Overview"),
+            ("↑ / ↓  or  j / k", "Move row selection in TUI task, transfer, or fleet lists"),
+            ("PgUp / PgDn  or  Wheel", "Scroll long task or transfer lists in TUI"),
+            ("?  or  F1  (or Click ? Help)", "Open this Help & Shortcuts reference"),
+            ("t  /  ⚙ Settings", "Cycle color theme in TUI / open Settings dialog in GTK 4"),
+            ("q  /  Ctrl+C", "Quit and cleanly close RPC & SSH sockets"),
+        ),
+    ),
+    (
+        "Tasks & File Transfers",
+        (
+            ("Space  (or ⏸ / ▶ button)", "Suspend / Resume selected task, retry transfer, or open fleet host"),
+            ("x  /  Delete  (or ✕ button)", "Abort selected task (asks for confirmation in both GTK 4 and TUI)"),
+            ("Enter  /  v  (or ℹ button)", "Inspect Task Properties (slot, PID, checkpoint, deadline, RAM)"),
+            ("/  (or Filter dropdown)", "Filter All Tasks: All, Running, Queued, Suspended, Ready, Error"),
+            ("Click Column Header", "Sort Running Tasks or All Tasks by column (▲ asc / ▼ desc)"),
+            ("o  /  O  (TUI)", "Cycle sort column (o) or flip sort direction ▲/▼ (O)"),
+        ),
+    ),
+    (
+        "Projects & Host Controls",
+        (
+            ("P  or  Click Project Row", "Project Properties & controls (Update, Suspend/Resume, NNT)"),
+            ("U", "Update all attached projects on the active host"),
+            ("a  /  d", "Attach project (directory or saved key) / Detach project"),
+            ("c  /  g  /  n  (or Click)", "Cycle CPU / GPU / Network mode: Auto, Always, Never"),
+            ("b  (or ⏱ button)", "Run CPU benchmarks on the active host"),
+            ("i  (or ℹ Host button)", "Show Host Info (CPU, Whetstone/Dhrystone MIPS, RAM, disk)"),
+            ("p  (or ⚡ Prefs button)", "Edit global_prefs_override.xml via BOINC GUI RPC"),
+            ("R  (or 📄 Cfg button)", "Edit & reload cc_config.xml via BOINC GUI RPC"),
+            ("s  (or SSH unlock button)", "Enter SSH password or key passphrase for remote telemetry"),
+        ),
+    ),
+    (
+        "Fleet-Wide Bulk Actions",
+        (
+            ("f  /  F  (or Fleet buttons)", "Run bulk actions across all online hosts simultaneously"),
+            ("Update Projects", "Trigger project update on every project across online hosts"),
+            ("Retry Transfers", "Retry all transfers + send network_available to online hosts"),
+            ("Set CPU / GPU / Net Mode", "Apply Auto, Always, or Never mode across all online hosts"),
+        ),
+    ),
+    (
+        "Event Log Filter & Severity Badges",
+        (
+            ("m  /  M  (or Log dropdown)", "Cycle Event Log filter: All → Warn+Err → Error (keeps seqno order)"),
+            ("[ERR]", "Red (bold): pri 2/3 or failure/error/abort/HTTP 4xx–5xx messages"),
+            ("[WRN]", "Yellow: pri 4 or backoff/deferring/no tasks/suspending/timeout"),
+            ("[OK ]", "Green: finished/completed/starting task/resuming/reported/new tasks"),
+            ("info", "White: general neutral client and preference messages"),
+        ),
+    ),
+    (
+        "Mode, Status & Alert Indicators",
+        (
+            ("Au  /  Al  /  Nv", "Fleet C/G/N modes: Au = Auto (Cyan), Al = Always (Green), Nv = Never (Red)"),
+            ("! HH:MM:SS  (Yellow)", "Approaching task deadline (12 hours or less remaining)"),
+            ("! HH:MM:SS  (Red)", "Critical or overdue task deadline (3 hours or less remaining)"),
+            ("✕ N Err  /  ! N Due", "Active host header summary for error tasks & deadline alerts"),
+            ("● Online!", "Fleet row alert: host has error tasks, deadline alerts, or temp ≥ 85°C"),
+        ),
+    ),
+)
