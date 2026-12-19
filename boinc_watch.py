@@ -9,6 +9,8 @@ from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs
 from cli.terminal_props import (
+    prompt_log_export,
+    prompt_log_search,
     prompt_project_properties,
     show_disk_usage,
     show_help_screen,
@@ -224,6 +226,7 @@ def main():
     selected_row = 0
     scroll_offset = 0
     log_filter_idx = 0
+    log_query = ""
     task_filter_idx = 0
     task_sorts = {0: ("default", False), 1: ("default", False)}
     tab_sort_cols = {
@@ -323,6 +326,7 @@ def main():
                     active, host_idx, len(hosts), active_tab, cfg, err, notice,
                     selected_row, fleet_rows, scroll_offset=scroll_offset, window_size=window_size,
                     log_filter=boinc_rpc.LOG_FILTER_MODES[log_filter_idx],
+                    log_query=log_query,
                     task_filter=tf_mode,
                     task_sort=ts_mode,
                     task_sort_desc=ts_desc,
@@ -469,6 +473,16 @@ def main():
                 log_filter_idx = (log_filter_idx + 1) % len(boinc_rpc.LOG_FILTER_MODES)
                 lf_mode = boinc_rpc.LOG_FILTER_MODES[log_filter_idx]
                 notice = f"Log filter: {boinc_rpc.LOG_FILTER_LABELS[lf_mode]}"
+            elif action == "LOG_SEARCH":
+                log_query = _cooked_input(fd, old_settings, lambda: prompt_log_search(log_query))
+                notice = f"Log search: '{log_query}'" if log_query else "Log search cleared"
+            elif action == "LOG_EXPORT":
+                lf_mode = boinc_rpc.LOG_FILTER_MODES[log_filter_idx]
+                notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: prompt_log_export(messages, lf_mode, log_query, active),
+                )
             elif action == "CYCLE_TASK_FILTER":
                 task_filter_idx = (task_filter_idx + 1) % len(boinc_rpc.TASK_FILTER_MODES)
                 selected_row = 0

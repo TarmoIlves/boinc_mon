@@ -155,7 +155,7 @@ def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes)
     return " ".join(parts)
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query=""):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -498,19 +498,32 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         norm_filter = (log_filter or "all").strip().lower()
         if norm_filter not in LOG_FILTER_LABELS:
             norm_filter = "all"
-        filtered_msgs = filter_messages(messages, norm_filter)
+        clean_query = (log_query or "").strip()
+        filtered_msgs = filter_messages(messages, norm_filter, clean_query)
         filter_lbl = LOG_FILTER_LABELS[norm_filter]
         hdr_left = "EVENT LOG  "
         btn_txt = f"[ m: {filter_lbl} ]"
-        cnt_txt = f"({len(filtered_msgs)}/{len(messages)})" if norm_filter != "all" else f"({len(messages)})"
+        search_txt = f'[ M: "{truncate(clean_query, 10)}" ]' if clean_query else "[ M: Search ]"
+        export_txt = "[ e: Export ]"
+        has_log_filter = norm_filter != "all" or bool(clean_query)
+        cnt_txt = f"({len(filtered_msgs)}/{len(messages)})" if has_log_filter else f"({len(messages)})"
         log_row_num = len(rows) + 2
         c_start = 3 + len(hdr_left)
         hitboxes.append((log_row_num, log_row_num, c_start, c_start + len(btn_txt) - 1, "CYCLE_LOG_FILTER"))
+        c_search = c_start + len(btn_txt) + 2
+        hitboxes.append((log_row_num, log_row_num, c_search, c_search + len(search_txt) - 1, "LOG_SEARCH"))
+        c_export = c_search + len(search_txt) + 2
+        hitboxes.append((log_row_num, log_row_num, c_export, c_export + len(export_txt) - 1, "LOG_EXPORT"))
         btn_col = CYAN if norm_filter == "all" else (YELLOW if norm_filter == "warn" else RED)
-        rows.append(f"{BOLD}{WHITE}{hdr_left}{RESET}{BOLD}{btn_col}{btn_txt}{RESET}  {GRAY}{cnt_txt}{RESET}")
+        s_col = YELLOW if clean_query else CYAN
+        rows.append(
+            f"{BOLD}{WHITE}{hdr_left}{RESET}{BOLD}{btn_col}{btn_txt}{RESET}  "
+            f"{BOLD}{s_col}{search_txt}{RESET}  {BOLD}{CYAN}{export_txt}{RESET}  {GRAY}{cnt_txt}{RESET}"
+        )
 
         if not filtered_msgs:
-            rows.append(f"{GRAY}No messages matching '{filter_lbl}' ({len(messages)} in buffer).{RESET}")
+            q_hint = f" & '{clean_query}'" if clean_query else ""
+            rows.append(f"{GRAY}No messages matching '{filter_lbl}'{q_hint} ({len(messages)} in buffer).{RESET}")
         else:
             min_lines = max(1, int(cfg.get("message_count", 6)))
             term_rows = shutil.get_terminal_size((140, 36)).lines

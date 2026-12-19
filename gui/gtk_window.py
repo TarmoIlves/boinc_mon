@@ -327,6 +327,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._timer_id = GLib.timeout_add_seconds(interval, self._poll_async)
 
     def _on_key_pressed(self, _ctrl, keyval, _keycode, _state):
+        if isinstance(self.get_focus(), Gtk.Editable):
+            return False
         if keyval == Gdk.KEY_Left:
             self._switch_host(-1)
             return True
@@ -668,6 +670,6 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             if h_key not in self._prompted_ssh_hosts:
                 self._prompted_ssh_hosts.add(h_key)
                 self._prompt_ssh_secret(active)
-        self.log_panel.update(messages)
+        self.log_panel.update(messages, host_name=active["name"])
         return False
 

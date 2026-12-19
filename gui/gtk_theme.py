@@ -90,13 +90,13 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
     notebook > stack {{
         background-color: {bg_hex};
     }}
-    entry, spinbutton, spinbutton text {{
+    entry, searchentry, spinbutton, spinbutton text {{
         background-color: shade({bg_hex}, 0.82);
         color: #f0f4f8;
         border: 1px solid alpha({accent_hex}, 0.32);
         caret-color: {accent_hex};
     }}
-    entry:focus, spinbutton:focus-within {{
+    entry:focus, searchentry:focus-within, spinbutton:focus-within {{
         border-color: {accent_hex};
     }}
     stackswitcher button {{

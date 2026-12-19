@@ -52,9 +52,11 @@ HELP_SECTIONS = (
         ),
     ),
     (
-        "Event Log Filter & Severity Badges",
+        "Event Log Filter, Search & Export",
         (
-            ("m  /  M  (or Log dropdown)", "Cycle Event Log filter: All → Warn+Err → Error (keeps seqno order)"),
+            ("m  (or Log dropdown)", "Cycle Event Log severity: All → Warn+Err → Error (keeps seqno order)"),
+            ("M  (or Log Search box)", "Filter Event Log by text (project, message body, time); blank clears"),
+            ("e  (or 📋 Copy / 💾 Save)", "Export Event Log to a file (TUI & GTK 4) or copy visible lines (GTK 4)"),
             ("[ERR]", "Red (bold): pri 2/3 or failure/error/abort/HTTP 4xx–5xx messages"),
             ("[WRN]", "Yellow: pri 4 or backoff/deferring/no tasks/suspending/timeout"),
             ("[OK ]", "Green: finished/completed/starting task/resuming/reported/new tasks"),

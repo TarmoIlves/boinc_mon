@@ -1,11 +1,15 @@
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
 from core.boinc_rpc import (
     LOG_FILTER_LABELS,
     LOG_FILTER_MODES,
+    default_log_export_path,
+    export_messages_to_file,
     filter_messages,
+    format_messages_text,
     resolve_message_severity,
     severity_badge,
 )
@@ -122,16 +126,39 @@ class EventLogPanel(Gtk.Box):
         self.add_css_class("card-box")
         self._last_sig = None
         self._filter_mode = "all"
+        self._search_query = ""
+        self._host_name = "Localhost"
         self._all_messages = []
+        self._feedback_timer = None
 
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        lbl_m = Gtk.Label(label="EVENT LOG", xalign=0, hexpand=True)
+        lbl_m = Gtk.Label(label="EVENT LOG", xalign=0)
         lbl_m.add_css_class("section-title")
+        self.lbl_count = Gtk.Label(label="", xalign=0, hexpand=True)
+        self.lbl_count.add_css_class("muted")
+        self.lbl_feedback = Gtk.Label(label="", xalign=1)
+        self.lbl_feedback.add_css_class("muted")
+
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.set_placeholder_text("Search log...")
+        self.search_entry.set_size_request(190, -1)
+        self.search_entry.set_tooltip_text("Filter Event Log by text (project, body, time)")
+        self.search_entry.connect("search-changed", self._on_search_changed)
+
         self.dd_filter = Gtk.DropDown.new_from_strings([LOG_FILTER_LABELS[m] for m in LOG_FILTER_MODES])
         self.dd_filter.set_tooltip_text("Filter Event Log by severity")
         self.dd_filter.connect("notify::selected", self._on_filter_changed)
-        hdr.append(lbl_m)
-        hdr.append(self.dd_filter)
+
+        self.btn_copy = Gtk.Button(label="📋 Copy")
+        self.btn_copy.set_tooltip_text("Copy visible Event Log lines to clipboard")
+        self.btn_copy.connect("clicked", self._on_copy_clicked)
+
+        self.btn_save = Gtk.Button(label="💾 Save")
+        self.btn_save.set_tooltip_text("Export Event Log (visible or full) to a text file")
+        self.btn_save.connect("clicked", self._on_save_clicked)
+
+        for w in (lbl_m, self.lbl_count, self.lbl_feedback, self.search_entry, self.dd_filter, self.btn_copy, self.btn_save):
+            hdr.append(w)
         self.append(hdr)
 
         self.scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -142,12 +169,115 @@ class EventLogPanel(Gtk.Box):
         self.scroll.set_child(self.view)
         self.append(self.scroll)
 
+    def _visible_messages(self):
+        return filter_messages(self._all_messages, self._filter_mode, self._search_query)
+
+    def _show_feedback(self, text, is_err=False):
+        if self._feedback_timer is not None:
+            GLib.source_remove(self._feedback_timer)
+            self._feedback_timer = None
+        self.lbl_feedback.remove_css_class("status-err")
+        self.lbl_feedback.remove_css_class("status-ok")
+        self.lbl_feedback.remove_css_class("muted")
+        self.lbl_feedback.add_css_class("status-err" if is_err else "status-ok")
+        self.lbl_feedback.set_text(text)
+
+        def clear():
+            self._feedback_timer = None
+            self.lbl_feedback.set_text("")
+            return False
+
+        self._feedback_timer = GLib.timeout_add(3000, clear)
+
+    def _on_search_changed(self, entry):
+        self._search_query = entry.get_text().strip()
+        self._last_sig = None
+        self.update(self._all_messages)
+
     def _on_filter_changed(self, *_):
         idx = self.dd_filter.get_selected()
         if 0 <= idx < len(LOG_FILTER_MODES):
             self._filter_mode = LOG_FILTER_MODES[idx]
             self._last_sig = None
             self.update(self._all_messages)
+
+    def _on_copy_clicked(self, *_):
+        shown = self._visible_messages()
+        if not shown:
+            self._show_feedback("Nothing to copy", is_err=True)
+            return
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._show_feedback("Clipboard unavailable", is_err=True)
+            return
+        display.get_clipboard().set(format_messages_text(shown))
+        self._show_feedback(f"Copied {len(shown)} line(s)")
+
+    def _on_save_clicked(self, *_):
+        if not self._all_messages:
+            self._show_feedback("No messages to export", is_err=True)
+            return
+        shown = self._visible_messages()
+        has_filter = self._filter_mode != "all" or bool(self._search_query)
+        parent = self.get_root()
+        dlg = Gtk.Window(
+            title="Export Event Log",
+            transient_for=parent if isinstance(parent, Gtk.Window) else None,
+            modal=True,
+            default_width=520,
+        )
+        dlg.set_titlebar(Gtk.HeaderBar())
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (dlg.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        dlg.add_controller(key_ctrl)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        dlg.set_child(box)
+
+        lbl_info = Gtk.Label(
+            label=f"Export Event Log for {self._host_name} ({len(shown)} visible / {len(self._all_messages)} total buffered):",
+            xalign=0,
+            wrap=True,
+        )
+        box.append(lbl_info)
+
+        chk_filtered = Gtk.CheckButton(
+            label=f"Export filtered/searched messages only ({len(shown)} line(s))"
+        )
+        chk_filtered.set_active(has_filter)
+        chk_filtered.set_sensitive(has_filter)
+        box.append(chk_filtered)
+
+        entry_path = Gtk.Entry(text=default_log_export_path(self._host_name), hexpand=True)
+        box.append(entry_path)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        b_cancel = Gtk.Button(label="Cancel")
+        b_save = Gtk.Button(label="Save File")
+        b_save.add_css_class("suggested-action")
+        dlg.set_default_widget(b_save)
+
+        def do_save(*_):
+            path_txt = entry_path.get_text().strip()
+            target_msgs = shown if (has_filter and chk_filtered.get_active()) else self._all_messages
+            ok, msg = export_messages_to_file(target_msgs, path_txt)
+            dlg.close()
+            self._show_feedback(msg if not ok else f"Saved {len(target_msgs)} line(s)", is_err=not ok)
+
+        b_cancel.connect("clicked", lambda *_: dlg.close())
+        b_save.connect("clicked", do_save)
+        entry_path.connect("activate", do_save)
+        btn_row.append(b_cancel)
+        btn_row.append(b_save)
+        box.append(btn_row)
+        dlg.present()
+        entry_path.grab_focus()
 
     def reset(self):
         self._last_sig = None
@@ -159,11 +289,22 @@ class EventLogPanel(Gtk.Box):
             adj.set_value(adj.get_upper() - adj.get_page_size())
         return False
 
-    def update(self, messages):
+    def update(self, messages, host_name=None):
+        if host_name:
+            self._host_name = host_name
         self._all_messages = list(messages or [])
-        shown = filter_messages(self._all_messages, self._filter_mode)
+        shown = self._visible_messages()
+        has_filter = self._filter_mode != "all" or bool(self._search_query)
+        if not self._all_messages:
+            self.lbl_count.set_text("")
+        elif has_filter:
+            self.lbl_count.set_text(f"({len(shown)}/{len(self._all_messages)})")
+        else:
+            self.lbl_count.set_text(f"({len(self._all_messages)})")
+
         msg_sig = (
             self._filter_mode,
+            self._search_query,
             len(self._all_messages),
             tuple((m.get("seq"), m.get("body")) for m in shown),
         )
@@ -192,9 +333,10 @@ class EventLogPanel(Gtk.Box):
         it = buf.get_end_iter()
         if not shown and self._all_messages:
             lbl = LOG_FILTER_LABELS.get(self._filter_mode, self._filter_mode)
+            q_hint = f" & '{self._search_query}'" if self._search_query else ""
             buf.insert_with_tags(
                 it,
-                f"No messages matching '{lbl}' ({len(self._all_messages)} in buffer).",
+                f"No messages matching '{lbl}'{q_hint} ({len(self._all_messages)} in buffer).",
                 t_time,
             )
             return

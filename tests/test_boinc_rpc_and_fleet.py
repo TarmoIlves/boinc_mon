@@ -639,6 +639,39 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertIsNone(s_err)
         self.assertIn("BOINC RPC", msg)
 
+    def test_filter_messages_query_and_export(self):
+        import os
+        import tempfile
+
+        msgs = [
+            {"seq": 1, "time": "10:00:00", "project": "BOINC", "priority": "1", "severity": "info", "body": "General prefs updated"},
+            {"seq": 2, "time": "10:00:01", "project": "Einstein@Home", "priority": "1", "severity": "ok", "body": "Finished download"},
+            {"seq": 3, "time": "10:00:02", "project": "Einstein@Home", "priority": "3", "severity": "warn", "body": "Scheduler backoff"},
+            {"seq": 4, "time": "10:00:03", "project": "PrimeGrid", "priority": "2", "severity": "error", "body": "Download failed HTTP 500"},
+        ]
+        self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "all", "einstein")], [2, 3])
+        self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "warn", "download")], [4])
+        self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "all", "http 500")], [4])
+        self.assertEqual(boinc_rpc.filter_messages(msgs, "error", "backoff"), [])
+
+        txt = boinc_rpc.format_messages_text([msgs[3]])
+        self.assertIn("10:00:03 PrimeGrid", txt)
+        self.assertIn("[ERR] Download failed HTTP 500", txt)
+        self.assertTrue(boinc_rpc.default_log_export_path("Rig 01/GPU").endswith(".txt"))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = os.path.join(tmpdir, "sub", "log.txt")
+            ok, res = boinc_rpc.export_messages_to_file([msgs[2], msgs[3]], out_path)
+            self.assertTrue(ok)
+            self.assertIn("Saved 2 line(s)", res)
+            with open(out_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("[WRN] Scheduler backoff", content)
+            self.assertIn("[ERR] Download failed HTTP 500", content)
+
+        ok_empty, _ = boinc_rpc.export_messages_to_file(msgs, "   ")
+        self.assertFalse(ok_empty)
+
 
 if __name__ == "__main__":
     unittest.main()

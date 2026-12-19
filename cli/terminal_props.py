@@ -354,6 +354,49 @@ def show_statistics(active_host, data_dir, projects=None):
                 proj_idx = idx
 
 
+def prompt_log_search(current_query=""):
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}🔍 EVENT LOG SEARCH{RESET}\n")
+    if current_query:
+        print(f"  {GRAY}Current search:{RESET} {YELLOW}{current_query}{RESET}\n")
+    q = input(f"{WHITE}Enter search text (blank to clear): {RESET}").strip()
+    return q
+
+
+def prompt_log_export(messages, log_filter="all", log_query="", active_host=None):
+    host_label = (active_host or {}).get("name") or (active_host or {}).get("host") or "Localhost"
+    all_msgs = list(messages or [])
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}💾 EXPORT EVENT LOG — {host_label}{RESET}\n")
+    if not all_msgs:
+        print(f"  {GRAY}No Event Log messages in buffer.{RESET}")
+        input(f"\n{CYAN}Press Enter to return...{RESET}")
+        return "No messages to export"
+
+    filtered = boinc_rpc.filter_messages(all_msgs, log_filter, log_query)
+    has_filter = (log_filter or "all") != "all" or bool((log_query or "").strip())
+    if has_filter:
+        print(f"  {WHITE}Filtered/searched messages:{RESET} {YELLOW}{len(filtered)}{RESET}")
+        print(f"  {WHITE}All buffered messages:     {RESET} {CYAN}{len(all_msgs)}{RESET}\n")
+        scope = input(
+            f"{WHITE}Export {YELLOW}[f]{WHITE} filtered ({len(filtered)}) or {CYAN}[a]{WHITE} all ({len(all_msgs)})? [f]: {RESET}"
+        ).strip().lower()
+        target_msgs = all_msgs if scope == "a" else filtered
+    else:
+        print(f"  {WHITE}Messages to export:{RESET} {CYAN}{len(all_msgs)}{RESET}\n")
+        target_msgs = all_msgs
+
+    default_path = boinc_rpc.default_log_export_path(host_label)
+    path_in = input(f"{WHITE}Output file path [{GRAY}{default_path}{WHITE}]: {RESET}").strip()
+    out_path = path_in or default_path
+    ok, msg = boinc_rpc.export_messages_to_file(target_msgs, out_path)
+    if not ok:
+        print(f"\n  {RED}Export failed: {msg}{RESET}")
+        input(f"\n{CYAN}Press Enter to return...{RESET}")
+        return f"Err: {msg}"
+    return msg
+
+
 def _style_help_key(key_txt):
     styles = {
         "[ERR]": f"{BOLD}{RED}",

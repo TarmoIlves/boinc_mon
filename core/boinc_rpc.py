@@ -228,21 +228,66 @@ def resolve_message_severity(msg):
     return classify_message_severity("1", msg.get("body", ""))
 
 
-def filter_messages(messages, mode="all"):
-    """Return messages matching the selected severity filter in original order."""
+def filter_messages(messages, mode="all", query=""):
+    """Return messages matching severity filter and optional text query in original order."""
     if not messages:
         return []
     norm = (mode or "all").strip().lower()
-    if norm not in ("warn", "error"):
+    q = (query or "").strip().lower()
+    if norm not in ("warn", "error") and not q:
         return list(messages)
     out = []
     for m in messages:
         sev = resolve_message_severity(m)
-        if norm == "error" and sev == "error":
-            out.append(m)
-        elif norm == "warn" and sev in ("error", "warn"):
-            out.append(m)
+        if norm == "error" and sev != "error":
+            continue
+        if norm == "warn" and sev not in ("error", "warn"):
+            continue
+        if q:
+            haystack = (
+                f"{m.get('time', '')} {m.get('project', '')} "
+                f"{severity_badge(sev)} {m.get('body', '')}"
+            ).lower()
+            if q not in haystack:
+                continue
+        out.append(m)
     return out
+
+
+def format_messages_text(messages):
+    """Format Event Log message dicts into clean plain-text lines for copy/export."""
+    lines = []
+    for m in (messages or []):
+        sev = resolve_message_severity(m)
+        badge = severity_badge(sev)
+        ts = m.get("time") or "--:--:--"
+        proj = (m.get("project") or "BOINC")[:24]
+        body = m.get("body") or ""
+        lines.append(f"{ts} {proj:<24} | {badge} {body}")
+    return ("\n".join(lines) + "\n") if lines else ""
+
+
+def default_log_export_path(host_label="localhost"):
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", (host_label or "localhost").strip()).strip("_") or "localhost"
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return os.path.expanduser(f"~/boinc_log_{safe}_{stamp}.txt")
+
+
+def export_messages_to_file(messages, filepath):
+    """Write formatted Event Log messages to a UTF-8 file."""
+    target = os.path.expanduser((filepath or "").strip())
+    if not target:
+        return False, "No file path specified"
+    try:
+        parent = os.path.dirname(os.path.abspath(target))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        text = format_messages_text(messages)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(text)
+        return True, f"Saved {len(messages or [])} line(s) to {target}"
+    except OSError as e:
+        return False, str(e)
 
 
 def _call_rpc(host, passwd, cwd, request_xml):

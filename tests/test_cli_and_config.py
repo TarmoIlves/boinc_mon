@@ -324,7 +324,7 @@ class TestCliAndConfig(unittest.TestCase):
 
         titles = [sec for sec, _ in help_text.HELP_SECTIONS]
         self.assertIn("Navigation & Views", titles)
-        self.assertIn("Event Log Filter & Severity Badges", titles)
+        self.assertIn("Event Log Filter, Search & Export", titles)
         self.assertIn("Mode, Status & Alert Indicators", titles)
 
         buf = io.StringIO()
@@ -485,6 +485,47 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertIn("Einstein@Home", out)
         self.assertIn("Host Avg (RAC)", out)
         self.assertIn("PrimeGrid", out)
+
+    def test_event_log_search_and_export_hitboxes_and_prompts(self):
+        msgs = [
+            {"seq": 1, "time": "10:00:00", "project": "BOINC", "priority": "1", "severity": "info", "body": "General prefs"},
+            {"seq": 2, "time": "10:00:02", "project": "Proj", "priority": "3", "severity": "warn", "body": "Scheduler backoff"},
+            {"seq": 3, "time": "10:00:03", "project": "Proj", "priority": "2", "severity": "error", "body": "Download failed"},
+        ]
+        rendered = terminal_views.build_dashboard(
+            all_tasks=[], projects=[], transfers=[], messages=msgs, hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=0, cfg={"refresh_seconds": 2, "message_count": 6}, error=None,
+            log_filter="warn", log_query="download",
+        )
+        lines = rendered.splitlines()
+        actions = {act: (r_min, c_min, c_max) for r_min, _r_max, c_min, c_max, act in terminal_box._hitboxes}
+        for act, expected in (
+            ("CYCLE_LOG_FILTER", "[ m: Warn+Err ]"),
+            ("LOG_SEARCH", '[ M: "download" ]'),
+            ("LOG_EXPORT", "[ e: Export ]"),
+        ):
+            self.assertIn(act, actions)
+            r_min, c_min, c_max = actions[act]
+            plain = terminal_theme.ANSI_RE.sub("", lines[r_min - 1])
+            self.assertEqual(plain[c_min - 1 : c_max], expected)
+        self.assertIn("(1/3)", rendered)
+        self.assertIn("Download failed", rendered)
+        self.assertNotIn("Scheduler backoff", rendered)
+
+        with redirect_stdout(io.StringIO()), patch("builtins.input", return_value="cuda"):
+            self.assertEqual(terminal_props.prompt_log_search(""), "cuda")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = os.path.join(tmpdir, "exported.txt")
+            with redirect_stdout(io.StringIO()), patch("builtins.input", side_effect=["f", out_path]):
+                res = terminal_props.prompt_log_export(msgs, "warn", "download", {"name": "Local"})
+            self.assertIn("Saved 1 line(s)", res)
+            with open(out_path, "r", encoding="utf-8") as f:
+                saved = f.read()
+            self.assertIn("Download failed", saved)
+            self.assertNotIn("Scheduler backoff", saved)
 
 
 if __name__ == "__main__":

@@ -147,8 +147,12 @@ def read_input(timeout):
         return "UPDATE_ALL"
     if data in (b"f", b"F"):
         return "FLEET_BULK"
-    if data in (b"m", b"M"):
+    if data == b"m":
         return "CYCLE_LOG_FILTER"
+    if data == b"M":
+        return "LOG_SEARCH"
+    if data in (b"e", b"E"):
+        return "LOG_EXPORT"
     if data == b"/":
         return "CYCLE_TASK_FILTER"
     if data == b"o":
