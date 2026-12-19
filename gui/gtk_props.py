@@ -1,3 +1,4 @@
+import math
 import threading
 import gi
 
@@ -7,6 +8,16 @@ from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
 from gui.gtk_theme import clear_box, get_project_hex
+
+
+def _hex_to_rgb(hex_color):
+    h = (hex_color or "#00d7ff").lstrip("#")
+    if len(h) != 6:
+        return (0.0, 0.84, 1.0)
+    try:
+        return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+    except ValueError:
+        return (0.0, 0.84, 1.0)
 
 def _make_prop_grid(rows):
     grid = Gtk.Grid(column_spacing=16, row_spacing=8)
@@ -400,6 +411,338 @@ class NoticesDialog(Gtk.Window):
 
             self.content.append(card)
         return False
+
+
+class StatisticsDialog(Gtk.Window):
+    def __init__(self, parent, active_host, data_dir, projects=None):
+        title = f"Credit Statistics — {active_host.get('name', 'Host')}"
+        super().__init__(title=title, transient_for=parent, modal=True)
+        self.set_default_size(740, 540)
+        self.set_titlebar(Gtk.HeaderBar())
+        self.active_host = active_host
+        self.data_dir = data_dir
+        self.projects = list(projects or [])
+        self._stats = []
+        self._syncing = False
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(16)
+        self.set_child(root)
+
+        ctrl_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        lbl_p = Gtk.Label(label="Project:")
+        lbl_p.add_css_class("muted")
+        self.dd_project = Gtk.DropDown.new_from_strings(["Loading..."])
+        self.dd_project.set_hexpand(True)
+        self.dd_project.connect("notify::selected", self._on_selection_changed)
+
+        lbl_m = Gtk.Label(label="Metric:")
+        lbl_m.add_css_class("muted")
+        self.dd_metric = Gtk.DropDown.new_from_strings(
+            [boinc_rpc.STATS_METRIC_LABELS[m] for m in boinc_rpc.STATS_METRICS]
+        )
+        self.dd_metric.connect("notify::selected", self._on_selection_changed)
+
+        for w in (lbl_p, self.dd_project, lbl_m, self.dd_metric):
+            ctrl_bar.append(w)
+        root.append(ctrl_bar)
+
+        self.lbl_status = Gtk.Label(label="Fetching daily credit statistics...", xalign=0, wrap=True)
+        self.lbl_status.add_css_class("muted")
+        root.append(self.lbl_status)
+
+        chart_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
+        chart_card.add_css_class("card-box")
+        self.drawing_area = Gtk.DrawingArea(vexpand=True, hexpand=True)
+        self.drawing_area.set_content_width(640)
+        self.drawing_area.set_content_height(280)
+        self.drawing_area.set_draw_func(self._draw_chart)
+        chart_card.append(self.drawing_area)
+        root.append(chart_card)
+
+        self.summary_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.summary_card.add_css_class("card-box")
+        root.append(self.summary_card)
+
+        btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        self.btn_refresh = Gtk.Button(label="↻ Refresh")
+        self.btn_refresh.connect("clicked", lambda *_: self._load_async())
+        btn_close = Gtk.Button(label="Close")
+        btn_close.connect("clicked", lambda *_: self.close())
+        btn_bar.append(self.btn_refresh)
+        btn_bar.append(btn_close)
+        root.append(btn_bar)
+
+        self._load_async()
+
+    def _selected_metric(self):
+        idx = self.dd_metric.get_selected()
+        if 0 <= idx < len(boinc_rpc.STATS_METRICS):
+            return boinc_rpc.STATS_METRICS[idx]
+        return boinc_rpc.STATS_METRICS[0]
+
+    def _is_overlay_mode(self):
+        return len(self._stats) > 1 and self.dd_project.get_selected() == len(self._stats)
+
+    def _active_series(self):
+        if not self._stats:
+            return []
+        if self._is_overlay_mode():
+            return [p for p in self._stats if p["days"]]
+        idx = self.dd_project.get_selected()
+        if 0 <= idx < len(self._stats):
+            return [self._stats[idx]]
+        return [self._stats[0]]
+
+    def _load_async(self):
+        self.btn_refresh.set_sensitive(False)
+        self.lbl_status.remove_css_class("status-err")
+        self.lbl_status.add_css_class("muted")
+        self.lbl_status.set_text("Fetching daily credit statistics...")
+        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+
+        def worker():
+            stats, err = boinc_rpc.get_statistics(
+                cwd=self.data_dir, host=h_addr, passwd=h_pass, projects=self.projects
+            )
+            GLib.idle_add(self._on_loaded, stats, err)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_loaded(self, stats, err):
+        self.btn_refresh.set_sensitive(True)
+        if err or stats is None:
+            self._stats = []
+            self.lbl_status.remove_css_class("muted")
+            self.lbl_status.add_css_class("status-err")
+            self.lbl_status.set_text(f"Error fetching statistics: {err or 'Unknown error'}")
+            self._update_summary()
+            self.drawing_area.queue_draw()
+            return False
+
+        prev_url = None
+        prev_idx = self.dd_project.get_selected()
+        prev_overlay = self._is_overlay_mode()
+        if 0 <= prev_idx < len(self._stats):
+            prev_url = self._stats[prev_idx]["url"]
+
+        self._stats = stats
+        self._syncing = True
+        try:
+            if not stats:
+                self.dd_project.set_model(Gtk.StringList.new(["No projects"]))
+                self.lbl_status.set_text("No credit statistics reported by this BOINC host yet.")
+            else:
+                labels = [p["name"] for p in stats]
+                if len(stats) > 1:
+                    labels.append("All Projects (Overlay)")
+                self.dd_project.set_model(Gtk.StringList.new(labels))
+                target = 0
+                if prev_overlay and len(stats) > 1:
+                    target = len(stats)
+                elif prev_url:
+                    for i, p in enumerate(stats):
+                        if p["url"] == prev_url:
+                            target = i
+                            break
+                self.dd_project.set_selected(target)
+                self.lbl_status.set_text(f"Loaded daily history for {len(stats)} project(s).")
+        finally:
+            self._syncing = False
+
+        self._update_summary()
+        self.drawing_area.queue_draw()
+        return False
+
+    def _on_selection_changed(self, *_):
+        if self._syncing:
+            return
+        self._update_summary()
+        self.drawing_area.queue_draw()
+
+    def _update_summary(self):
+        clear_box(self.summary_card)
+        metric = self._selected_metric()
+        metric_lbl = boinc_rpc.STATS_METRIC_LABELS[metric]
+        series = self._active_series()
+        if not series:
+            lbl = Gtk.Label(label="No daily statistics to display.", xalign=0)
+            lbl.add_css_class("muted")
+            self.summary_card.append(lbl)
+            return
+
+        if self._is_overlay_mode():
+            hdr = Gtk.Label(label=f"LEGEND — {metric_lbl.upper()}", xalign=0)
+            hdr.add_css_class("section-title")
+            self.summary_card.append(hdr)
+            grid = Gtk.Grid(column_spacing=16, row_spacing=4)
+            for idx, p in enumerate(series):
+                p_hex = get_project_hex(p["name"])
+                safe = GLib.markup_escape_text(p["name"])
+                ln = Gtk.Label(xalign=0)
+                ln.set_markup(f'<span foreground="{p_hex}" weight="bold">● {safe}</span>')
+                lv = Gtk.Label(label=boinc_rpc.fmt_credit(p["latest"][metric]), xalign=1, hexpand=True)
+                lv.add_css_class("accent")
+                ld = Gtk.Label(label=f"{len(p['days'])} day(s)", xalign=1)
+                ld.add_css_class("muted")
+                grid.attach(ln, 0, idx, 1, 1)
+                grid.attach(lv, 1, idx, 1, 1)
+                grid.attach(ld, 2, idx, 1, 1)
+            self.summary_card.append(grid)
+            return
+
+        proj = series[0]
+        s = boinc_rpc.summarize_statistics_series(proj["days"], metric)
+        p_hex = get_project_hex(proj["name"])
+        safe = GLib.markup_escape_text(proj["name"])
+        hdr = Gtk.Label(xalign=0)
+        hdr.set_markup(
+            f'<span foreground="{p_hex}" weight="bold">{safe}</span>  —  {GLib.markup_escape_text(metric_lbl)}'
+        )
+        self.summary_card.append(hdr)
+
+        if s["count"] == 0:
+            lbl = Gtk.Label(label="No daily data points recorded for this project yet.", xalign=0)
+            lbl.add_css_class("muted")
+            self.summary_card.append(lbl)
+            return
+
+        delta_sign = "+" if s["delta"] >= 0 else ""
+        rows = [
+            ("Latest", f"{boinc_rpc.fmt_credit(s['latest'])}   (Period Δ: {delta_sign}{boinc_rpc.fmt_credit(s['delta'])})"),
+            ("Min / Max", f"{boinc_rpc.fmt_credit(s['min_val'])}  /  {boinc_rpc.fmt_credit(s['max_val'])}"),
+            ("Date Range", f"{s['first_date']}  →  {s['last_date']}  ({s['count']} point(s), {s['span_days']} day span)"),
+        ]
+        self.summary_card.append(_make_prop_grid(rows))
+
+    def _draw_chart(self, _area, cr, width, height):
+        pad_l, pad_r, pad_t, pad_b = 76, 20, 18, 34
+        pw = max(20, width - pad_l - pad_r)
+        ph = max(20, height - pad_t - pad_b)
+
+        # Plot background & frame
+        cr.set_source_rgba(0.03, 0.06, 0.12, 0.55)
+        cr.rectangle(pad_l, pad_t, pw, ph)
+        cr.fill()
+        cr.set_source_rgba(0.58, 0.64, 0.72, 0.28)
+        cr.set_line_width(1.0)
+        cr.rectangle(pad_l + 0.5, pad_t + 0.5, pw - 1.0, ph - 1.0)
+        cr.stroke()
+
+        metric = self._selected_metric()
+        series = [p for p in self._active_series() if p["days"]]
+        if not series:
+            cr.select_font_face("Sans")
+            cr.set_font_size(13)
+            msg = "No daily statistics available."
+            ext = cr.text_extents(msg)
+            cr.set_source_rgba(0.60, 0.68, 0.78, 0.85)
+            cr.move_to(pad_l + (pw - ext.width) / 2.0, pad_t + ph / 2.0 + ext.height / 2.0)
+            cr.show_text(msg)
+            return
+
+        all_vals = [d[metric] for p in series for d in p["days"]]
+        all_ts = [d["day_ts"] for p in series for d in p["days"]]
+
+        y_min = 0.0 if metric in ("host_rac", "user_rac") else min(all_vals)
+        y_max = max(all_vals)
+        if y_max <= y_min:
+            pad = max(10.0, abs(y_max) * 0.1)
+            y_min = max(0.0, y_min - pad)
+            y_max = y_max + pad
+        else:
+            span = y_max - y_min
+            y_max += span * 0.06
+            if y_min > 0.0:
+                y_min = max(0.0, y_min - span * 0.04)
+
+        ts_min, ts_max = min(all_ts), max(all_ts)
+
+        def x_for(ts):
+            if ts_max <= ts_min:
+                return pad_l + pw / 2.0
+            return pad_l + ((ts - ts_min) / (ts_max - ts_min)) * pw
+
+        def y_for(val):
+            return pad_t + ph - ((val - y_min) / (y_max - y_min)) * ph
+
+        # Horizontal gridlines & Y ticks
+        cr.select_font_face("Sans")
+        cr.set_font_size(11)
+        for i in range(5):
+            frac = i / 4.0
+            val = y_min + (y_max - y_min) * frac
+            yy = pad_t + ph - frac * ph
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.18)
+            cr.set_line_width(1.0)
+            cr.move_to(pad_l, yy)
+            cr.line_to(pad_l + pw, yy)
+            cr.stroke()
+
+            lbl = boinc_rpc.fmt_credit_compact(val)
+            ext = cr.text_extents(lbl)
+            cr.set_source_rgba(0.80, 0.85, 0.92, 0.9)
+            cr.move_to(pad_l - ext.width - 10, yy + ext.height / 2.0)
+            cr.show_text(lbl)
+
+        # X-axis date ticks (start, mid, end)
+        tick_fracs = [0.5] if ts_max <= ts_min else [0.0, 0.5, 1.0]
+        if pw >= 460 and ts_max > ts_min:
+            tick_fracs = [0.0, 0.25, 0.5, 0.75, 1.0]
+        for frac in tick_fracs:
+            ts = ts_min + (ts_max - ts_min) * frac
+            xx = pad_l + frac * pw
+            lbl = boinc_rpc._format_epoch(ts, "%b %d")
+            ext = cr.text_extents(lbl)
+            tx = max(pad_l, min(pad_l + pw - ext.width, xx - ext.width / 2.0))
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.35)
+            cr.set_line_width(1.0)
+            cr.move_to(xx, pad_t + ph)
+            cr.line_to(xx, pad_t + ph + 4)
+            cr.stroke()
+            cr.set_source_rgba(0.80, 0.85, 0.92, 0.9)
+            cr.move_to(tx, pad_t + ph + 20)
+            cr.show_text(lbl)
+
+        # Plot lines (+ translucent area fill for single project)
+        single = len(series) == 1
+        for proj in series:
+            r, g, b = _hex_to_rgb(get_project_hex(proj["name"]))
+            pts = [(x_for(d["day_ts"]), y_for(d[metric])) for d in proj["days"]]
+            if not pts:
+                continue
+
+            if single and len(pts) >= 2:
+                cr.set_source_rgba(r, g, b, 0.16)
+                cr.move_to(pts[0][0], pad_t + ph)
+                for px, py in pts:
+                    cr.line_to(px, py)
+                cr.line_to(pts[-1][0], pad_t + ph)
+                cr.close_path()
+                cr.fill()
+
+            if len(pts) >= 2:
+                cr.set_source_rgba(r, g, b, 0.95)
+                cr.set_line_width(2.4)
+                cr.move_to(pts[0][0], pts[0][1])
+                for px, py in pts[1:]:
+                    cr.line_to(px, py)
+                cr.stroke()
+
+            if len(pts) <= 45:
+                radius = 4.2 if len(pts) == 1 else 2.8
+                cr.set_source_rgba(r, g, b, 1.0)
+                for px, py in pts:
+                    cr.arc(px, py, radius, 0.0, 2.0 * math.pi)
+                    cr.fill()
 
 class ProjectPropertiesDialog(Gtk.Window):
     def __init__(self, parent, proj):

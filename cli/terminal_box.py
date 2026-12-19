@@ -163,8 +163,10 @@ def read_input(timeout):
         return "SNOOZE_GPU"
     if data in (b"c", b"C"):
         return "CYCLE_CPU"
-    if data in (b"g", b"G"):
+    if data == b"g":
         return "CYCLE_GPU"
+    if data == b"G":
+        return "STATISTICS"
     if data in (b"a", b"A"):
         return "ATTACH_PROJECT"
     if data == b"d":

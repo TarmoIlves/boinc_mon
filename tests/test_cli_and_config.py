@@ -446,6 +446,46 @@ class TestCliAndConfig(unittest.TestCase):
         )
         self.assertIn("✉ 3 New", terminal_theme.ANSI_RE.sub("", rendered))
 
+    def test_tui_statistics_view_and_chart_rendering(self):
+        fake_stats = [
+            {
+                "name": "Einstein@Home",
+                "url": "https://einsteinathome.org/",
+                "latest": {"host_total": 15000.0, "host_rac": 1200.0, "user_total": 20000.0, "user_rac": 1800.0},
+                "days": [
+                    {"day_ts": 1700006400.0, "date_str": "2023-11-15", "short_date": "Nov 15", "host_total": 10000.0, "host_rac": 900.0, "user_total": 16000.0, "user_rac": 1500.0},
+                    {"day_ts": 1700092800.0, "date_str": "2023-11-16", "short_date": "Nov 16", "host_total": 12500.0, "host_rac": 1050.0, "user_total": 18000.0, "user_rac": 1650.0},
+                    {"day_ts": 1700179200.0, "date_str": "2023-11-17", "short_date": "Nov 17", "host_total": 15000.0, "host_rac": 1200.0, "user_total": 20000.0, "user_rac": 1800.0},
+                ],
+            },
+            {
+                "name": "PrimeGrid",
+                "url": "https://primegrid.com/",
+                "latest": {"host_total": 5000.0, "host_rac": 300.0, "user_total": 6000.0, "user_rac": 350.0},
+                "days": [
+                    {"day_ts": 1700179200.0, "date_str": "2023-11-17", "short_date": "Nov 17", "host_total": 5000.0, "host_rac": 300.0, "user_total": 6000.0, "user_rac": 350.0},
+                ],
+            },
+        ]
+
+        chart_lines = terminal_props.render_unicode_chart(fake_stats[0]["days"], metric="host_total", width=40, height=6)
+        self.assertEqual(len(chart_lines), 8)  # 6 chart rows + axis + date labels
+        self.assertIn("15.0k", terminal_theme.ANSI_RE.sub("", chart_lines[0]))
+        self.assertIn("Nov 15", terminal_theme.ANSI_RE.sub("", chart_lines[-1]))
+        self.assertIn("No daily data", terminal_props.render_unicode_chart([], metric="host_total")[0])
+
+        buf = io.StringIO()
+        with redirect_stdout(buf), \
+             patch("core.boinc_rpc.get_statistics", return_value=(fake_stats, None)), \
+             patch("builtins.input", side_effect=["m", "n", ""]):
+            res = terminal_props.show_statistics({"name": "Local", "host": None}, None)
+        self.assertEqual(res, "")
+        out = terminal_theme.ANSI_RE.sub("", buf.getvalue())
+        self.assertIn("CREDIT STATISTICS", out)
+        self.assertIn("Einstein@Home", out)
+        self.assertIn("Host Avg (RAC)", out)
+        self.assertIn("PrimeGrid", out)
+
 
 if __name__ == "__main__":
     unittest.main()

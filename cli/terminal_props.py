@@ -1,7 +1,10 @@
+import shutil
 from cli.terminal_box import make_progress_bar, truncate
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
+
+_VBLOCKS = (" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█")
 
 def show_task_properties(task):
     unckpt_sec = max(0.0, task.get("cpu_sec", 0.0) - task.get("ckpt_sec", 0.0))
@@ -195,6 +198,160 @@ def show_notices(active_host, data_dir):
         choice = input(f"\n{WHITE}Press {GREEN}[r]{WHITE} to refresh, or {CYAN}[Enter]{WHITE} to return: {RESET}").strip().lower()
         if choice != "r":
             return ""
+
+
+def render_unicode_chart(days, metric="host_total", width=56, height=8, color=CYAN):
+    """Render a responsive multi-row Unicode vertical block chart for TUI."""
+    s = boinc_rpc.summarize_statistics_series(days, metric)
+    if s["count"] == 0:
+        return [f"  {GRAY}No daily data points recorded for this project yet.{RESET}"]
+
+    cols = boinc_rpc.resample_series(s["values"], max_width=width)
+    chart_w = len(cols)
+    y_min = 0.0 if metric in ("host_rac", "user_rac") else s["min_val"]
+    y_max = s["max_val"]
+    if y_max <= y_min:
+        if y_max <= 0.0:
+            y_min, y_max = 0.0, 1.0
+        else:
+            pad = max(1.0, y_max * 0.1)
+            y_min = max(0.0, y_min - pad)
+            y_max = y_max + pad
+
+    mid_row = height // 2
+    lines = []
+    for r in range(height - 1, -1, -1):
+        if r == height - 1:
+            lbl = boinc_rpc.fmt_credit_compact(y_max)
+        elif r == mid_row:
+            lbl = boinc_rpc.fmt_credit_compact((y_min + y_max) / 2.0)
+        elif r == 0:
+            lbl = boinc_rpc.fmt_credit_compact(y_min)
+        else:
+            lbl = ""
+
+        row_chars = []
+        for v in cols:
+            norm = max(0.0, min(1.0, (v - y_min) / (y_max - y_min)))
+            cell = norm * height - r
+            if cell >= 1.0:
+                row_chars.append("█")
+            elif cell <= 0.0:
+                row_chars.append(" ")
+            else:
+                idx = max(1, min(8, int(round(cell * 8))))
+                row_chars.append(_VBLOCKS[idx])
+        lines.append(f"  {GRAY}{lbl:>8} ┤{RESET}{color}{''.join(row_chars)}{RESET}")
+
+    lines.append(f"  {' ' * 8} {GRAY}└{'─' * chart_w}{RESET}")
+
+    d_start = s["dates"][0] if s["dates"] else ""
+    d_end = s["dates"][-1] if len(s["dates"]) >= 2 else ""
+    d_mid = s["dates"][len(s["dates"]) // 2] if len(s["dates"]) >= 3 and chart_w >= 26 else ""
+    axis_buf = [" "] * max(chart_w, len(d_start))
+    for i, ch in enumerate(d_start):
+        if i < len(axis_buf):
+            axis_buf[i] = ch
+    if d_end and len(axis_buf) >= len(d_start) + len(d_end) + 2:
+        start_end = len(axis_buf) - len(d_end)
+        for i, ch in enumerate(d_end):
+            axis_buf[start_end + i] = ch
+    if d_mid:
+        mid_pos = (len(axis_buf) - len(d_mid)) // 2
+        if mid_pos > len(d_start) + 1 and mid_pos + len(d_mid) < len(axis_buf) - len(d_end) - 1:
+            for i, ch in enumerate(d_mid):
+                axis_buf[mid_pos + i] = ch
+    lines.append(f"  {' ' * 10}{GRAY}{''.join(axis_buf).rstrip()}{RESET}")
+    return lines
+
+
+def show_statistics(active_host, data_dir, projects=None):
+    host_label = active_host.get("name") or active_host.get("host") or "Localhost"
+    h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
+    proj_idx = 0
+    metric_idx = 0
+    stats = None
+
+    while True:
+        if stats is None:
+            stats, err = boinc_rpc.get_statistics(
+                cwd=data_dir, host=h_addr, passwd=h_pass, projects=projects
+            )
+            if err or stats is None:
+                print("\033[2J\033[H", end="")
+                print(f"{BOLD}{CYAN}📈 CREDIT STATISTICS — {host_label}{RESET}\n")
+                print(f"  {RED}Error fetching statistics: {err or 'Unknown error'}{RESET}")
+                input(f"\n{CYAN}Press Enter to return...{RESET}")
+                return ""
+            if not stats:
+                print("\033[2J\033[H", end="")
+                print(f"{BOLD}{CYAN}📈 CREDIT STATISTICS — {host_label}{RESET}\n")
+                print(f"  {GRAY}No credit statistics reported by this BOINC host yet.{RESET}")
+                input(f"\n{CYAN}Press Enter to return...{RESET}")
+                return ""
+
+        proj_idx = proj_idx % len(stats)
+        metric = boinc_rpc.STATS_METRICS[metric_idx % len(boinc_rpc.STATS_METRICS)]
+        metric_lbl = boinc_rpc.STATS_METRIC_LABELS[metric]
+        proj = stats[proj_idx]
+        p_col = get_app_color(proj["name"])
+        s = boinc_rpc.summarize_statistics_series(proj["days"], metric)
+
+        term_cols = shutil.get_terminal_size((100, 36)).columns
+        chart_w = max(36, min(62, term_cols - 16))
+
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}📈 CREDIT STATISTICS — {host_label}{RESET}\n")
+        print(
+            f"  {GRAY}Project ({proj_idx + 1}/{len(stats)}):{RESET} {BOLD}{p_col}{proj['name']}{RESET}"
+            f"   {GRAY}│   Metric:{RESET} {BOLD}{WHITE}{metric_lbl}{RESET}"
+        )
+
+        if s["count"] > 0:
+            sign = "+" if s["delta"] >= 0 else ""
+            d_col = GREEN if s["delta"] >= 0 else RED
+            print(
+                f"  {GRAY}Latest:{RESET} {BOLD}{CYAN}{boinc_rpc.fmt_credit(s['latest'])}{RESET}"
+                f"   {GRAY}Δ:{RESET} {d_col}{sign}{boinc_rpc.fmt_credit(s['delta'])}{RESET}"
+                f"   {GRAY}Min/Max:{RESET} {WHITE}{boinc_rpc.fmt_credit(s['min_val'])}{GRAY}/{WHITE}{boinc_rpc.fmt_credit(s['max_val'])}{RESET}"
+            )
+            print(
+                f"  {GRAY}Range: {s['first_date']} → {s['last_date']} ({s['count']} point(s), {s['span_days']}d span){RESET}"
+            )
+
+        print()
+        for ln in render_unicode_chart(proj["days"], metric=metric, width=chart_w, height=8, color=p_col):
+            print(ln)
+
+        if len(stats) > 1:
+            print(f"\n  {BOLD}{WHITE}ALL PROJECTS ({metric_lbl.upper()}){RESET}")
+            for i, p in enumerate(stats):
+                marker = f"{BOLD}{CYAN}▶{RESET}" if i == proj_idx else " "
+                col = get_app_color(p["name"])
+                val = boinc_rpc.fmt_credit(p["latest"][metric])
+                print(
+                    f"  {marker} {GRAY}[{i + 1}]{RESET} {BOLD}{col}{truncate(p['name'], 26):<26}{RESET}"
+                    f"  {CYAN}{val:>14}{RESET}  {GRAY}({len(p['days'])}d){RESET}"
+                )
+
+        choice = input(
+            f"\n{WHITE}[p/n/1-{len(stats)}] Project  {GREEN}[m]{WHITE} Metric  "
+            f"{YELLOW}[r]{WHITE} Refresh  {CYAN}[Enter]{WHITE} Return: {RESET}"
+        ).strip().lower()
+        if choice in ("", "q"):
+            return ""
+        if choice in ("n", "+"):
+            proj_idx = (proj_idx + 1) % len(stats)
+        elif choice in ("p", "-"):
+            proj_idx = (proj_idx - 1) % len(stats)
+        elif choice == "m":
+            metric_idx = (metric_idx + 1) % len(boinc_rpc.STATS_METRICS)
+        elif choice == "r":
+            stats = None
+        elif choice.isdigit():
+            idx = int(choice) - 1
+            if 0 <= idx < len(stats):
+                proj_idx = idx
 
 
 def _style_help_key(key_txt):

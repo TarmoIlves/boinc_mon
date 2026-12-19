@@ -578,6 +578,67 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertIn("Invalid mode", fleet_poller.bulk_fleet_action(hosts, "set_cpu_mode", mode="turbo")["summary"])
         self.assertEqual(fleet_poller.bulk_fleet_action(hosts, "update_projects", online_indices=set())["summary"], "No online hosts")
 
+    def test_get_statistics_xml_parsing_and_helpers(self):
+        stats_xml = """<boinc_gui_rpc_reply>
+<statistics>
+  <project_statistics>
+    <master_url>https://small.example/</master_url>
+    <daily_statistics>
+      <day>1700092800.0</day>
+      <user_total_credit>500.0</user_total_credit>
+      <user_expavg_credit>50.0</user_expavg_credit>
+      <host_total_credit>200.0</host_total_credit>
+      <host_expavg_credit>25.0</host_expavg_credit>
+    </daily_statistics>
+  </project_statistics>
+  <project_statistics>
+    <master_url>https://einsteinathome.org/</master_url>
+    <daily_statistics>
+      <day>1700179200.0</day>
+      <user_total_credit>20000.0</user_total_credit>
+      <user_expavg_credit>1800.0</user_expavg_credit>
+      <host_total_credit>15000.0</host_total_credit>
+      <host_expavg_credit>1200.0</host_expavg_credit>
+    </daily_statistics>
+    <daily_statistics>
+      <day>1700006400.0</day>
+      <user_total_credit>16000.0</user_total_credit>
+      <user_expavg_credit>1500.0</user_expavg_credit>
+      <host_total_credit>10000.0</host_total_credit>
+      <host_expavg_credit>900.0</host_expavg_credit>
+    </daily_statistics>
+  </project_statistics>
+</statistics>
+</boinc_gui_rpc_reply>"""
+        projects = [
+            {"url": "https://small.example/", "name": "Small Proj"},
+            {"url": "http://einsteinathome.org/", "name": "Einstein@Home"},
+        ]
+        with patch("core.boinc_prefs._rpc_call", return_value=stats_xml):
+            stats, err = boinc_rpc.get_statistics(host="h1", projects=projects)
+
+        self.assertIsNone(err)
+        self.assertEqual([p["name"] for p in stats], ["Einstein@Home", "Small Proj"])
+        self.assertEqual([d["host_total"] for d in stats[0]["days"]], [10000.0, 15000.0])
+
+        summary = boinc_rpc.summarize_statistics_series(stats[0]["days"], "host_total")
+        self.assertEqual(summary["count"], 2)
+        self.assertEqual(summary["first"], 10000.0)
+        self.assertEqual(summary["latest"], 15000.0)
+        self.assertEqual(summary["delta"], 5000.0)
+        self.assertEqual(summary["span_days"], 2)
+
+        self.assertEqual(boinc_rpc.fmt_credit_compact(1_500_000), "1.50M")
+        self.assertEqual(boinc_rpc.fmt_credit_compact(42_500), "42.5k")
+        self.assertEqual(boinc_rpc.fmt_credit_compact(850), "850")
+        self.assertEqual(len(boinc_rpc.resample_series(list(range(120)), max_width=40)), 40)
+        self.assertEqual(len(boinc_rpc.resample_series([1.0, 2.0, 3.0], max_width=40)), 9)
+
+        with patch("core.boinc_prefs._rpc_call", return_value="<boinc_gui_rpc_reply><error>-1</error></boinc_gui_rpc_reply>"):
+            s_err, msg = boinc_rpc.get_statistics(host="h1")
+        self.assertIsNone(s_err)
+        self.assertIn("BOINC RPC", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

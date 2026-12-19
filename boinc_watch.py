@@ -14,6 +14,7 @@ from cli.terminal_props import (
     show_help_screen,
     show_host_properties,
     show_notices,
+    show_statistics,
     show_task_properties,
 )
 from cli.terminal_views import TABS, build_dashboard
@@ -410,6 +411,8 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: show_host_properties(active, data_dir))
             elif action == "DISK_USAGE" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_disk_usage(active, data_dir, projects))
+            elif action == "STATISTICS" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: show_statistics(active, data_dir, projects))
             elif action == "NOTICES" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_notices(active, data_dir))
                 last_notice_poll[h_addr or "localhost"] = 0.0

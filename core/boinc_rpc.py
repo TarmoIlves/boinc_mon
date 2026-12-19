@@ -76,6 +76,14 @@ TASK_SORT_DEFAULT_DESC = {
     "cpu": True,
 }
 
+STATS_METRICS = ("host_total", "host_rac", "user_total", "user_rac")
+STATS_METRIC_LABELS = {
+    "host_total": "Host Total Credit",
+    "host_rac": "Host Avg (RAC)",
+    "user_total": "User Total Credit",
+    "user_rac": "User Avg (RAC)",
+}
+
 _STATE_SORT_RANK = {
     "running": 0,
     "suspended": 1,
@@ -353,6 +361,21 @@ def fmt_credit(val_val):
         return f"{float(val_val):,.1f}"
     except (ValueError, TypeError):
         return "0.0"
+
+
+def fmt_credit_compact(val):
+    v = to_float(val, 0.0)
+    sign = "-" if v < 0 else ""
+    av = abs(v)
+    if av >= 1e9:
+        return f"{sign}{av / 1e9:.2f}B"
+    if av >= 1e6:
+        return f"{sign}{av / 1e6:.2f}M"
+    if av >= 1e4:
+        return f"{sign}{av / 1e3:.1f}k"
+    if av >= 1e3:
+        return f"{sign}{av / 1e3:.2f}k"
+    return f"{sign}{av:.0f}" if av >= 10 or av == int(av) else f"{sign}{av:.1f}"
 
 
 def fmt_bytes(byte_val):
@@ -888,4 +911,143 @@ def mark_notices_read(host, notices):
     max_seq = max(n.get("seq", 0) for n in notices)
     if max_seq > _seen_notice_seq.get(key, 0):
         _seen_notice_seq[key] = max_seq
+
+
+def _norm_project_url(url):
+    clean = (url or "").strip().rstrip("/").lower()
+    if clean.startswith("https://"):
+        clean = clean[8:]
+    elif clean.startswith("http://"):
+        clean = clean[7:]
+    return clean
+
+
+def _resolve_project_name(url, url_to_name=None):
+    clean = (url or "").rstrip("/")
+    if url_to_name:
+        if clean in url_to_name:
+            return url_to_name[clean]
+        norm = _norm_project_url(url)
+        if norm in url_to_name:
+            return url_to_name[norm]
+    url_low = (url or "").lower()
+    for domain, friendly in PROJECT_URL_NAMES.items():
+        if domain in url_low:
+            return friendly
+    return url or "Unknown Project"
+
+
+def get_statistics(cwd=None, host=None, passwd=None, projects=None):
+    """Fetch per-project daily credit history via <get_statistics/> XML RPC."""
+    try:
+        reply = _call_rpc(host, passwd, cwd, "<get_statistics/>")
+        if "<error>" in reply and "<statistics>" not in reply:
+            return None, f"Error from BOINC RPC: {reply.strip()}"
+        root = _extract_xml_section(reply, "statistics")
+    except Exception as e:
+        return None, str(e)
+
+    url_to_name = {}
+    for p in (projects or []):
+        if p.get("url") and p.get("name"):
+            url_to_name[p["url"].rstrip("/")] = p["name"]
+            url_to_name[_norm_project_url(p["url"])] = p["name"]
+
+    project_stats = []
+    for ps_el in root.findall("project_statistics"):
+        url = (ps_el.findtext("master_url") or "").strip()
+        if not url:
+            continue
+        by_day = {}
+        for ds in ps_el.findall("daily_statistics"):
+            day_ts = to_float(ds.findtext("day"), 0.0)
+            if day_ts <= 0:
+                continue
+            by_day[int(day_ts)] = {
+                "day_ts": day_ts,
+                "date_str": _format_epoch(day_ts, "%Y-%m-%d"),
+                "short_date": _format_epoch(day_ts, "%b %d"),
+                "host_total": max(0.0, to_float(ds.findtext("host_total_credit"), 0.0)),
+                "host_rac": max(0.0, to_float(ds.findtext("host_expavg_credit"), 0.0)),
+                "user_total": max(0.0, to_float(ds.findtext("user_total_credit"), 0.0)),
+                "user_rac": max(0.0, to_float(ds.findtext("user_expavg_credit"), 0.0)),
+            }
+
+        days = [by_day[k] for k in sorted(by_day)]
+        latest = (
+            {m: days[-1][m] for m in STATS_METRICS}
+            if days
+            else {m: 0.0 for m in STATS_METRICS}
+        )
+        project_stats.append({
+            "name": _resolve_project_name(url, url_to_name),
+            "url": url,
+            "days": days,
+            "latest": latest,
+        })
+
+    project_stats.sort(
+        key=lambda p: (
+            0 if p["days"] else 1,
+            -p["latest"]["host_total"],
+            -p["latest"]["user_total"],
+            p["name"].lower(),
+        )
+    )
+    return project_stats, None
+
+
+def summarize_statistics_series(days, metric="host_total"):
+    """Compute summary stats for a project's daily statistics list."""
+    key = metric if metric in STATS_METRICS else "host_total"
+    if not days:
+        return {
+            "values": [],
+            "dates": [],
+            "count": 0,
+            "first": 0.0,
+            "latest": 0.0,
+            "delta": 0.0,
+            "min_val": 0.0,
+            "max_val": 0.0,
+            "span_days": 0,
+            "first_date": "N/A",
+            "last_date": "N/A",
+        }
+    values = [to_float(d.get(key), 0.0) for d in days]
+    dates = [d.get("short_date", "") for d in days]
+    span = int(round((days[-1]["day_ts"] - days[0]["day_ts"]) / 86400.0)) if len(days) >= 2 else 0
+    return {
+        "values": values,
+        "dates": dates,
+        "count": len(values),
+        "first": values[0],
+        "latest": values[-1],
+        "delta": values[-1] - values[0],
+        "min_val": min(values),
+        "max_val": max(values),
+        "span_days": max(0, span),
+        "first_date": days[0].get("date_str", "N/A"),
+        "last_date": days[-1].get("date_str", "N/A"),
+    }
+
+
+def resample_series(values, max_width=56):
+    """Fit a numeric series cleanly into <= max_width columns for terminal charts."""
+    if not values or max_width <= 0:
+        return []
+    n = len(values)
+    if n <= max_width:
+        rep = min(3, max(1, max_width // n))
+        out = []
+        for v in values:
+            out.extend([v] * rep)
+        return out
+    out = []
+    for col in range(max_width):
+        start = int(col * n / max_width)
+        end = max(start + 1, int((col + 1) * n / max_width))
+        chunk = values[start:end]
+        out.append(sum(chunk) / len(chunk))
+    return out
 

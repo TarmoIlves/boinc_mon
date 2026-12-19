@@ -15,6 +15,7 @@ from gui.gtk_props import (
     HelpDialog,
     HostPropertiesDialog,
     NoticesDialog,
+    StatisticsDialog,
     TaskPropertiesDialog,
 )
 from gui.gtk_projects import ProjectsPanel
@@ -139,6 +140,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         add_menu_btn("⚡ Computing Preferences", self._open_computing_prefs)
         add_menu_btn("📄 Edit cc_config.xml", self._open_cc_config)
         add_menu_btn("💾 Disk Usage Breakdown", self._open_disk_usage)
+        add_menu_btn("📈 Credit Statistics", self._open_statistics)
         self._mi_notices = add_menu_btn("🔔 Project Notices", self._open_notices)
         add_menu_btn("ℹ Host Info & Specs", self._open_host_info)
         add_menu_btn("⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
@@ -351,6 +353,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_disk_usage(self, *_):
         active, _ = self._active_host()
         DiskUsageDialog(self, active, self.data_dir, self._last_projects).present()
+
+    def _open_statistics(self, *_):
+        active, _ = self._active_host()
+        StatisticsDialog(self, active, self.data_dir, self._last_projects).present()
 
     def _open_notices(self, *_):
         active, _ = self._active_host()
