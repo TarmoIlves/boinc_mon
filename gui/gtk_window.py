@@ -36,6 +36,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._syncing_modes = False
         self._timer_id = None
         self._prompted_ssh_hosts = set()
+        self._last_all_tasks = []
+        self._last_running_tasks = []
+        self._all_task_filter = "all"
+        self._task_sort = {
+            "running": ("default", False),
+            "all": ("default", False),
+        }
 
         settings = Gtk.Settings.get_default()
         if settings is not None:
@@ -130,13 +137,32 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.stack.connect("notify::visible-child-name", lambda *_: self._poll_async())
         tasks_card.append(Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START))
 
-        self.running_panel = RunningTasksPanel(self._on_task_action)
+        self.running_panel = RunningTasksPanel(
+            self._on_task_action,
+            on_sort=lambda col: self._on_task_header_sort("running", col),
+        )
         self.stack.add_titled(self.running_panel, "running", "Running Tasks")
+
+        all_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
+        all_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl_af = Gtk.Label(label="Filter:")
+        lbl_af.add_css_class("muted")
+        self.dd_task_filter = Gtk.DropDown.new_from_strings(
+            [boinc_rpc.TASK_FILTER_LABELS[m] for m in boinc_rpc.TASK_FILTER_MODES]
+        )
+        self.dd_task_filter.set_tooltip_text("Filter All Tasks by state")
+        self.dd_task_filter.connect("notify::selected", self._on_all_task_filter_changed)
+        self.lbl_all_count = Gtk.Label(label="", xalign=1, hexpand=True)
+        self.lbl_all_count.add_css_class("muted")
+        for w in (lbl_af, self.dd_task_filter, self.lbl_all_count):
+            all_bar.append(w)
+        all_page.append(all_bar)
 
         self.all_tasks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         sc_all = Gtk.ScrolledWindow(vexpand=True)
         sc_all.set_child(self.all_tasks_box)
-        self.stack.add_titled(sc_all, "all", "All Tasks")
+        all_page.append(sc_all)
+        self.stack.add_titled(all_page, "all", "All Tasks")
 
         self.transfers_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         sc_xfer = Gtk.ScrolledWindow(vexpand=True)
@@ -180,11 +206,50 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._poll_async()
 
     def _reset_panels(self):
+        self._last_all_tasks = []
+        self._last_running_tasks = []
         self.projects_panel.reset()
         self.running_panel.reset()
         self.fleet_panel.reset()
         self.telemetry_panel.reset()
         self.log_panel.reset()
+
+    def _on_all_task_filter_changed(self, *_):
+        f_idx = self.dd_task_filter.get_selected()
+        if 0 <= f_idx < len(boinc_rpc.TASK_FILTER_MODES):
+            self._all_task_filter = boinc_rpc.TASK_FILTER_MODES[f_idx]
+        self._render_all_tasks()
+
+    def _on_task_header_sort(self, tab_name, col_key):
+        cur_k, cur_d = self._task_sort.get(tab_name, ("default", False))
+        self._task_sort[tab_name] = boinc_rpc.next_task_sort(cur_k, cur_d, col_key)
+        if tab_name == "running":
+            self._render_running_tasks()
+        else:
+            self._render_all_tasks()
+
+    def _render_running_tasks(self):
+        s_key, s_desc = self._task_sort["running"]
+        shown = boinc_rpc.filter_and_sort_tasks(self._last_running_tasks, "all", s_key, s_desc)
+        self.running_panel.update(shown, sort_state=(s_key, s_desc))
+
+    def _render_all_tasks(self):
+        total = len(self._last_all_tasks)
+        s_key, s_desc = self._task_sort["all"]
+        shown = boinc_rpc.filter_and_sort_tasks(
+            self._last_all_tasks, self._all_task_filter, s_key, s_desc
+        )
+        if self._all_task_filter != "all":
+            self.lbl_all_count.set_text(f"Showing {len(shown)}/{total}")
+        else:
+            self.lbl_all_count.set_text(f"{total} task(s)" if total else "")
+        populate_tasks_grid(
+            self.all_tasks_box,
+            shown,
+            self._on_task_action,
+            sort_state=(s_key, s_desc),
+            on_sort=lambda col: self._on_task_header_sort("all", col),
+        )
 
     def _active_host(self):
         hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
@@ -440,9 +505,11 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.projects_panel.update(projects)
 
         if visible_tab == "running":
-            self.running_panel.update(running)
+            self._last_running_tasks = list(running)
+            self._render_running_tasks()
         elif visible_tab == "all":
-            populate_tasks_grid(self.all_tasks_box, all_tasks or [], self._on_task_action)
+            self._last_all_tasks = list(all_tasks or [])
+            self._render_all_tasks()
         elif visible_tab == "transfers":
             populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer)
         elif visible_tab == "fleet":

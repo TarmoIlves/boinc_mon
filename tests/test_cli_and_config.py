@@ -218,6 +218,61 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertNotIn("General prefs", rendered_warn)
         self.assertNotIn("Task finished", rendered_warn)
 
+    def test_all_tasks_filter_and_sort_hitboxes(self):
+        tasks = [
+            {"app": "Beta", "name": "t_b", "state_key": "queued", "state_label": "Queued", "fraction": 0.1, "elapsed": "0:01:00", "cpu": "0:00:50", "remaining": "0:05:00", "remaining_sec": 300.0},
+            {"app": "Alpha", "name": "t_a", "state_key": "running", "state_label": "Running", "fraction": 0.8, "elapsed": "0:05:00", "cpu": "0:04:50", "remaining": "0:02:00", "remaining_sec": 120.0},
+            {"app": "Alpha", "name": "t_c", "state_key": "error", "state_label": "Compute Error", "fraction": 0.2, "elapsed": "0:02:00", "cpu": "0:01:50", "remaining": "0:01:00", "remaining_sec": 60.0},
+        ]
+        rendered = terminal_views.build_dashboard(
+            all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=1, cfg={"refresh_seconds": 2}, error=None,
+            task_filter="running", task_sort="remaining", task_sort_desc=False,
+        )
+        lines = rendered.splitlines()
+        actions = {act: (r_min, c_min, c_max) for r_min, _r_max, c_min, c_max, act in terminal_box._hitboxes}
+        self.assertIn("CYCLE_TASK_FILTER", actions)
+        r_min, c_min, c_max = actions["CYCLE_TASK_FILTER"]
+        self.assertEqual(terminal_theme.ANSI_RE.sub("", lines[r_min - 1])[c_min - 1 : c_max], "[ /: Filter: Running ]")
+        for col in ("SORT_app", "SORT_name", "SORT_state", "SORT_progress", "SORT_remaining"):
+            self.assertIn(col, actions)
+        r_rem, c_rem_min, c_rem_max = actions["SORT_remaining"]
+        self.assertEqual(
+            terminal_theme.ANSI_RE.sub("", lines[r_rem - 1])[c_rem_min - 1 : c_rem_max].strip(),
+            "REMAINING ▲",
+        )
+        self.assertIn("(1/3)", rendered)
+        self.assertIn("t_a", rendered)
+        self.assertNotIn("t_b", rendered)
+
+        rendered_run = terminal_views.build_dashboard(
+            all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=0, cfg={"refresh_seconds": 2}, error=None,
+            task_sort="progress", task_sort_desc=True,
+        )
+        run_lines = rendered_run.splitlines()
+        run_actions = {act: (r_min, c_min, c_max) for r_min, _r_max, c_min, c_max, act in terminal_box._hitboxes}
+        for col in ("SORT_app", "SORT_name", "SORT_progress", "SORT_elapsed", "SORT_cpu", "SORT_remaining"):
+            self.assertIn(col, run_actions)
+        rp, cp_min, cp_max = run_actions["SORT_progress"]
+        self.assertEqual(
+            terminal_theme.ANSI_RE.sub("", run_lines[rp - 1])[cp_min - 1 : cp_max].strip(),
+            "PROGRESS ▼",
+        )
+
+        rendered_empty = terminal_views.build_dashboard(
+            all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=1, cfg={"refresh_seconds": 2}, error=None,
+            task_filter="suspended", task_sort="default",
+        )
+        self.assertIn("No tasks matching filter 'Suspended' (3 total).", rendered_empty)
+
 
 if __name__ == "__main__":
     unittest.main()

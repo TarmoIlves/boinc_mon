@@ -149,6 +149,12 @@ def read_input(timeout):
         return "FLEET_BULK"
     if data in (b"m", b"M"):
         return "CYCLE_LOG_FILTER"
+    if data == b"/":
+        return "CYCLE_TASK_FILTER"
+    if data == b"o":
+        return "CYCLE_TASK_SORT"
+    if data == b"O":
+        return "TOGGLE_TASK_SORT_DIR"
     if data in (b"c", b"C"):
         return "CYCLE_CPU"
     if data in (b"g", b"G"):

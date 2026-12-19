@@ -311,6 +311,33 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "warn")], [3, 4])
         self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "error")], [4])
 
+    def test_filter_and_sort_tasks(self):
+        tasks = [
+            {"name": "t1", "app": "Beta", "state_key": "queued", "remaining_sec": 300.0, "elapsed_sec": 10.0, "cpu_sec": 9.0, "fraction": 0.1, "deadline_ts": 5000.0},
+            {"name": "t2", "app": "Alpha", "state_key": "running", "remaining_sec": 120.0, "elapsed_sec": 80.0, "cpu_sec": 75.0, "fraction": 0.8, "deadline_ts": 2000.0},
+            {"name": "t3", "app": "Gamma", "state_key": "error", "remaining_sec": 60.0, "elapsed_sec": 30.0, "cpu_sec": 25.0, "fraction": 0.5, "deadline_ts": 0.0},
+            {"name": "t4", "app": "alpha", "state_key": "suspended", "remaining_sec": 200.0, "elapsed_sec": 50.0, "cpu_sec": 45.0, "fraction": 0.4, "deadline_ts": 1000.0},
+        ]
+        self.assertEqual(boinc_rpc.next_task_sort("default", False, "progress"), ("progress", True))
+        self.assertEqual(boinc_rpc.next_task_sort("progress", True, "progress"), ("progress", False))
+        self.assertEqual(boinc_rpc.next_task_sort("progress", False, "remaining"), ("remaining", False))
+        self.assertEqual(boinc_rpc.next_task_sort("remaining", False, "remaining"), ("remaining", True))
+        self.assertEqual(boinc_rpc.next_task_sort("default", False, "app"), ("app", False))
+
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "running")], ["t2"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "error")], ["t3"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "default")], ["t1", "t2", "t3", "t4"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "remaining", False)], ["t3", "t2", "t4", "t1"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "remaining", True)], ["t1", "t4", "t2", "t3"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "progress", True)], ["t2", "t3", "t4", "t1"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "progress", False)], ["t1", "t4", "t3", "t2"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "elapsed", True)], ["t2", "t4", "t3", "t1"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "cpu", True)], ["t2", "t4", "t3", "t1"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "name", True)], ["t4", "t3", "t2", "t1"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "state", False)], ["t2", "t4", "t3", "t1"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "app", False)], ["t2", "t4", "t1", "t3"])
+        self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "deadline", False)], ["t4", "t2", "t1", "t3"])
+
     def test_poll_fleet_mixed_online_and_offline(self):
         hosts = [
             {"name": "Local", "host": None, "passwd": None, "ssh_enabled": True},

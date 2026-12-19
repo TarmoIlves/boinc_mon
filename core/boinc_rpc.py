@@ -54,6 +54,75 @@ LOG_FILTER_LABELS = {
     "error": "Error",
 }
 
+TASK_FILTER_MODES = ("all", "running", "queued", "suspended", "ready_to_report", "error")
+TASK_FILTER_LABELS = {
+    "all": "All",
+    "running": "Running",
+    "queued": "Queued",
+    "suspended": "Suspended",
+    "ready_to_report": "Ready",
+    "error": "Error",
+}
+
+TASK_SORT_MODES = ("default", "app", "name", "state", "progress", "elapsed", "cpu", "remaining")
+TASK_SORT_DEFAULT_DESC = {
+    "progress": True,
+    "elapsed": True,
+    "cpu": True,
+}
+
+_STATE_SORT_RANK = {
+    "running": 0,
+    "suspended": 1,
+    "ready_to_report": 2,
+    "error": 3,
+    "queued": 4,
+}
+
+
+def next_task_sort(cur_key, cur_desc, clicked_key):
+    """Toggle sort direction when clicking the active column, else select column default."""
+    col = (clicked_key or "default").strip().lower()
+    if col not in TASK_SORT_MODES or col == "default":
+        return "default", False
+    if col == cur_key:
+        return col, not bool(cur_desc)
+    return col, bool(TASK_SORT_DEFAULT_DESC.get(col, False))
+
+
+def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_desc=False):
+    """Filter tasks by state_key and sort by column + direction."""
+    if not tasks:
+        return []
+    f_mode = (state_filter or "all").strip().lower()
+    if f_mode in TASK_FILTER_MODES and f_mode != "all":
+        out = [t for t in tasks if t.get("state_key") == f_mode]
+    else:
+        out = list(tasks)
+
+    s_mode = (sort_key or "default").strip().lower()
+    rev = bool(sort_desc)
+    if s_mode == "app":
+        out.sort(key=lambda t: ((t.get("app") or "").lower(), (t.get("name") or "").lower()), reverse=rev)
+    elif s_mode == "name":
+        out.sort(key=lambda t: (t.get("name") or "").lower(), reverse=rev)
+    elif s_mode == "state":
+        out.sort(key=lambda t: (_STATE_SORT_RANK.get(t.get("state_key"), 9), (t.get("name") or "").lower()), reverse=rev)
+    elif s_mode == "progress":
+        out.sort(key=lambda t: float(t.get("fraction", 0.0)), reverse=rev)
+    elif s_mode == "elapsed":
+        out.sort(key=lambda t: float(t.get("elapsed_sec", 0.0)), reverse=rev)
+    elif s_mode == "cpu":
+        out.sort(key=lambda t: float(t.get("cpu_sec", 0.0)), reverse=rev)
+    elif s_mode == "remaining":
+        out.sort(key=lambda t: float(t.get("remaining_sec", 0.0)), reverse=rev)
+    elif s_mode == "deadline":
+        out.sort(
+            key=lambda t: float(t.get("deadline_ts") or 0.0) if float(t.get("deadline_ts") or 0.0) > 0 else float("inf"),
+            reverse=rev,
+        )
+    return out
+
 _MSG_ERR_RE = re.compile(
     r"\b(?:failed|failure|error|errors|aborted|aborting|cannot|couldn't|checksum|absent|missing|corrupt|denied|unauthorized|unrecoverable|panic|sigsegv)\b"
     r"|http\s+[45]\d\d",
@@ -423,7 +492,9 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             active_state, task_state, suspended_gui, ready_report
         )
         rem_sec = to_float(rtag("estimated_cpu_time_remaining", "0"))
-        deadline = _format_epoch(rtag("report_deadline"), "%a %b %d %H:%M:%S %Y")
+        deadline_raw = rtag("report_deadline")
+        deadline_ts = to_float(deadline_raw, 0.0)
+        deadline = _format_epoch(deadline_raw, "%a %b %d %H:%M:%S %Y")
 
         all_tasks.append({
             "app": resolve_app_name(
@@ -448,6 +519,7 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "slot": slot_num,
             "pid": pid_num,
             "deadline": deadline,
+            "deadline_ts": deadline_ts,
             "wss_mb": wss_bytes / (1024 ** 2),
             "swap_mb": swap_bytes / (1024 ** 2),
         })

@@ -147,6 +147,22 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
         background-image: none;
         border: 1px solid alpha({accent_hex}, 0.3);
     }}
+    button.col-hdr-btn {{
+        padding: 0 2px;
+        min-height: 0;
+        background-color: transparent;
+        background-image: none;
+        border: none;
+        color: #8fa6bf;
+    }}
+    button.col-hdr-btn:hover {{
+        background-color: transparent;
+        color: {accent_hex};
+    }}
+    button.col-hdr-btn.col-hdr-active {{
+        color: {accent_hex};
+        font-weight: bold;
+    }}
     progressbar trough {{
         min-height: 10px;
         border-radius: 5px;

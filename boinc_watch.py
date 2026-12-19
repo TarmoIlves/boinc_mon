@@ -206,6 +206,12 @@ def main():
     selected_row = 0
     scroll_offset = 0
     log_filter_idx = 0
+    task_filter_idx = 0
+    task_sorts = {0: ("default", False), 1: ("default", False)}
+    tab_sort_cols = {
+        0: ("default", "app", "name", "progress", "elapsed", "cpu", "remaining"),
+        1: ("default", "app", "name", "state", "progress", "remaining"),
+    }
     notice = ""
     prompted_ssh_hosts = set()
 
@@ -261,10 +267,12 @@ def main():
                 else None
             )
             running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
+            tf_mode = boinc_rpc.TASK_FILTER_MODES[task_filter_idx]
+            ts_mode, ts_desc = task_sorts.get(active_tab, ("default", False))
             if active_tab == 0:
-                tab_items = running_tasks
+                tab_items = boinc_rpc.filter_and_sort_tasks(running_tasks, "all", ts_mode, ts_desc)
             elif active_tab == 1:
-                tab_items = all_tasks or []
+                tab_items = boinc_rpc.filter_and_sort_tasks(all_tasks or [], tf_mode, ts_mode, ts_desc)
             elif active_tab == 2:
                 tab_items = transfers
             else:
@@ -287,6 +295,9 @@ def main():
                     active, host_idx, len(hosts), active_tab, cfg, err, notice,
                     selected_row, fleet_rows, scroll_offset=scroll_offset, window_size=window_size,
                     log_filter=boinc_rpc.LOG_FILTER_MODES[log_filter_idx],
+                    task_filter=tf_mode,
+                    task_sort=ts_mode,
+                    task_sort_desc=ts_desc,
                 )
             )
             sys.stdout.flush()
@@ -403,6 +414,38 @@ def main():
                 log_filter_idx = (log_filter_idx + 1) % len(boinc_rpc.LOG_FILTER_MODES)
                 lf_mode = boinc_rpc.LOG_FILTER_MODES[log_filter_idx]
                 notice = f"Log filter: {boinc_rpc.LOG_FILTER_LABELS[lf_mode]}"
+            elif action == "CYCLE_TASK_FILTER":
+                task_filter_idx = (task_filter_idx + 1) % len(boinc_rpc.TASK_FILTER_MODES)
+                selected_row = 0
+                scroll_offset = 0
+                notice = f"Task filter: {boinc_rpc.TASK_FILTER_LABELS[boinc_rpc.TASK_FILTER_MODES[task_filter_idx]]}"
+            elif action and action.startswith("SORT_") and active_tab in (0, 1):
+                col = action[5:]
+                cur_k, cur_d = task_sorts[active_tab]
+                nk, nd = boinc_rpc.next_task_sort(cur_k, cur_d, col)
+                task_sorts[active_tab] = (nk, nd)
+                selected_row = 0
+                scroll_offset = 0
+                arrow = "▼" if nd else "▲"
+                notice = f"Sort: {nk.title()} {arrow}" if nk != "default" else "Sort: Default"
+            elif action == "CYCLE_TASK_SORT" and active_tab in (0, 1):
+                cols = tab_sort_cols[active_tab]
+                cur_k, _ = task_sorts[active_tab]
+                idx = (cols.index(cur_k) + 1) % len(cols) if cur_k in cols else 1
+                nk, nd = boinc_rpc.next_task_sort("default", False, cols[idx])
+                task_sorts[active_tab] = (nk, nd)
+                selected_row = 0
+                scroll_offset = 0
+                arrow = "▼" if nd else "▲"
+                notice = f"Sort: {nk.title()} {arrow}" if nk != "default" else "Sort: Default"
+            elif action == "TOGGLE_TASK_SORT_DIR" and active_tab in (0, 1):
+                cur_k, cur_d = task_sorts[active_tab]
+                if cur_k != "default":
+                    nd = not cur_d
+                    task_sorts[active_tab] = (cur_k, nd)
+                    selected_row = 0
+                    scroll_offset = 0
+                    notice = f"Sort: {cur_k.title()} {'▼' if nd else '▲'}"
             elif action == "SSH_AUTH" and h_addr:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
             elif action == "COMPUTING_PREFS":

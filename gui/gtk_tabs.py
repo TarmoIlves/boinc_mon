@@ -4,11 +4,33 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 from gui.gtk_theme import clear_box, get_project_hex
 
+def _make_col_header(title, align, expand, sort_key=None, sort_state=("default", False), on_sort=None):
+    if not sort_key or on_sort is None:
+        h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
+        h_lbl.add_css_class("muted")
+        return h_lbl
+    cur_key, cur_desc = sort_state
+    active = cur_key == sort_key
+    arrow = (" ▼" if cur_desc else " ▲") if active else ""
+    btn = Gtk.Button(label=f"{title}{arrow}", hexpand=expand)
+    btn.add_css_class("col-hdr-btn")
+    if active:
+        btn.add_css_class("col-hdr-active")
+    lbl_child = btn.get_child()
+    if isinstance(lbl_child, Gtk.Label):
+        lbl_child.set_xalign(align)
+    btn.set_tooltip_text(f"Sort by {title.title()}")
+    btn.connect("clicked", lambda *_, k=sort_key: on_sort(k))
+    return btn
+
+
 class RunningTasksPanel(Gtk.ScrolledWindow):
-    def __init__(self, on_task_action):
+    def __init__(self, on_task_action, on_sort=None):
         super().__init__(vexpand=True)
         self.on_task_action = on_task_action
+        self.on_sort = on_sort
         self._widgets = {}
+        self._hdr_btns = {}
         self._grid = None
 
         self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -16,9 +38,10 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
 
     def reset(self):
         self._widgets.clear()
+        self._hdr_btns.clear()
         self._grid = None
 
-    def update(self, running):
+    def update(self, running, sort_state=("default", False)):
         if not running:
             self.reset()
             clear_box(self.container)
@@ -26,23 +49,25 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
             return
 
         keys = [t["name"] for t in running]
+        headers = [
+            ("APPLICATION", 0, False, "app"),
+            ("TASK NAME", 0, True, "name"),
+            ("PROGRESS", 0.5, False, "progress"),
+            ("ELAPSED", 1, False, "elapsed"),
+            ("CPU TIME", 1, False, "cpu"),
+            ("REMAINING", 1, False, "remaining"),
+            ("ACTIONS", 0.5, False, None),
+        ]
         if self._grid is None or list(self._widgets.keys()) != keys:
             self._widgets.clear()
+            self._hdr_btns.clear()
             clear_box(self.container)
             grid = Gtk.Grid(column_spacing=14, row_spacing=6)
-            headers = [
-                ("APPLICATION", 0, False),
-                ("TASK NAME", 0, True),
-                ("PROGRESS", 0.5, False),
-                ("ELAPSED", 1, False),
-                ("CPU TIME", 1, False),
-                ("REMAINING", 1, False),
-                ("ACTIONS", 0.5, False),
-            ]
-            for col_idx, (title, align, expand) in enumerate(headers):
-                h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
-                h_lbl.add_css_class("muted")
-                grid.attach(h_lbl, col_idx, 0, 1, 1)
+            for col_idx, (title, align, expand, s_key) in enumerate(headers):
+                hdr_w = _make_col_header(title, align, expand, s_key, sort_state, self.on_sort)
+                grid.attach(hdr_w, col_idx, 0, 1, 1)
+                if s_key:
+                    self._hdr_btns[s_key] = (hdr_w, title)
             grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
 
             for idx, t in enumerate(running):
@@ -97,6 +122,16 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
             self._grid = grid
             self.container.append(grid)
 
+        cur_key, cur_desc = sort_state
+        for s_key, (btn, title) in self._hdr_btns.items():
+            active = cur_key == s_key
+            arrow = (" ▼" if cur_desc else " ▲") if active else ""
+            btn.set_label(f"{title}{arrow}")
+            if active:
+                btn.add_css_class("col-hdr-active")
+            else:
+                btn.remove_css_class("col-hdr-active")
+
         for t in running:
             w = self._widgets[t["name"]]
             w["data"] = t
@@ -109,7 +144,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
             w["cpu"].set_text(t["cpu"])
             w["rem"].set_text(t["remaining"])
 
-def populate_tasks_grid(container, tasks, on_task_action):
+def populate_tasks_grid(container, tasks, on_task_action, sort_state=("default", False), on_sort=None):
     clear_box(container)
     if not tasks:
         container.append(Gtk.Label(label="No tasks in queue.", xalign=0))
@@ -117,17 +152,16 @@ def populate_tasks_grid(container, tasks, on_task_action):
 
     grid = Gtk.Grid(column_spacing=14, row_spacing=6)
     headers = [
-        ("APPLICATION", 0, False),
-        ("TASK NAME", 0, True),
-        ("STATE", 0, False),
-        ("PROGRESS", 0.5, False),
-        ("REMAINING", 1, False),
-        ("ACTIONS", 0.5, False),
+        ("APPLICATION", 0, False, "app"),
+        ("TASK NAME", 0, True, "name"),
+        ("STATE", 0, False, "state"),
+        ("PROGRESS", 0.5, False, "progress"),
+        ("REMAINING", 1, False, "remaining"),
+        ("ACTIONS", 0.5, False, None),
     ]
-    for col_idx, (title, align, expand) in enumerate(headers):
-        h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
-        h_lbl.add_css_class("muted")
-        grid.attach(h_lbl, col_idx, 0, 1, 1)
+    for col_idx, (title, align, expand, s_key) in enumerate(headers):
+        hdr_w = _make_col_header(title, align, expand, s_key, sort_state, on_sort)
+        grid.attach(hdr_w, col_idx, 0, 1, 1)
 
     grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
 

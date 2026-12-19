@@ -1,6 +1,8 @@
 import shutil
 from core.boinc_rpc import (
     LOG_FILTER_LABELS,
+    TASK_FILTER_LABELS,
+    filter_and_sort_tasks,
     filter_messages,
     fmt_credit,
     resolve_message_severity,
@@ -128,7 +130,27 @@ def _format_mode_badge(label, mode):
     col = GREEN if m == "always" else (RED if m == "never" else CYAN)
     return f"{GRAY}[{WHITE}{label}:{RESET} {BOLD}{col}{m.title()}{RESET}{GRAY}]{RESET}"
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all"):
+def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes):
+    """Build a fixed-width table header row with ▲/▼ arrows and SORT_<key> hitboxes."""
+    parts = []
+    cursor = 3
+    for title, width, align, s_key in cols:
+        active = s_key is not None and s_key == sort_key
+        arrow = (" ▼" if sort_desc else " ▲") if active else ""
+        text = f"{title}{arrow}"
+        if align == "right":
+            padded = f"{text:>{width}}"
+        else:
+            padded = f"{text:<{width}}"
+        color = f"{BOLD}{accent}" if active else f"{BOLD}{WHITE}"
+        parts.append(f"{color}{padded}{RESET}")
+        if s_key:
+            hitboxes.append((row_num, row_num, cursor, cursor + width - 1, f"SORT_{s_key}"))
+        cursor += width + 1
+    return " ".join(parts)
+
+
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -222,18 +244,50 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         rows.append("  ".join(tab_parts))
         rows.append(None)
         if active_tab in (0, 1):
-            shown = running_tasks if active_tab == 0 else (all_tasks or [])
+            ts_mode = (task_sort or "default").strip().lower()
+            if active_tab == 0:
+                shown = filter_and_sort_tasks(running_tasks, "all", ts_mode, task_sort_desc)
+            else:
+                tf_mode = (task_filter or "all").strip().lower()
+                if tf_mode not in TASK_FILTER_LABELS:
+                    tf_mode = "all"
+                shown = filter_and_sort_tasks(all_tasks or [], tf_mode, ts_mode, task_sort_desc)
+                ctrl_row_num = len(rows) + 2
+                f_lbl = f"[ /: Filter: {TASK_FILTER_LABELS[tf_mode]} ]"
+                total_all = len(all_tasks or [])
+                cnt_lbl = f"({len(shown)}/{total_all})" if tf_mode != "all" else f"({total_all})"
+                f_col = CYAN if tf_mode == "all" else YELLOW
+                hitboxes.append((ctrl_row_num, ctrl_row_num, 3, 3 + len(f_lbl) - 1, "CYCLE_TASK_FILTER"))
+                hint_txt = f"{GRAY}(Click header or o/O to sort){RESET}"
+                rows.append(f"{BOLD}{f_col}{f_lbl}{RESET}  {GRAY}{cnt_lbl}{RESET}  {hint_txt}")
+                rows.append(None)
+
             if not shown:
-                msg = "No tasks currently executing." if active_tab == 0 else "No tasks in queue."
+                if active_tab == 0:
+                    msg = "No tasks currently executing."
+                elif all_tasks:
+                    msg = f"No tasks matching filter '{TASK_FILTER_LABELS[tf_mode]}' ({len(all_tasks)} total)."
+                else:
+                    msg = "No tasks in queue."
                 rows.append(f"{YELLOW}{msg}{RESET}")
             else:
                 if active_tab == 0:
                     win_sz = window_size if window_size is not None else max(1, len(shown))
                     start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
                     name_w = max(14, target_w - 91)
+                    hdr_row_num = len(rows) + 2
                     rows.append(
-                        f"{BOLD}{WHITE}{'APPLICATION':<24} {'TASK NAME':<{name_w}} {'PROGRESS':<29} "
-                        f"{'ELAPSED':>11} {'CPU TIME':>11} {'REMAINING':>11}{RESET}"
+                        _build_sortable_header(
+                            [
+                                ("APPLICATION", 24, "left", "app"),
+                                ("TASK NAME", name_w, "left", "name"),
+                                ("PROGRESS", 29, "left", "progress"),
+                                ("ELAPSED", 11, "right", "elapsed"),
+                                ("CPU TIME", 11, "right", "cpu"),
+                                ("REMAINING", 11, "right", "remaining"),
+                            ],
+                            ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes,
+                        )
                     )
                     rows.append(None)
                     for r_i in range(start, end):
@@ -255,9 +309,18 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     win_sz = window_size if window_size is not None else 25
                     start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
                     all_name_w = max(16, target_w - 81)
+                    hdr_row_num = len(rows) + 2
                     rows.append(
-                        f"{BOLD}{WHITE}{'APPLICATION':<21} {'TASK NAME':<{all_name_w}} {'STATE':<16} "
-                        f"{'PROGRESS':<29} {'REMAINING':>11}{RESET}"
+                        _build_sortable_header(
+                            [
+                                ("APPLICATION", 21, "left", "app"),
+                                ("TASK NAME", all_name_w, "left", "name"),
+                                ("STATE", 16, "left", "state"),
+                                ("PROGRESS", 29, "left", "progress"),
+                                ("REMAINING", 11, "right", "remaining"),
+                            ],
+                            ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes,
+                        )
                     )
                     rows.append(None)
                     for r_i in range(start, end):
