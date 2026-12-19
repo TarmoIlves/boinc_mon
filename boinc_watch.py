@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 import getpass
+import shutil
 import sys
 import termios
 import time
 import tty
-from cli.terminal_box import read_input
+from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs
 from cli.terminal_props import prompt_project_properties, show_host_properties, show_task_properties
@@ -203,6 +204,7 @@ def main():
     host_idx = 0
     active_tab = 0
     selected_row = 0
+    scroll_offset = 0
     notice = ""
     prompted_ssh_hosts = set()
 
@@ -261,18 +263,28 @@ def main():
             if active_tab == 0:
                 tab_items = running_tasks
             elif active_tab == 1:
-                tab_items = (all_tasks or [])[:25]
+                tab_items = all_tasks or []
             elif active_tab == 2:
-                tab_items = transfers[:20]
+                tab_items = transfers
             else:
                 tab_items = fleet_rows or []
-            selected_row = max(0, min(selected_row, len(tab_items) - 1)) if tab_items else 0
+
+            term_rows = shutil.get_terminal_size((120, 36)).lines
+            window_size = max(8, min(30, term_rows - 20)) if active_tab in (0, 1, 2) else None
+            if window_size is not None:
+                _, _, selected_row, scroll_offset = compute_scroll_window(
+                    len(tab_items), selected_row, window_size, scroll_offset
+                )
+            else:
+                selected_row = max(0, min(selected_row, len(tab_items) - 1)) if tab_items else 0
+                scroll_offset = 0
 
             sys.stdout.write("\033[2J\033[H")
             print(
                 build_dashboard(
                     all_tasks, projects, transfers, messages, hw, cc_status,
-                    active, host_idx, len(hosts), active_tab, cfg, err, notice, selected_row, fleet_rows
+                    active, host_idx, len(hosts), active_tab, cfg, err, notice,
+                    selected_row, fleet_rows, scroll_offset=scroll_offset, window_size=window_size,
                 )
             )
             sys.stdout.flush()
@@ -291,23 +303,40 @@ def main():
             elif action == "PREV_HOST" and len(hosts) > 1:
                 host_idx = (host_idx - 1) % len(hosts)
                 selected_row = 0
+                scroll_offset = 0
                 prompted_ssh_hosts.clear()
             elif action == "NEXT_HOST" and len(hosts) > 1:
                 host_idx = (host_idx + 1) % len(hosts)
                 selected_row = 0
+                scroll_offset = 0
                 prompted_ssh_hosts.clear()
             elif action == "NEXT_TAB":
                 active_tab = (active_tab + 1) % len(TABS)
                 selected_row = 0
+                scroll_offset = 0
             elif action and action.startswith("TAB_"):
                 active_tab = int(action.split("_")[1])
                 selected_row = 0
+                scroll_offset = 0
             elif action and action.startswith("SEL_"):
                 selected_row = int(action.split("_")[1])
+            elif action and action.startswith("PROJ_SEL_") and projects and not err:
+                p_idx = int(action.split("_")[2])
+                notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: prompt_project_properties(projects, data_dir=data_dir, host=h_addr, passwd=h_pass, selected_idx=p_idx),
+                )
             elif action == "ROW_UP" and tab_items:
                 selected_row = (selected_row - 1) % len(tab_items)
             elif action == "ROW_DOWN" and tab_items:
                 selected_row = (selected_row + 1) % len(tab_items)
+            elif action == "PAGE_UP" and tab_items:
+                step = window_size or 10
+                selected_row = max(0, selected_row - step)
+            elif action == "PAGE_DOWN" and tab_items:
+                step = window_size or 10
+                selected_row = min(len(tab_items) - 1, selected_row + step)
             elif action == "ROW_TOGGLE" and tab_items and not err:
                 item = tab_items[selected_row]
                 if active_tab in (0, 1):
@@ -336,7 +365,11 @@ def main():
             elif action == "HOST_PROPS" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_host_properties(active, data_dir))
             elif action == "PROJ_PROPS" and not err:
-                notice = _cooked_input(fd, old_settings, lambda: prompt_project_properties(projects))
+                notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: prompt_project_properties(projects, data_dir=data_dir, host=h_addr, passwd=h_pass),
+                )
             elif action == "UPDATE_ALL" and projects:
                 for p in projects:
                     boinc_actions.project_action(p["url"], "update", cwd=data_dir, host=h_addr, passwd=h_pass)

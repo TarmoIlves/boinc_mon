@@ -46,6 +46,45 @@ class TaskPropertiesDialog(Gtk.Window):
         btn_close.connect("clicked", lambda *_: self.close())
         box.append(btn_close)
 
+
+class AbortTaskConfirmDialog(Gtk.Window):
+    def __init__(self, parent, task, on_confirm):
+        super().__init__(title="Abort Workunit", transient_for=parent, modal=True, default_width=460)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        self.set_child(box)
+
+        pct = float(task.get("fraction", 0.0)) * 100.0
+        app = task.get("app", "Unknown")
+        lbl = Gtk.Label(
+            label=(
+                f"Abort task '{task.get('name', '')}' ({app})?\n"
+                f"Unfinished progress ({pct:.1f}%) will be permanently lost."
+            ),
+            xalign=0,
+            wrap=True,
+        )
+        box.append(lbl)
+
+        btn_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=8,
+            halign=Gtk.Align.END,
+            vexpand=True,
+            valign=Gtk.Align.END,
+        )
+        btn_no = Gtk.Button(label="Cancel")
+        btn_no.connect("clicked", lambda *_: self.close())
+        btn_yes = Gtk.Button(label="Abort Task")
+        btn_yes.add_css_class("status-err")
+        btn_yes.connect("clicked", lambda *_: (on_confirm(task), self.close()))
+        btn_bar.append(btn_no)
+        btn_bar.append(btn_yes)
+        box.append(btn_bar)
+
 class ProjectPropertiesDialog(Gtk.Window):
     def __init__(self, parent, proj):
         super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=500)

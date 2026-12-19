@@ -24,21 +24,24 @@ def show_task_properties(task):
     input(f"\n{CYAN}Press Enter to return...{RESET}")
     return ""
 
-def prompt_project_properties(projects):
+def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, selected_idx=None):
     if not projects:
         return "No projects attached"
-    print("\033[2J\033[H", end="")
-    print(f"{BOLD}{CYAN}ℹ PROJECT PROPERTIES{RESET}\n")
-    for idx, p in enumerate(projects, 1):
-        print(f"  {CYAN}[{idx}]{RESET} {WHITE}{p['name']}{RESET} ({GRAY}{p['status_label']}{RESET})")
-    choice = input(f"\n{WHITE}Select project #[1-{len(projects)}] (blank to cancel): {RESET}").strip()
-    if not choice or not choice.isdigit():
-        return ""
-    num = int(choice)
-    if not (1 <= num <= len(projects)):
-        return "Invalid selection"
+    if selected_idx is not None and 0 <= selected_idx < len(projects):
+        proj = projects[selected_idx]
+    else:
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}ℹ PROJECT PROPERTIES{RESET}\n")
+        for idx, p in enumerate(projects, 1):
+            print(f"  {CYAN}[{idx}]{RESET} {WHITE}{p['name']}{RESET} ({GRAY}{p['status_label']}{RESET})")
+        choice = input(f"\n{WHITE}Select project #[1-{len(projects)}] (blank to cancel): {RESET}").strip()
+        if not choice or not choice.isdigit():
+            return ""
+        num = int(choice)
+        if not (1 <= num <= len(projects)):
+            return "Invalid selection"
+        proj = projects[num - 1]
 
-    proj = projects[num - 1]
     rows = [
         ("Project Name", proj.get("name", "")),
         ("Master URL", proj.get("url", "")),
@@ -57,7 +60,27 @@ def prompt_project_properties(projects):
     print(f"{BOLD}{CYAN}ℹ PROJECT PROPERTIES — {proj.get('name', '')}{RESET}\n")
     for k, v in rows:
         print(f"  {GRAY}{k + ':':<28}{RESET} {WHITE}{v}{RESET}")
-    input(f"\n{CYAN}Press Enter to return...{RESET}")
+
+    sus_lbl = "Resume" if proj.get("suspended") else "Suspend"
+    sus_act = "resume" if proj.get("suspended") else "suspend"
+    sus_done = "Resumed" if proj.get("suspended") else "Suspended"
+    nnt_lbl = "Allow Tasks" if proj.get("no_new_tasks") else "No New Tasks"
+    nnt_act = "allowmorework" if proj.get("no_new_tasks") else "nomorework"
+
+    choice = input(
+        f"\n{WHITE}{CYAN}[u]{WHITE} Update  │  {YELLOW}[s]{WHITE} {sus_lbl}  │  "
+        f"{YELLOW}[n]{WHITE} {nnt_lbl}  │  {GRAY}[Enter]{WHITE} Return: {RESET}"
+    ).strip().lower()
+
+    action_map = {
+        "u": ("update", f"Updated {proj.get('name', '')}"),
+        "s": (sus_act, f"{sus_done} {proj.get('name', '')}"),
+        "n": (nnt_act, f"{nnt_lbl}: {proj.get('name', '')}"),
+    }
+    if choice in action_map:
+        act, ok_msg = action_map[choice]
+        ok, msg = boinc_actions.project_action(proj["url"], act, cwd=data_dir, host=host, passwd=passwd)
+        return ok_msg if ok else f"Err: {msg}"
     return ""
 
 def show_host_properties(active_host, data_dir):

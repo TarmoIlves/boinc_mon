@@ -1,6 +1,7 @@
 import shutil
 from core.boinc_rpc import fmt_credit
 from cli.terminal_box import (
+    compute_scroll_window,
     get_target_box_width,
     make_progress_bar,
     render_box,
@@ -121,7 +122,7 @@ def _format_mode_badge(label, mode):
     col = GREEN if m == "always" else (RED if m == "never" else CYAN)
     return f"{GRAY}[{WHITE}{label}:{RESET} {BOLD}{col}{m.title()}{RESET}{GRAY}]{RESET}"
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -181,13 +182,15 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
             )
             rows.append(None)
 
-            for p in projects:
+            for p_i, p in enumerate(projects):
                 p_color = get_app_color(p["name"])
                 st_color = RED if p["status_key"] == "suspended" else (YELLOW if p["status_key"] == "no_new_tasks" else GREEN)
                 name_raw = f"{ICON_PROJECT} {p['name']}"
                 name_pad = " " * (name_col_w - visible_width(name_raw))
                 stat_raw = f"{ICON_RUNNING} {p['status_label']}"
                 stat_pad = " " * (w_stat - visible_width(stat_raw))
+                p_row_num = len(rows) + 2
+                hitboxes.append((p_row_num, p_row_num, 3, target_w + 2, f"PROJ_SEL_{p_i}"))
                 rows.append(
                     f"{BOLD}{p_color}{name_raw}{RESET}{name_pad}"
                     f"{BOLD}{CYAN}{p['user_credit']:>{w_ucred}}{RESET}    "
@@ -219,14 +222,17 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 rows.append(f"{YELLOW}{msg}{RESET}")
             else:
                 if active_tab == 0:
+                    win_sz = window_size if window_size is not None else max(1, len(shown))
+                    start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
                     name_w = max(14, target_w - 91)
                     rows.append(
                         f"{BOLD}{WHITE}{'APPLICATION':<24} {'TASK NAME':<{name_w}} {'PROGRESS':<29} "
                         f"{'ELAPSED':>11} {'CPU TIME':>11} {'REMAINING':>11}{RESET}"
                     )
                     rows.append(None)
-                    for r_i, t in enumerate(shown):
-                        sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                    for r_i in range(start, end):
+                        t = shown[r_i]
+                        sel = f"{BOLD}{accent}▸{RESET}" if r_i == sel_idx else " "
                         app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 22):<23}{RESET}"
                         name_col = f"{WHITE}{truncate(t['name'], name_w - 1):<{name_w}}{RESET}"
                         bar = make_progress_bar(t["fraction"])
@@ -236,15 +242,21 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             f"{sel}{app_col} {name_col} {bar} "
                             f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {CYAN}{t['remaining']:>11}{RESET}"
                         )
+                    if len(shown) > win_sz:
+                        info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"
+                        rows.append(f"{GRAY}{truncate(info, target_w)}{RESET}")
                 else:
+                    win_sz = window_size if window_size is not None else 25
+                    start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
                     all_name_w = max(16, target_w - 81)
                     rows.append(
                         f"{BOLD}{WHITE}{'APPLICATION':<21} {'TASK NAME':<{all_name_w}} {'STATE':<16} "
                         f"{'PROGRESS':<29} {'REMAINING':>11}{RESET}"
                     )
                     rows.append(None)
-                    for r_i, t in enumerate(shown[:25]):
-                        sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                    for r_i in range(start, end):
+                        t = shown[r_i]
+                        sel = f"{BOLD}{accent}▸{RESET}" if r_i == sel_idx else " "
                         app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 19):<20}{RESET}"
                         name_col = f"{WHITE}{truncate(t['name'], all_name_w - 1):<{all_name_w}}{RESET}"
                         st_col = GREEN if t["state_key"] == "running" else (RED if t["state_key"] == "error" else YELLOW)
@@ -255,16 +267,22 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             f"{sel}{app_col} {name_col} {st_col}{t['state_label']:<16}{RESET} "
                             f"{bar} {CYAN}{t['remaining']:>11}{RESET}"
                         )
+                    if len(shown) > win_sz:
+                        info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"
+                        rows.append(f"{GRAY}{truncate(info, target_w)}{RESET}")
         elif active_tab == 2:
             if not transfers:
                 rows.append(f"{GREEN}No active or pending file transfers.{RESET}")
             else:
+                win_sz = window_size if window_size is not None else 20
+                start, end, sel_idx, _ = compute_scroll_window(len(transfers), selected_row, win_sz, scroll_offset)
                 rows.append(
                     f"{BOLD}{WHITE}{'DIRECTION':<11} {'FILE NAME':<56} {'SIZE':>10} {'PROGRESS':<29} {'STATUS'}{RESET}"
                 )
                 rows.append(None)
-                for r_i, ft in enumerate(transfers[:20]):
-                    sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                for r_i in range(start, end):
+                    ft = transfers[r_i]
+                    sel = f"{BOLD}{accent}▸{RESET}" if r_i == sel_idx else " "
                     bar = make_progress_bar(ft["fraction"])
                     r_num = len(rows) + 2
                     hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
@@ -272,6 +290,9 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         f"{sel}{CYAN}{ft['direction']:<10}{RESET} {WHITE}{truncate(ft['name'], 55):<56}{RESET} "
                         f"{GRAY}{ft['size_mb']:>7.1f} MB{RESET} {bar} {YELLOW}{ft['status']}{RESET}"
                     )
+                if len(transfers) > win_sz:
+                    info = f"Showing {start + 1}-{end} of {len(transfers)}  (↑/↓ or PgUp/PgDn to scroll)"
+                    rows.append(f"{GRAY}{truncate(info, target_w)}{RESET}")
         elif active_tab == 3:
             if not fleet_rows:
                 rows.append(f"{YELLOW}Polling all configured hosts...{RESET}")

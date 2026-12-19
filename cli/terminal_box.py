@@ -20,6 +20,22 @@ MIN_BOX_WIDTH = 76
 def get_target_box_width():
     cols = shutil.get_terminal_size((120, 36)).columns
     return max(76, cols - 4)
+
+
+def compute_scroll_window(total, selected_row, window_size, scroll_offset=0):
+    """Compute a clamped (start, end, selected_row, scroll_offset) list viewport."""
+    if total <= 0:
+        return 0, 0, 0, 0
+    win = max(1, int(window_size))
+    sel = max(0, min(int(selected_row), total - 1))
+    if total <= win:
+        return 0, total, sel, 0
+    offset = max(0, min(int(scroll_offset), total - win))
+    if sel < offset:
+        offset = sel
+    elif sel >= offset + win:
+        offset = sel - win + 1
+    return offset, offset + win, sel, offset
 MOUSE_SGR_RE = re.compile(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 
 # Clickable regions updated on each render: list of (row_min, row_max, col_start, col_end, action_str)
@@ -89,6 +105,10 @@ def read_input(timeout):
             for r_min, r_max, c_min, c_max, act in _hitboxes:
                 if r_min <= row <= r_max and c_min <= col <= c_max:
                     return act
+        if action == b"M" and btn == 64:
+            return "ROW_UP"
+        if action == b"M" and btn == 65:
+            return "ROW_DOWN"
         return None
 
     if data in (b"\x03", b"q", b"Q"):
@@ -101,6 +121,10 @@ def read_input(timeout):
         return "ROW_UP"
     if data in (b"\x1b[B", b"\x1bOB", b"j", b"J"):
         return "ROW_DOWN"
+    if data == b"\x1b[5~":
+        return "PAGE_UP"
+    if data == b"\x1b[6~":
+        return "PAGE_DOWN"
     if data == b" ":
         return "ROW_TOGGLE"
     if data in (b"\r", b"\n", b"v", b"V"):

@@ -1,9 +1,11 @@
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from cli import terminal_box, terminal_theme, terminal_views
+from cli import terminal_box, terminal_props, terminal_theme, terminal_views
 from core import config_manager, prefixes
 
 
@@ -99,6 +101,84 @@ class TestCliAndConfig(unittest.TestCase):
             r_min, c_min, c_max = actions[key]
             plain = terminal_theme.ANSI_RE.sub("", lines[r_min - 1])
             self.assertEqual(plain[c_min - 1 : c_max], label)
+
+    def test_compute_scroll_window_bounds(self):
+        self.assertEqual(terminal_box.compute_scroll_window(0, 5, 10, 2), (0, 0, 0, 0))
+        self.assertEqual(terminal_box.compute_scroll_window(5, 3, 10, 0), (0, 5, 3, 0))
+        self.assertEqual(terminal_box.compute_scroll_window(50, 28, 10, 0), (19, 29, 28, 19))
+        self.assertEqual(terminal_box.compute_scroll_window(50, 5, 10, 20), (5, 15, 5, 5))
+        self.assertEqual(terminal_box.compute_scroll_window(50, 99, 10, 0), (40, 50, 49, 40))
+
+    def test_all_tasks_windowed_scroll_and_project_hitbox(self):
+        tasks = [
+            {
+                "app": "App",
+                "name": f"task_{i}",
+                "state_key": "queued",
+                "state_label": "Queued",
+                "fraction": 0.0,
+                "remaining": "0:10:00",
+            }
+            for i in range(40)
+        ]
+        projects = [{
+            "name": "ProjOne",
+            "url": "https://p1.example/",
+            "user_credit": "100.0",
+            "host_credit": "50.0",
+            "rac": "10.0",
+            "status_key": "active",
+            "status_label": "Active",
+            "suspended": False,
+            "no_new_tasks": False,
+        }]
+        rendered = terminal_views.build_dashboard(
+            all_tasks=tasks,
+            projects=projects,
+            transfers=[],
+            messages=[],
+            hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None},
+            host_idx=0,
+            host_count=1,
+            active_tab=1,
+            cfg={"refresh_seconds": 2},
+            error=None,
+            selected_row=32,
+            scroll_offset=0,
+            window_size=10,
+        )
+        self.assertIn("Showing 24-33 of 40", rendered)
+        self.assertIn("task_32", rendered)
+        self.assertNotIn("task_0 ", rendered)
+        acts = {act for *_, act in terminal_box._hitboxes}
+        self.assertIn("PROJ_SEL_0", acts)
+        self.assertIn("SEL_23", acts)
+        self.assertIn("SEL_32", acts)
+        self.assertNotIn("SEL_0", acts)
+
+    def test_prompt_project_properties_actions(self):
+        proj = {
+            "name": "ProjOne",
+            "url": "https://p1.example/",
+            "status_label": "Active",
+            "suspended": False,
+            "no_new_tasks": False,
+        }
+        with redirect_stdout(io.StringIO()), \
+             patch("builtins.input", return_value="s"), \
+             patch("core.boinc_actions.project_action", return_value=(True, "OK")) as mock_act:
+            msg = terminal_props.prompt_project_properties([proj], host="h1", selected_idx=0)
+        self.assertEqual(msg, "Suspended ProjOne")
+        mock_act.assert_called_once_with("https://p1.example/", "suspend", cwd=None, host="h1", passwd=None)
+
+        with redirect_stdout(io.StringIO()), \
+             patch("builtins.input", return_value="n"), \
+             patch("core.boinc_actions.project_action", return_value=(True, "OK")) as mock_act2:
+            msg2 = terminal_props.prompt_project_properties([proj], host="h1", selected_idx=0)
+        self.assertEqual(msg2, "No New Tasks: ProjOne")
+        mock_act2.assert_called_once_with("https://p1.example/", "nomorework", cwd=None, host="h1", passwd=None)
 
 
 if __name__ == "__main__":

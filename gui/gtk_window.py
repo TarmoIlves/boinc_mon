@@ -7,7 +7,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from gui.gtk_prefs import ComputingPrefsDialog
-from gui.gtk_props import HostPropertiesDialog, TaskPropertiesDialog
+from gui.gtk_props import AbortTaskConfirmDialog, HostPropertiesDialog, TaskPropertiesDialog
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
@@ -325,6 +325,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _on_task_action(self, task, action):
         if action == "properties":
             TaskPropertiesDialog(self, task).present()
+            return
+        if action == "abort":
+            AbortTaskConfirmDialog(
+                self,
+                task,
+                lambda t: self._run_action(boinc_actions.task_action, t["project_url"], t["name"], "abort"),
+            ).present()
             return
         self._run_action(boinc_actions.task_action, task["project_url"], task["name"], action)
 
