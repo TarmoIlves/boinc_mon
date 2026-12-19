@@ -1,7 +1,10 @@
 import os
 import re
+import socket
 import subprocess
-from datetime import timedelta
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta
 from core.prefixes import KNOWN_PREFIXES, PROJECT_URL_NAMES
 
 DATA_DIRS = [
@@ -11,12 +14,108 @@ DATA_DIRS = [
     os.path.expanduser("~/boinc-data"),
 ]
 
-_MSG_LINE_RE = re.compile(
-    r"^(?P<seq>\d+):\s+\S+\s+(?P<clock>\d{2}:\d{2}:\d{2})\s+\((?P<prio>[^)]+)\)\s+\[(?P<proj>[^\]]*)\]\s+(?P<body>.+)$"
-)
 _msg_cache = {}
 _last_msg_seq = {}
 _default_timeout = 4.0
+
+_RUN_MODE_MAP = {
+    "1": "always",
+    "2": "auto",
+    "3": "never",
+    "always": "always",
+    "auto": "auto",
+    "never": "never",
+}
+
+_RESULT_STATE_MAP = {
+    "0": "NEW",
+    "1": "FILES_DOWNLOADING",
+    "2": "FILES_DOWNLOADED",
+    "3": "COMPUTE_ERROR",
+    "4": "FILES_UPLOADING",
+    "5": "FILES_UPLOADED",
+    "6": "ABORTED",
+    "7": "UPLOAD_FAILED",
+}
+
+_ACTIVE_TASK_STATE_MAP = {
+    "0": "UNINITIALIZED",
+    "1": "EXECUTING",
+    "5": "ABORT_PENDING",
+    "6": "QUIT_PENDING",
+    "8": "COPY_PENDING",
+    "9": "SUSPENDED",
+}
+
+
+def _call_rpc(host, passwd, cwd, request_xml):
+    from core.boinc_prefs import _rpc_call
+
+    return _rpc_call({"host": host, "passwd": passwd}, cwd, request_xml, timeout=_default_timeout)
+
+
+def _extract_xml_section(reply, tag):
+    open_tag = f"<{tag}>"
+    close_tag = f"</{tag}>"
+    start = reply.index(open_tag)
+    end = reply.index(close_tag, start) + len(close_tag)
+    return ET.fromstring(reply[start:end])
+
+
+def _xml_flag(el, name):
+    child = el.find(name)
+    if child is None:
+        return False
+    txt = (child.text or "").strip().lower()
+    return txt not in ("0", "false", "no")
+
+
+def _parse_client_state_app_maps(root):
+    app_friendly = {}
+    wu_to_app = {}
+    proj_ver_to_app = {}
+    cur_proj_url = ""
+
+    for child in root:
+        if child.tag == "project":
+            cur_proj_url = (child.findtext("master_url") or "").strip()
+        elif child.tag == "app":
+            raw = (child.findtext("name") or "").strip()
+            friendly = (child.findtext("user_friendly_name") or "").strip()
+            proj_url = (child.findtext("project_url") or cur_proj_url).strip()
+            if raw and friendly:
+                app_friendly[(proj_url, raw)] = friendly
+                app_friendly[("", raw)] = friendly
+        elif child.tag == "workunit":
+            wu_name = (child.findtext("name") or "").strip()
+            raw_app = (child.findtext("app_name") or "").strip()
+            ver_num = (child.findtext("version_num") or "").strip()
+            proj_url = (child.findtext("project_url") or cur_proj_url).strip()
+            if raw_app:
+                if wu_name:
+                    wu_to_app[wu_name] = (proj_url, raw_app)
+                if ver_num:
+                    proj_ver_to_app[(proj_url, ver_num)] = raw_app
+
+    resolved_wu = {
+        wu: app_friendly.get((p_url, raw), app_friendly.get(("", raw), raw))
+        for wu, (p_url, raw) in wu_to_app.items()
+    }
+    resolved_ver = {
+        (p_url, ver): app_friendly.get((p_url, raw), app_friendly.get(("", raw), raw))
+        for (p_url, ver), raw in proj_ver_to_app.items()
+    }
+    return resolved_wu, resolved_ver
+
+
+def _format_epoch(epoch_val, fmt):
+    sec = to_float(epoch_val, 0.0)
+    if sec <= 0:
+        return "N/A"
+    try:
+        return datetime.fromtimestamp(sec).strftime(fmt)
+    except (OSError, OverflowError, ValueError):
+        return "N/A"
 
 def set_rpc_timeout(sec):
     global _default_timeout
@@ -79,15 +178,9 @@ def run_boinccmd(args, cwd=None, host=None, passwd=None):
     ).stdout
 
 def get_projects(cwd=None, host=None, passwd=None):
-    import time
-    import xml.etree.ElementTree as ET
-    from core.boinc_prefs import _rpc_call
-
     try:
-        reply = _rpc_call({"host": host, "passwd": passwd}, cwd, "<get_project_status/>", timeout=_default_timeout)
-        start = reply.index("<projects>")
-        end = reply.index("</projects>") + len("</projects>")
-        root = ET.fromstring(reply[start:end])
+        reply = _call_rpc(host, passwd, cwd, "<get_project_status/>")
+        root = _extract_xml_section(reply, "projects")
     except Exception:
         return []
 
@@ -98,20 +191,13 @@ def get_projects(cwd=None, host=None, passwd=None):
             val = (p_el.findtext(name) or "").strip()
             return val if val else default
 
-        def flag(name):
-            el = p_el.find(name)
-            if el is None:
-                return False
-            txt = (el.text or "").strip().lower()
-            return txt not in ("0", "false", "no")
-
         name = tag("project_name")
         url = tag("master_url")
         if not name and not url:
             continue
 
-        suspended = flag("suspended_via_gui")
-        no_new = flag("dont_request_more_work")
+        suspended = _xml_flag(p_el, "suspended_via_gui")
+        no_new = _xml_flag(p_el, "dont_request_more_work")
         status_key = "suspended" if suspended else ("no_new_tasks" if no_new else "active")
         status_label = "Suspended" if suspended else ("No New Tasks" if no_new else "Active")
 
@@ -131,7 +217,7 @@ def get_projects(cwd=None, host=None, passwd=None):
             "resource_share": f"{to_float(tag('resource_share', '100')):.0f}",
             "suspended": suspended,
             "no_new_tasks": no_new,
-            "acct_mgr": flag("attached_via_acct_mgr"),
+            "acct_mgr": _xml_flag(p_el, "attached_via_acct_mgr"),
             "user_credit_raw": u_cred,
             "host_credit_raw": h_cred,
             "rac_raw": rac,
@@ -150,45 +236,11 @@ def get_projects(cwd=None, host=None, passwd=None):
 
 def get_wu_to_app_map(cwd=None, host=None, passwd=None):
     try:
-        state_out = run_boinccmd(["--get_state"], cwd=cwd, host=host, passwd=passwd)
-    except subprocess.SubprocessError:
+        reply = _call_rpc(host, passwd, cwd, "<get_state/>")
+        root = _extract_xml_section(reply, "client_state")
+    except Exception:
         return {}, {}
-
-    app_friendly = {}
-    wu_to_app = {}
-    proj_ver_to_app = {}
-
-    for block in re.split(r"-{5,}", state_out):
-        m_name = re.search(r"^\s*name:\s*(.+)$", block, re.M)
-        m_friendly = re.search(r"^\s*user_friendly_name:\s*(.+)$", block, re.M)
-        m_proj = re.search(r"^\s*project(?: URL)?:\s*(.+)$", block, re.M)
-        proj_url = m_proj.group(1).strip() if m_proj else ""
-
-        if m_name and m_friendly:
-            raw = m_name.group(1).strip()
-            friendly = m_friendly.group(1).strip()
-            app_friendly[(proj_url, raw)] = friendly
-            app_friendly[("", raw)] = friendly
-            continue
-
-        m_app = re.search(r"^\s*app(?: name)?:\s*(.+)$", block, re.M)
-        if m_app:
-            raw_app = m_app.group(1).strip()
-            if m_name:
-                wu_to_app[m_name.group(1).strip()] = (proj_url, raw_app)
-            m_ver = re.search(r"^\s*version_num:\s*(\d+)", block, re.M)
-            if m_ver:
-                proj_ver_to_app[(proj_url, m_ver.group(1).strip())] = raw_app
-
-    resolved_wu = {
-        wu: app_friendly.get((p_url, raw), app_friendly.get(("", raw), raw))
-        for wu, (p_url, raw) in wu_to_app.items()
-    }
-    resolved_ver = {
-        (p_url, ver): app_friendly.get((p_url, raw), app_friendly.get(("", raw), raw))
-        for (p_url, ver), raw in proj_ver_to_app.items()
-    }
-    return resolved_wu, resolved_ver
+    return _parse_client_state_app_maps(root)
 def resolve_app_name(task_name, wu_name, ver_num, project_url, wu_to_app, ver_to_app, custom_prefixes=None):
     lower = (wu_name or task_name).lower()
     if custom_prefixes:
@@ -232,50 +284,70 @@ def _classify_task_state(active_state, task_state, suspended_gui, ready_report):
 
 def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
     try:
-        tasks_out = run_boinccmd(["--get_tasks"], cwd=cwd, host=host, passwd=passwd)
-    except FileNotFoundError:
-        return None, "Error: 'boinccmd' not found. Is boinc-client installed?"
-    except subprocess.TimeoutExpired:
+        reply = _call_rpc(host, passwd, cwd, "<get_state/>")
+        if "<error>" in reply and "<client_state>" not in reply:
+            return None, f"Error from BOINC RPC: {reply.strip()}"
+        root = _extract_xml_section(reply, "client_state")
+    except (socket.timeout, TimeoutError):
         return None, f"Error: Connection to {host or 'localhost'} timed out."
-    except subprocess.CalledProcessError as e:
-        return None, f"Error running boinccmd: {(e.stderr or e.stdout).strip()}"
+    except PermissionError as e:
+        return None, f"Error: {e}"
+    except (ET.ParseError, ValueError) as e:
+        return None, f"Error parsing BOINC RPC state: {e}"
+    except OSError as e:
+        return None, f"Error connecting to {host or 'localhost'}: {e}"
 
-    wu_to_app, ver_to_app = get_wu_to_app_map(cwd=cwd, host=host, passwd=passwd)
+    wu_to_app, ver_to_app = _parse_client_state_app_maps(root)
     all_tasks = []
 
-    for block in re.split(r"-{5,}", tasks_out):
-        if "WU name:" not in block:
-            continue
+    for r_el in root.findall("result"):
+        def rtag(name, default=""):
+            val = (r_el.findtext(name) or "").strip()
+            return val if val else default
 
-        def extract(pattern, default=None):
-            m = re.search(pattern, block, re.M)
-            return m.group(1).strip() if m else default
+        name = rtag("name", "Unknown")
+        wu_name = rtag("wu_name")
+        ver_num = rtag("version_num")
+        project_url = rtag("project_url")
 
-        name = extract(r"^\s*name:\s*(.+)$", "Unknown")
-        wu_name = extract(r"^\s*WU name:\s*(.+)$", "")
-        ver_num = extract(r"^\s*app version num:\s*(\d+)", "")
-        project_url = extract(r"^\s*project URL:\s*(.+)$", "")
+        raw_state = rtag("state")
+        task_state = _RESULT_STATE_MAP.get(raw_state, raw_state.upper())
+        suspended_gui = "yes" if _xml_flag(r_el, "suspended_via_gui") else "no"
+        ready_report = "yes" if _xml_flag(r_el, "ready_to_report") else "no"
 
-        active_state = extract(r"^\s*active_task_state:\s*(\w+)", "")
-        task_state = extract(r"^\s*state:\s*(\w+)", "")
-        suspended_gui = extract(r"^\s*suspended via GUI:\s*(\w+)", "no").lower()
-        ready_report = extract(r"^\s*ready to report:\s*(\w+)", "no").lower()
+        at_el = r_el.find("active_task")
+        if at_el is not None:
+            def atag(name, default=""):
+                val = (at_el.findtext(name) or "").strip()
+                return val if val else default
+
+            raw_at_state = atag("active_task_state")
+            active_state = _ACTIVE_TASK_STATE_MAP.get(raw_at_state, raw_at_state.upper())
+            cpu_sec = to_float(atag("current_cpu_time", "0"))
+            ckpt_sec = to_float(atag("checkpoint_cpu_time", "0"))
+            elapsed_raw = atag("elapsed_time", "")
+            elapsed_sec = to_float(elapsed_raw) if elapsed_raw else cpu_sec
+            frac = to_float(atag("fraction_done", "0"))
+            slot_num = atag("slot", "-")
+            pid_num = atag("pid", "-")
+            wss_bytes = to_float(atag("working_set_size_smoothed") or atag("working_set_size", "0"))
+            swap_bytes = to_float(atag("swap_size", "0"))
+        else:
+            active_state = ""
+            cpu_sec = to_float(rtag("final_cpu_time", "0"))
+            ckpt_sec = 0.0
+            elapsed_sec = to_float(rtag("final_elapsed_time", "0")) or cpu_sec
+            frac = 1.0 if (ready_report == "yes" or task_state in ("FILES_UPLOADED", "COMPUTE_DONE")) else 0.0
+            slot_num = "-"
+            pid_num = "-"
+            wss_bytes = 0.0
+            swap_bytes = 0.0
 
         state_key, state_label = _classify_task_state(
             active_state, task_state, suspended_gui, ready_report
         )
-
-        elapsed_raw = extract(r"^\s*elapsed(?: task)? time:\s*([\d.]+)")
-        cpu_sec = to_float(extract(r"^\s*current CPU time:\s*([\d.]+)", "0"))
-        ckpt_sec = to_float(extract(r"^\s*checkpoint CPU time:\s*([\d.]+)", "0"))
-        elapsed_sec = to_float(elapsed_raw) if elapsed_raw is not None else cpu_sec
-        rem_sec = to_float(extract(r"^\s*estimated CPU time remaining:\s*([\d.]+)", "0"))
-        frac = max(0.0, min(1.0, to_float(extract(r"^\s*fraction done:\s*([\d.]+)", "0"))))
-        slot_num = extract(r"^\s*slot:\s*(\d+)", "-")
-        pid_num = extract(r"^\s*PID:\s*(\d+)", "-")
-        deadline = extract(r"^\s*report deadline:\s*(.+)$", "N/A")
-        wss_bytes = to_float(extract(r"^\s*working set size:\s*([\d.]+)", "0"))
-        swap_bytes = to_float(extract(r"^\s*swap size:\s*([\d.]+)", "0"))
+        rem_sec = to_float(rtag("estimated_cpu_time_remaining", "0"))
+        deadline = _format_epoch(rtag("report_deadline"), "%a %b %d %H:%M:%S %Y")
 
         all_tasks.append({
             "app": resolve_app_name(
@@ -288,7 +360,7 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "state_key": state_key,
             "state_label": state_label,
             "suspended": state_key == "suspended",
-            "fraction": frac,
+            "fraction": max(0.0, min(1.0, frac)),
             "elapsed_sec": elapsed_sec,
             "cpu_sec": cpu_sec,
             "ckpt_sec": ckpt_sec,
@@ -308,27 +380,43 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
 
 def get_file_transfers(cwd=None, host=None, passwd=None):
     try:
-        ft_out = run_boinccmd(["--get_file_transfers"], cwd=cwd, host=host, passwd=passwd)
-    except subprocess.SubprocessError:
+        reply = _call_rpc(host, passwd, cwd, "<get_file_transfers/>")
+        root = _extract_xml_section(reply, "file_transfers")
+    except Exception:
         return []
 
+    now = time.time()
     transfers = []
-    for block in re.split(r"-{5,}", ft_out):
-        if "name:" not in block:
+    for ft_el in root.findall("file_transfer"):
+        name = (ft_el.findtext("name") or "").strip()
+        if not name:
             continue
+        url = (ft_el.findtext("project_url") or "").strip()
+        size_bytes = to_float(ft_el.findtext("nbytes"), 0.0)
+        raw_status = (ft_el.findtext("status") or "").strip()
 
-        def extract(pattern, default=""):
-            m = re.search(pattern, block, re.M)
-            return m.group(1).strip() if m else default
+        pfx_el = ft_el.find("persistent_file_xfer")
+        fx_el = ft_el.find("file_xfer")
 
-        name = extract(r"^\s*name:\s*(.+)$")
-        url = extract(r"^\s*project URL:\s*(.+)$")
-        direction = "Upload" if extract(r"^\s*direction:\s*(\w+)") == "upload" else "Download"
-        size_bytes = to_float(extract(r"^\s*nbytes:\s*([\d.]+)", "0"))
-        xfer_bytes = to_float(extract(r"^\s*bytes_xferred:\s*([\d.]+)", "0"))
-        status = extract(r"^\s*status:\s*(.+)$", "Pending")
+        is_upload = _xml_flag(pfx_el, "is_upload") if pfx_el is not None else False
+        direction = "Upload" if is_upload else "Download"
+
+        if fx_el is not None:
+            xfer_bytes = to_float(fx_el.findtext("bytes_xferred"), 0.0)
+            speed = to_float(fx_el.findtext("xfer_speed"), 0.0)
+            status = f"Active ({speed / 1024:.0f} KB/s)" if speed > 0 else "Active"
+        else:
+            xfer_bytes = to_float(ft_el.findtext("bytes_xferred"), 0.0)
+            next_req = to_float(pfx_el.findtext("next_request_time"), 0.0) if pfx_el is not None else 0.0
+            defer_sec = max(0.0, next_req - now)
+            if defer_sec > 1:
+                status = f"Retry in {fmt_seconds(defer_sec)}"
+            elif raw_status in ("", "0"):
+                status = "Pending"
+            else:
+                status = f"Status {raw_status}"
+
         frac = (xfer_bytes / size_bytes) if size_bytes > 0 else 0.0
-
         transfers.append({
             "name": name,
             "project_url": url,
@@ -345,32 +433,34 @@ def get_messages(cwd=None, host=None, passwd=None, limit=6):
     cache = _msg_cache.setdefault(key, [])
     last_seq = _last_msg_seq.get(key, 0)
 
-    args = ["--get_messages"] + ([str(last_seq)] if last_seq > 0 else [])
+    req = f"<get_messages>\n<seqno>{last_seq}</seqno>\n</get_messages>" if last_seq > 0 else "<get_messages/>"
     try:
-        msg_out = run_boinccmd(args, cwd=cwd, host=host, passwd=passwd)
-    except subprocess.SubprocessError:
+        reply = _call_rpc(host, passwd, cwd, req)
+        root = _extract_xml_section(reply, "msgs")
+    except Exception:
         return cache[-limit:]
 
-    for line in msg_out.splitlines():
-        m = _MSG_LINE_RE.match(line.strip())
-        if not m:
+    for msg_el in root.findall("msg"):
+        seq_str = (msg_el.findtext("seqno") or "").strip()
+        if not seq_str.isdigit():
             continue
-
-        seq = int(m.group("seq"))
+        seq = int(seq_str)
         if seq <= last_seq:
             continue
         last_seq = seq
 
-        prio_raw = m.group("prio").strip().lower()
-        priority = "2" if "error" in prio_raw or "high" in prio_raw else ("3" if "warn" in prio_raw else "1")
-        project = m.group("proj").strip() or "BOINC"
+        pri_raw = (msg_el.findtext("pri") or "1").strip()
+        priority = "2" if pri_raw in ("2", "3") else ("3" if pri_raw == "4" else "1")
+        project = (msg_el.findtext("project") or "").strip() or "BOINC"
+        body = (msg_el.findtext("body") or "").strip()
+        ts_str = _format_epoch(msg_el.findtext("time"), "%H:%M:%S")
 
         cache.append({
             "seq": seq,
-            "time": m.group("clock"),
+            "time": ts_str if ts_str != "N/A" else "--:--:--",
             "project": project,
             "priority": priority,
-            "body": m.group("body").strip(),
+            "body": body,
         })
 
     _last_msg_seq[key] = last_seq
@@ -381,37 +471,26 @@ def get_messages(cwd=None, host=None, passwd=None, limit=6):
 
 def get_cc_status(cwd=None, host=None, passwd=None):
     try:
-        out = run_boinccmd(["--get_cc_status"], cwd=cwd, host=host, passwd=passwd)
-    except subprocess.SubprocessError:
+        reply = _call_rpc(host, passwd, cwd, "<get_cc_status/>")
+        root = _extract_xml_section(reply, "cc_status")
+    except Exception:
         return {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
 
-    m_cpu = re.search(r"CPU status.*?current mode:\s*(\w+)", out, re.S | re.I)
-    m_gpu = re.search(r"GPU status.*?current mode:\s*(\w+)", out, re.S | re.I)
-    m_net = re.search(r"Network status.*?current mode:\s*(\w+)", out, re.S | re.I)
+    def mode(tag_name):
+        raw = (root.findtext(tag_name) or "").strip().lower()
+        return _RUN_MODE_MAP.get(raw, "auto")
 
-    cpu_mode = m_cpu.group(1).strip().lower() if m_cpu else "auto"
-    gpu_mode = m_gpu.group(1).strip().lower() if m_gpu else "auto"
-    net_mode = m_net.group(1).strip().lower() if m_net else "auto"
-
-    if cpu_mode not in ("always", "auto", "never"):
-        cpu_mode = "auto"
-    if gpu_mode not in ("always", "auto", "never"):
-        gpu_mode = "auto"
-    if net_mode not in ("always", "auto", "never"):
-        net_mode = "auto"
-
-    return {"cpu_mode": cpu_mode, "gpu_mode": gpu_mode, "network_mode": net_mode}
+    return {
+        "cpu_mode": mode("task_mode"),
+        "gpu_mode": mode("gpu_mode"),
+        "network_mode": mode("network_mode"),
+    }
 
 def get_host_info(cwd=None, host=None, passwd=None):
     """Fetch BOINC host specs, benchmark scores, and detected coprocessors via GUI RPC XML."""
-    import xml.etree.ElementTree as ET
-    from core.boinc_prefs import _rpc_call
-
     try:
-        reply = _rpc_call({"host": host, "passwd": passwd}, cwd, "<get_host_info/>", timeout=_default_timeout)
-        start = reply.index("<host_info>")
-        end = reply.index("</host_info>") + len("</host_info>")
-        root = ET.fromstring(reply[start:end])
+        reply = _call_rpc(host, passwd, cwd, "<get_host_info/>")
+        root = _extract_xml_section(reply, "host_info")
     except Exception as e:
         return None, str(e)
 

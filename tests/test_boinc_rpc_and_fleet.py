@@ -109,61 +109,74 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual(info["disk_gb"], "50.0 / 100.0 GB free")
 
     def test_get_all_tasks_and_cc_status(self):
-        tasks_out = """======== Tasks ========
-1) -----------
-   name: task_alpha_0
-   WU name: task_alpha
-   project URL: https://proj.example/
-   app version num: 101
-   state: FILES_DOWNLOADED
-   active_task_state: EXECUTING
-   suspended via GUI: no
-   ready to report: no
-   elapsed task time: 120.0
-   current CPU time: 118.0
-   checkpoint CPU time: 100.0
-   estimated CPU time remaining: 60.0
-   fraction done: 0.65
-   slot: 3
-   PID: 4242
-   report deadline: Sun Dec 20 12:00:00 2026
-   working set size: 104857600
-   swap size: 209715200
-"""
-        state_out = """======== Applications ========
-1) -----------
-   name: alpha_app
-   user_friendly_name: Alpha Solver
-======== Workunits ========
-1) -----------
-   name: task_alpha
-   app name: alpha_app
-   project URL: https://proj.example/
-   version_num: 101
-"""
-        cc_out = """======== CPU status ========
-   current mode: always
-======== GPU status ========
-   current mode: auto
-======== Network status ========
-   current mode: never
-"""
+        state_xml = """<boinc_gui_rpc_reply>
+<client_state>
+  <project>
+    <master_url>https://proj.example/</master_url>
+  </project>
+  <app>
+    <name>alpha_app</name>
+    <user_friendly_name>Alpha Solver</user_friendly_name>
+  </app>
+  <workunit>
+    <name>task_alpha</name>
+    <app_name>alpha_app</app_name>
+    <version_num>101</version_num>
+  </workunit>
+  <result>
+    <name>task_alpha_0</name>
+    <wu_name>task_alpha</wu_name>
+    <project_url>https://proj.example/</project_url>
+    <version_num>101</version_num>
+    <state>2</state>
+    <report_deadline>1797768000.0</report_deadline>
+    <estimated_cpu_time_remaining>60.0</estimated_cpu_time_remaining>
+    <active_task>
+      <active_task_state>1</active_task_state>
+      <elapsed_time>120.0</elapsed_time>
+      <current_cpu_time>118.0</current_cpu_time>
+      <checkpoint_cpu_time>100.0</checkpoint_cpu_time>
+      <fraction_done>0.65</fraction_done>
+      <slot>3</slot>
+      <pid>4242</pid>
+      <working_set_size_smoothed>104857600</working_set_size_smoothed>
+      <swap_size>209715200</swap_size>
+    </active_task>
+  </result>
+  <result>
+    <name>task_done_1</name>
+    <wu_name>task_alpha</wu_name>
+    <project_url>https://proj.example/</project_url>
+    <version_num>101</version_num>
+    <state>5</state>
+    <ready_to_report/>
+    <final_cpu_time>300.0</final_cpu_time>
+    <final_elapsed_time>310.0</final_elapsed_time>
+  </result>
+</client_state>
+</boinc_gui_rpc_reply>"""
+        cc_xml = """<boinc_gui_rpc_reply>
+<cc_status>
+  <task_mode>1</task_mode>
+  <gpu_mode>2</gpu_mode>
+  <network_mode>3</network_mode>
+</cc_status>
+</boinc_gui_rpc_reply>"""
 
-        def fake_boinccmd(args, **_kwargs):
-            if args == ["--get_tasks"]:
-                return tasks_out
-            if args == ["--get_state"]:
-                return state_out
-            if args == ["--get_cc_status"]:
-                return cc_out
+        def fake_rpc(_host_cfg, _cwd, req, timeout=4.0):
+            if req == "<get_state/>":
+                return state_xml
+            if req == "<get_cc_status/>":
+                return cc_xml
             return ""
 
-        with patch("core.boinc_rpc.run_boinccmd", side_effect=fake_boinccmd):
+        with patch("core.boinc_prefs._rpc_call", side_effect=fake_rpc) as mock_rpc:
             tasks, err = boinc_rpc.get_all_tasks()
+            wu_map, ver_map = boinc_rpc.get_wu_to_app_map()
             status = boinc_rpc.get_cc_status()
 
         self.assertIsNone(err)
-        self.assertEqual(len(tasks), 1)
+        self.assertEqual(len(tasks), 2)
         t = tasks[0]
         self.assertEqual(t["app"], "Alpha Solver")
         self.assertEqual(t["state_key"], "running")
@@ -171,29 +184,99 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual(t["slot"], "3")
         self.assertEqual(t["pid"], "4242")
         self.assertAlmostEqual(t["wss_mb"], 100.0)
+        self.assertAlmostEqual(t["swap_mb"], 200.0)
+        self.assertNotEqual(t["deadline"], "N/A")
+
+        t_done = tasks[1]
+        self.assertEqual(t_done["state_key"], "ready_to_report")
+        self.assertAlmostEqual(t_done["fraction"], 1.0)
+        self.assertEqual(t_done["cpu_sec"], 300.0)
+        self.assertEqual(wu_map["task_alpha"], "Alpha Solver")
+        self.assertEqual(ver_map[("https://proj.example/", "101")], "Alpha Solver")
         self.assertEqual(status, {"cpu_mode": "always", "gpu_mode": "auto", "network_mode": "never"})
+        # get_all_tasks uses a single <get_state/> RPC (no separate call)
+        self.assertEqual(mock_rpc.call_count, 3)
+
+    def test_get_file_transfers_xml_parsing(self):
+        future_retry = time.time() + 65
+        xfers_xml = f"""<boinc_gui_rpc_reply>
+<file_transfers>
+  <file_transfer>
+    <project_url>https://proj.example/</project_url>
+    <name>dl_active.dat</name>
+    <nbytes>1048576</nbytes>
+    <status>0</status>
+    <persistent_file_xfer>
+      <num_retries>0</num_retries>
+    </persistent_file_xfer>
+    <file_xfer>
+      <bytes_xferred>524288</bytes_xferred>
+      <xfer_speed>204800</xfer_speed>
+    </file_xfer>
+  </file_transfer>
+  <file_transfer>
+    <project_url>https://proj.example/</project_url>
+    <name>ul_retry.dat</name>
+    <nbytes>2097152</nbytes>
+    <status>0</status>
+    <persistent_file_xfer>
+      <is_upload/>
+      <next_request_time>{future_retry:.2f}</next_request_time>
+    </persistent_file_xfer>
+  </file_transfer>
+</file_transfers>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", return_value=xfers_xml):
+            xfers = boinc_rpc.get_file_transfers(host="h1")
+
+        self.assertEqual(len(xfers), 2)
+        self.assertEqual(xfers[0]["direction"], "Download")
+        self.assertAlmostEqual(xfers[0]["size_mb"], 1.0)
+        self.assertAlmostEqual(xfers[0]["fraction"], 0.5)
+        self.assertIn("200 KB/s", xfers[0]["status"])
+        self.assertEqual(xfers[1]["direction"], "Upload")
+        self.assertTrue(xfers[1]["status"].startswith("Retry in "))
+
+    def test_get_all_tasks_timeout_and_rpc_error(self):
+        with patch("core.boinc_prefs._rpc_call", side_effect=TimeoutError("timed out")):
+            tasks, err = boinc_rpc.get_all_tasks(host="rig02")
+        self.assertIsNone(tasks)
+        self.assertIn("timed out", err)
+
+        with patch("core.boinc_prefs._rpc_call", return_value="<boinc_gui_rpc_reply><error>-155</error></boinc_gui_rpc_reply>"):
+            tasks2, err2 = boinc_rpc.get_all_tasks(host="rig02")
+        self.assertIsNone(tasks2)
+        self.assertIn("BOINC RPC", err2)
 
     def test_get_messages_incremental_cache(self):
         host_key = "unit_test_msg_host"
         boinc_rpc._msg_cache.pop(host_key, None)
         boinc_rpc._last_msg_seq.pop(host_key, None)
 
-        out1 = (
-            "1: 18-Dec-2026 12:00:00 (low) [] Starting BOINC client\n"
-            "2: 18-Dec-2026 12:00:05 (user notification) [Einstein@Home] Work fetched\n"
-        )
-        out2 = (
-            "2: 18-Dec-2026 12:00:05 (user notification) [Einstein@Home] Work fetched\n"
-            "3: 18-Dec-2026 12:01:00 (error) [Einstein@Home] Download failed\n"
-        )
-        with patch("core.boinc_rpc.run_boinccmd", side_effect=[out1, out2]):
+        xml1 = """<boinc_gui_rpc_reply>
+<msgs>
+  <msg><seqno>1</seqno><pri>1</pri><project></project><time>1797595200</time><body><![CDATA[Starting BOINC client]]></body></msg>
+  <msg><seqno>2</seqno><pri>4</pri><project>Einstein@Home</project><time>1797595205</time><body><![CDATA[Scheduler backoff]]></body></msg>
+</msgs>
+</boinc_gui_rpc_reply>"""
+        xml2 = """<boinc_gui_rpc_reply>
+<msgs>
+  <msg><seqno>2</seqno><pri>4</pri><project>Einstein@Home</project><time>1797595205</time><body><![CDATA[Scheduler backoff]]></body></msg>
+  <msg><seqno>3</seqno><pri>2</pri><project>Einstein@Home</project><time>1797595260</time><body><![CDATA[Download failed & retrying]]></body></msg>
+</msgs>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", side_effect=[xml1, xml2]) as mock_rpc:
             m1_seqs = [m["seq"] for m in boinc_rpc.get_messages(host=host_key, limit=5)]
             m2 = boinc_rpc.get_messages(host=host_key, limit=5)
 
+        self.assertEqual(mock_rpc.call_args_list[0][0][2], "<get_messages/>")
+        self.assertIn("<seqno>2</seqno>", mock_rpc.call_args_list[1][0][2])
         self.assertEqual(m1_seqs, [1, 2])
         self.assertEqual([m["seq"] for m in m2], [1, 2, 3])
         self.assertEqual(m2[0]["project"], "BOINC")
+        self.assertEqual(m2[1]["priority"], "3")
         self.assertEqual(m2[2]["priority"], "2")
+        self.assertEqual(m2[2]["body"], "Download failed & retrying")
 
     def test_poll_fleet_mixed_online_and_offline(self):
         hosts = [
