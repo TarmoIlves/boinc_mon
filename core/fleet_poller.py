@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from core import boinc_rpc, sys_info
+from core import boinc_actions, boinc_rpc, sys_info
 
 def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
     name = host_cfg.get("name") or host_cfg.get("host") or "Localhost"
@@ -89,4 +89,156 @@ def poll_fleet(hosts, data_dir=None, custom_prefixes=None):
             for idx, h in enumerate(hosts)
         ]
         return [f.result() for f in futures]
+
+
+VALID_BULK_ACTIONS = (
+    "update_projects",
+    "retry_transfers",
+    "set_cpu_mode",
+    "set_gpu_mode",
+    "set_net_mode",
+)
+
+_BULK_LABELS = {
+    "update_projects": "Update Projects",
+    "retry_transfers": "Retry Transfers",
+    "set_cpu_mode": "CPU Mode",
+    "set_gpu_mode": "GPU Mode",
+    "set_net_mode": "Net Mode",
+}
+
+
+def _run_single_host_bulk(idx, host_cfg, action, mode, data_dir):
+    name = host_cfg.get("name") or host_cfg.get("host") or "Localhost"
+    h_addr = host_cfg.get("host")
+    h_pass = host_cfg.get("passwd")
+
+    if action == "update_projects":
+        projects = boinc_rpc.get_projects(cwd=data_dir, host=h_addr, passwd=h_pass)
+        if not projects:
+            ok, msg = True, "0 projects"
+        else:
+            ok_p = 0
+            first_err = ""
+            for p in projects:
+                p_ok, p_msg = boinc_actions.project_action(
+                    p["url"], "update", cwd=data_dir, host=h_addr, passwd=h_pass
+                )
+                if p_ok:
+                    ok_p += 1
+                elif not first_err:
+                    first_err = p_msg
+            if ok_p == len(projects):
+                ok, msg = True, f"{ok_p} project(s) updated"
+            else:
+                ok, msg = False, f"{ok_p}/{len(projects)} updated ({first_err})"
+    elif action == "retry_transfers":
+        transfers = boinc_rpc.get_file_transfers(cwd=data_dir, host=h_addr, passwd=h_pass)
+        ok_t = 0
+        first_err = ""
+        for ft in transfers:
+            t_ok, t_msg = boinc_actions.retry_transfer(
+                ft["project_url"], ft["name"], cwd=data_dir, host=h_addr, passwd=h_pass
+            )
+            if t_ok:
+                ok_t += 1
+            elif not first_err:
+                first_err = t_msg
+        net_ok, net_msg = boinc_actions.network_available(cwd=data_dir, host=h_addr, passwd=h_pass)
+        if not transfers:
+            ok = net_ok
+            msg = "0 transfers; network retry sent" if net_ok else net_msg
+        elif ok_t == len(transfers) and net_ok:
+            ok, msg = True, f"{ok_t} transfer(s) retried"
+        else:
+            err = first_err or net_msg
+            ok, msg = False, f"{ok_t}/{len(transfers)} retried ({err})"
+    elif action == "set_cpu_mode":
+        ok, msg = boinc_actions.set_run_mode(mode, cwd=data_dir, host=h_addr, passwd=h_pass)
+    elif action == "set_gpu_mode":
+        ok, msg = boinc_actions.set_gpu_mode(mode, cwd=data_dir, host=h_addr, passwd=h_pass)
+    elif action == "set_net_mode":
+        ok, msg = boinc_actions.set_network_mode(mode, cwd=data_dir, host=h_addr, passwd=h_pass)
+    else:
+        ok, msg = False, f"Invalid bulk action: {action}"
+
+    return {
+        "idx": idx,
+        "name": name,
+        "host": h_addr or "localhost",
+        "ok": ok,
+        "msg": msg,
+    }
+
+
+def bulk_fleet_action(hosts, action, mode=None, data_dir=None, online_indices=None):
+    """Execute a bulk BOINC action concurrently across online (or all) fleet hosts."""
+    if action not in VALID_BULK_ACTIONS:
+        return {
+            "action": action,
+            "mode": mode,
+            "total": 0,
+            "ok_count": 0,
+            "fail_count": 0,
+            "results": [],
+            "summary": f"Invalid bulk action: {action}",
+        }
+
+    norm_mode = (mode or "").strip().lower() or None
+    if action.startswith("set_") and norm_mode not in ("auto", "always", "never"):
+        return {
+            "action": action,
+            "mode": norm_mode,
+            "total": 0,
+            "ok_count": 0,
+            "fail_count": 0,
+            "results": [],
+            "summary": f"Invalid mode: {mode}",
+        }
+
+    targets = [
+        (idx, h)
+        for idx, h in enumerate(hosts or [])
+        if online_indices is None or idx in online_indices
+    ]
+    if not targets:
+        return {
+            "action": action,
+            "mode": norm_mode,
+            "total": 0,
+            "ok_count": 0,
+            "fail_count": 0,
+            "results": [],
+            "summary": "No online hosts",
+        }
+
+    workers = min(8, len(targets))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(_run_single_host_bulk, idx, h, action, norm_mode, data_dir)
+            for idx, h in targets
+        ]
+        results = [f.result() for f in futures]
+
+    ok_count = sum(1 for r in results if r["ok"])
+    fail_count = len(results) - ok_count
+    label = _BULK_LABELS[action]
+    if norm_mode:
+        label = f"{label} -> {norm_mode.title()}"
+    if fail_count == 0:
+        summary = f"{label}: {ok_count}/{len(results)} hosts OK"
+    else:
+        failed = next((r for r in results if not r["ok"]), None)
+        detail = f" ({failed['name']}: {failed['msg']})" if failed else ""
+        summary = f"{label}: {ok_count}/{len(results)} OK, {fail_count} failed{detail}"
+
+    return {
+        "action": action,
+        "mode": norm_mode,
+        "total": len(results),
+        "ok_count": ok_count,
+        "fail_count": fail_count,
+        "results": results,
+        "summary": summary,
+    }
 

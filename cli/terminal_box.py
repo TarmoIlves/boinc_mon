@@ -121,8 +121,8 @@ def read_input(timeout):
         return "TAB_3"
     if data in (b"u", b"U"):
         return "UPDATE_ALL"
-    if data in (b"u", b"U"):
-        return "UPDATE_ALL"
+    if data in (b"f", b"F"):
+        return "FLEET_BULK"
     if data in (b"c", b"C"):
         return "CYCLE_CPU"
     if data in (b"g", b"G"):

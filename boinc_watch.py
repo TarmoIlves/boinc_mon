@@ -146,6 +146,58 @@ def _prompt_ssh_cli(host_cfg):
         return f"Authenticating SSH to {target}..."
     return "SSH telemetry skipped"
 
+def _prompt_fleet_bulk(hosts, data_dir, fleet_rows, custom_prefixes=None):
+    print(f"{BOLD}{CYAN}⚡ FLEET BULK ACTIONS{RESET}\n")
+    if not fleet_rows:
+        print(f"{GRAY}Polling configured hosts...{RESET}")
+        fleet_rows = fleet_poller.poll_fleet(hosts, data_dir=data_dir, custom_prefixes=custom_prefixes)
+    online = [r for r in fleet_rows if r["online"]]
+    if not online:
+        input(f"{YELLOW}No online hosts available. Press Enter to return...{RESET}")
+        return "No online hosts"
+
+    online_names = ", ".join(r["name"] for r in online)
+    print(f"{WHITE}Target online hosts ({len(online)}/{len(fleet_rows)}):{RESET} {GREEN}{online_names}{RESET}\n")
+    print(f"  {CYAN}[1]{RESET} Update all projects")
+    print(f"  {CYAN}[2]{RESET} Retry all file transfers (+ network retry)")
+    print(f"  {CYAN}[3]{RESET} Set CPU mode (auto / always / never)")
+    print(f"  {CYAN}[4]{RESET} Set GPU mode (auto / always / never)")
+    print(f"  {CYAN}[5]{RESET} Set Network mode (auto / always / never)")
+    print()
+
+    choice = input(f"{WHITE}Select action [1-5] (blank to cancel): {RESET}").strip()
+    action_map = {
+        "1": "update_projects",
+        "2": "retry_transfers",
+        "3": "set_cpu_mode",
+        "4": "set_gpu_mode",
+        "5": "set_net_mode",
+    }
+    action = action_map.get(choice)
+    if not action:
+        return "Cancelled"
+
+    mode = None
+    if action.startswith("set_"):
+        m_choice = input(f"{WHITE}Mode ([1] auto, [2] always, [3] never): {RESET}").strip().lower()
+        mode_map = {"1": "auto", "2": "always", "3": "never", "auto": "auto", "always": "always", "never": "never"}
+        mode = mode_map.get(m_choice)
+        if not mode:
+            return "Cancelled"
+
+    print(f"\n{GRAY}Running action across {len(online)} host(s)...{RESET}")
+    online_indices = {r["idx"] for r in online}
+    res = fleet_poller.bulk_fleet_action(
+        hosts, action, mode=mode, data_dir=data_dir, online_indices=online_indices
+    )
+    print()
+    for r in res["results"]:
+        tag = f"{GREEN}OK {RESET}" if r["ok"] else f"{RED}ERR{RESET}"
+        print(f"  [{tag}] {r['name']}: {r['msg']}")
+    print()
+    input(f"{BOLD}{res['summary']}{RESET}\n{GRAY}Press Enter to return...{RESET}")
+    return res["summary"]
+
 def main():
     data_dir = boinc_rpc.find_data_dir()
     host_idx = 0
@@ -316,6 +368,19 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
             elif action == "COMPUTING_PREFS":
                 notice = _cooked_input(fd, old_settings, lambda: prompt_computing_prefs(active, data_dir))
+            elif action == "FLEET_BULK":
+                notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: _prompt_fleet_bulk(hosts, data_dir, fleet_rows, custom_prefixes=custom_pfx),
+                )
+            elif action in ("FLEET_UPDATE_ALL", "FLEET_RETRY_XFERS") and fleet_rows:
+                online_indices = {r["idx"] for r in fleet_rows if r["online"]}
+                bulk_act = "update_projects" if action == "FLEET_UPDATE_ALL" else "retry_transfers"
+                res = fleet_poller.bulk_fleet_action(
+                    hosts, bulk_act, data_dir=data_dir, online_indices=online_indices
+                )
+                notice = res["summary"]
 
     except KeyboardInterrupt:
         pass

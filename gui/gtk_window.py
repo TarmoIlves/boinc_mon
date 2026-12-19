@@ -143,7 +143,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         sc_xfer.set_child(self.transfers_box)
         self.stack.add_titled(sc_xfer, "transfers", "File Transfers")
 
-        self.fleet_panel = FleetPanel(self._jump_to_host)
+        self.fleet_panel = FleetPanel(self._jump_to_host, self._on_fleet_bulk_action)
         self.stack.add_titled(self.fleet_panel, "fleet", "Fleet Overview")
 
         tasks_card.append(self.stack)
@@ -330,6 +330,27 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _on_retry_transfer(self, ft):
         self._run_action(boinc_actions.retry_transfer, ft["project_url"], ft["name"])
+
+    def _on_fleet_bulk_action(self, action, mode, online_indices):
+        hosts = list(self.cfg.get("hosts") or [])
+        self.fleet_panel.set_busy(True)
+
+        def worker():
+            res = fleet_poller.bulk_fleet_action(
+                hosts, action, mode=mode, data_dir=self.data_dir, online_indices=online_indices
+            )
+            GLib.idle_add(self._on_fleet_bulk_done, res)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_fleet_bulk_done(self, res):
+        self.fleet_panel.set_status(res["summary"], is_err=res["fail_count"] > 0)
+        self.fleet_panel.set_busy(False)
+        if self._fetching:
+            self._pending_refresh = True
+        else:
+            self._poll_async()
+        return False
 
     def _poll_async(self):
         if self._fetching:

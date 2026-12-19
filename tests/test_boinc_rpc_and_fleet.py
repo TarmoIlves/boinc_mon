@@ -236,6 +236,81 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertFalse(rows[1]["online"])
         self.assertEqual(rows[1]["error"], "Timed out")
 
+    def test_bulk_fleet_action_update_projects_and_online_filter(self):
+        hosts = [
+            {"name": "RigA", "host": "h1", "passwd": "p1"},
+            {"name": "RigB", "host": "h2", "passwd": "p2"},
+            {"name": "Offline", "host": "h3", "passwd": "p3"},
+        ]
+
+        def fake_projects(cwd=None, host=None, passwd=None):
+            if host == "h1":
+                return [{"url": "https://a.example/"}, {"url": "https://b.example/"}]
+            return []
+
+        def fake_proj_act(url, action, cwd=None, host=None, passwd=None):
+            if url == "https://b.example/":
+                return False, "RPC busy"
+            return True, "OK"
+
+        with patch("core.boinc_rpc.get_projects", side_effect=fake_projects), \
+             patch("core.boinc_actions.project_action", side_effect=fake_proj_act) as mock_act:
+            res = fleet_poller.bulk_fleet_action(hosts, "update_projects", online_indices={0, 1})
+
+        self.assertEqual(res["total"], 2)
+        self.assertEqual(res["ok_count"], 1)
+        self.assertEqual(res["fail_count"], 1)
+        self.assertFalse(res["results"][0]["ok"])
+        self.assertIn("1/2 updated", res["results"][0]["msg"])
+        self.assertTrue(res["results"][1]["ok"])
+        self.assertEqual(res["results"][1]["msg"], "0 projects")
+        self.assertEqual(mock_act.call_count, 2)
+
+    def test_bulk_fleet_action_retry_transfers(self):
+        hosts = [
+            {"name": "RigA", "host": "h1", "passwd": "p1"},
+            {"name": "RigB", "host": "h2", "passwd": "p2"},
+        ]
+
+        def fake_xfers(cwd=None, host=None, passwd=None):
+            if host == "h1":
+                return [{"project_url": "https://a.example/", "name": "f1.dat"}]
+            return []
+
+        with patch("core.boinc_rpc.get_file_transfers", side_effect=fake_xfers), \
+             patch("core.boinc_actions.retry_transfer", return_value=(True, "OK")) as mock_retry, \
+             patch("core.boinc_actions.network_available", return_value=(True, "OK")) as mock_net:
+            res = fleet_poller.bulk_fleet_action(hosts, "retry_transfers")
+
+        self.assertEqual(res["total"], 2)
+        self.assertEqual(res["ok_count"], 2)
+        self.assertEqual(res["fail_count"], 0)
+        mock_retry.assert_called_once_with(
+            "https://a.example/", "f1.dat", cwd=None, host="h1", passwd="p1"
+        )
+        self.assertEqual(mock_net.call_count, 2)
+
+    def test_bulk_fleet_action_modes_and_validation(self):
+        hosts = [{"name": "Local", "host": None, "passwd": None}]
+
+        with patch("core.boinc_actions.set_run_mode", return_value=(True, "OK")) as m_cpu, \
+             patch("core.boinc_actions.set_gpu_mode", return_value=(True, "OK")) as m_gpu, \
+             patch("core.boinc_actions.set_network_mode", return_value=(True, "OK")) as m_net:
+            r1 = fleet_poller.bulk_fleet_action(hosts, "set_cpu_mode", mode="Always")
+            r2 = fleet_poller.bulk_fleet_action(hosts, "set_gpu_mode", mode="auto")
+            r3 = fleet_poller.bulk_fleet_action(hosts, "set_net_mode", mode="never")
+
+        self.assertEqual(r1["summary"], "CPU Mode -> Always: 1/1 hosts OK")
+        self.assertEqual(r2["ok_count"], 1)
+        self.assertEqual(r3["ok_count"], 1)
+        m_cpu.assert_called_once_with("always", cwd=None, host=None, passwd=None)
+        m_gpu.assert_called_once_with("auto", cwd=None, host=None, passwd=None)
+        m_net.assert_called_once_with("never", cwd=None, host=None, passwd=None)
+
+        self.assertIn("Invalid bulk action", fleet_poller.bulk_fleet_action(hosts, "bogus")["summary"])
+        self.assertIn("Invalid mode", fleet_poller.bulk_fleet_action(hosts, "set_cpu_mode", mode="turbo")["summary"])
+        self.assertEqual(fleet_poller.bulk_fleet_action(hosts, "update_projects", online_indices=set())["summary"], "No online hosts")
+
 
 if __name__ == "__main__":
     unittest.main()

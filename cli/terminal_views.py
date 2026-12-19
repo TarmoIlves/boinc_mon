@@ -158,7 +158,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     rows.append("")
     if all_tasks is not None:
-        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
+        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ f Fleet │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
         rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
     rows.append(None)
 
@@ -288,6 +288,19 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     f"{WHITE}RAC: {BOLD}{YELLOW}{fmt_credit(tot_rac)}{RESET}{pwr_tot}  "
                     f"{GRAY}(Enter: open host){RESET}"
                 )
+                act_row_num = len(rows) + 2
+                bulk_items = [
+                    ("[ f: Bulk Actions ]", "FLEET_BULK", accent),
+                    ("[ Update Projects ]", "FLEET_UPDATE_ALL", CYAN),
+                    ("[ Retry Transfers ]", "FLEET_RETRY_XFERS", YELLOW),
+                ]
+                act_parts = []
+                act_col = 3
+                for b_lbl, b_act, b_col in bulk_items:
+                    act_parts.append(f"{BOLD}{b_col}{b_lbl}{RESET}")
+                    hitboxes.append((act_row_num, act_row_num, act_col, act_col + len(b_lbl) - 1, b_act))
+                    act_col += len(b_lbl) + 2
+                rows.append("  ".join(act_parts))
                 rows.append(None)
                 host_w = max(20, target_w - 71)
                 rows.append(
