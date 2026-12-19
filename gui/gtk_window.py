@@ -7,7 +7,14 @@ from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from gui.gtk_prefs import ComputingPrefsDialog
-from gui.gtk_props import AbortTaskConfirmDialog, AbortTransferConfirmDialog, HelpDialog, HostPropertiesDialog, TaskPropertiesDialog
+from gui.gtk_props import (
+    AbortTaskConfirmDialog,
+    AbortTransferConfirmDialog,
+    DiskUsageDialog,
+    HelpDialog,
+    HostPropertiesDialog,
+    TaskPropertiesDialog,
+)
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
@@ -38,6 +45,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._prompted_ssh_hosts = set()
         self._last_all_tasks = []
         self._last_running_tasks = []
+        self._last_projects = []
         self._last_cc_status = {}
         self._all_task_filter = "all"
         self._task_sort = {
@@ -121,6 +129,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         add_menu_btn("⚡ Computing Preferences", self._open_computing_prefs)
         add_menu_btn("📄 Edit cc_config.xml", self._open_cc_config)
+        add_menu_btn("💾 Disk Usage Breakdown", self._open_disk_usage)
         add_menu_btn("ℹ Host Info & Specs", self._open_host_info)
         add_menu_btn("⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
         menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
@@ -327,6 +336,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_host_info(self, *_):
         active, _ = self._active_host()
         HostPropertiesDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _open_disk_usage(self, *_):
+        active, _ = self._active_host()
+        DiskUsageDialog(self, active, self.data_dir, self._last_projects).present()
 
     def _open_cc_config(self, *_):
         active, _ = self._active_host()
@@ -594,6 +607,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.btn_snooze_gpu.set_visible(False)
             self._mi_snooze_gpu.set_label("💤 Snooze GPU (1h)")
 
+        self._last_projects = list(projects or [])
         self.projects_panel.update(projects)
 
         if visible_tab == "running":

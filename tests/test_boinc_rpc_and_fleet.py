@@ -383,6 +383,43 @@ class TestBoincRpcAndFleet(unittest.TestCase):
             {"error": 1, "deadline_crit": 2, "deadline_warn": 1},
         )
 
+    def test_get_disk_usage_xml_parsing(self):
+        gb = 1024 ** 3
+        mb = 1024 ** 2
+        disk_xml = f"""<boinc_gui_rpc_reply>
+<disk_usage_summary>
+  <project>
+    <master_url>https://small.example/</master_url>
+    <disk_usage>{50 * mb}</disk_usage>
+  </project>
+  <project>
+    <master_url>https://big.example/</master_url>
+    <disk_usage>{450 * mb}</disk_usage>
+  </project>
+  <d_total>{100 * gb}</d_total>
+  <d_free>{40 * gb}</d_free>
+  <d_boinc>{500 * mb}</d_boinc>
+  <d_allowed>{20 * gb}</d_allowed>
+</disk_usage_summary>
+</boinc_gui_rpc_reply>"""
+        projects = [
+            {"url": "https://big.example/", "name": "Big Project"},
+            {"url": "https://small.example/", "name": "Small Project"},
+        ]
+        with patch("core.boinc_prefs._rpc_call", return_value=disk_xml):
+            data, err = boinc_rpc.get_disk_usage(host="h1", projects=projects)
+
+        self.assertIsNone(err)
+        self.assertEqual(data["total_str"], "100.0 GB")
+        self.assertEqual(data["free_str"], "40.0 GB")
+        self.assertEqual(data["allowed_str"], "20.0 GB")
+        # Projects sorted largest-first and total BOINC = 50 + 450 + 500 = 1000 MB
+        self.assertEqual([p["name"] for p in data["projects"]], ["Big Project", "Small Project"])
+        self.assertEqual(data["projects"][0]["size_str"], "450.0 MB")
+        self.assertAlmostEqual(data["projects"][0]["share_boinc"], 0.45, places=2)
+        self.assertEqual(data["boinc_total_str"], "1000.0 MB")
+        self.assertGreater(data["other_bytes"], 58 * gb)
+
     def test_poll_fleet_mixed_online_and_offline(self):
         hosts = [
             {"name": "Local", "host": None, "passwd": None, "ssh_enabled": True},

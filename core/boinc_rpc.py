@@ -349,6 +349,15 @@ def fmt_credit(val_val):
     except (ValueError, TypeError):
         return "0.0"
 
+
+def fmt_bytes(byte_val):
+    val = max(0.0, to_float(byte_val, 0.0))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0 or unit == "TB":
+            return f"{val:.0f} B" if unit == "B" else f"{val:.1f} {unit}"
+        val /= 1024.0
+    return "0 B"
+
 def run_boinccmd(args, cwd=None, host=None, passwd=None):
     cmd = ["boinccmd"]
     if host:
@@ -736,5 +745,74 @@ def get_host_info(cwd=None, host=None, passwd=None):
         "ram_gb": f"{mem_b / (1024 ** 3):.1f} GB" if mem_b > 0 else "N/A",
         "swap_gb": f"{swap_b / (1024 ** 3):.1f} GB" if swap_b > 0 else "N/A",
         "disk_gb": f"{d_free / (1024 ** 3):.1f} / {d_tot / (1024 ** 3):.1f} GB free" if d_tot > 0 else "N/A",
+    }, None
+
+
+def get_disk_usage(cwd=None, host=None, passwd=None, projects=None):
+    """Fetch partition and per-project BOINC disk usage via <get_disk_usage/> XML RPC."""
+    try:
+        reply = _call_rpc(host, passwd, cwd, "<get_disk_usage/>")
+        if "<error>" in reply and "<disk_usage_summary>" not in reply:
+            return None, f"Error from BOINC RPC: {reply.strip()}"
+        root = _extract_xml_section(reply, "disk_usage_summary")
+    except Exception as e:
+        return None, str(e)
+
+    url_to_name = {}
+    for p in (projects or []):
+        if p.get("url") and p.get("name"):
+            url_to_name[p["url"].rstrip("/")] = p["name"]
+
+    d_total = max(0.0, to_float(root.findtext("d_total"), 0.0))
+    d_free = max(0.0, to_float(root.findtext("d_free"), 0.0))
+    d_boinc_other = max(0.0, to_float(root.findtext("d_boinc"), 0.0))
+    d_allowed = max(0.0, to_float(root.findtext("d_allowed"), 0.0))
+
+    proj_items = []
+    for p_el in root.findall("project"):
+        url = (p_el.findtext("master_url") or "").strip()
+        used = max(0.0, to_float(p_el.findtext("disk_usage"), 0.0))
+        if not url:
+            continue
+        name = url_to_name.get(url.rstrip("/"))
+        if not name:
+            url_low = url.lower()
+            for domain, friendly in PROJECT_URL_NAMES.items():
+                if domain in url_low:
+                    name = friendly
+                    break
+        proj_items.append({
+            "name": name or url,
+            "url": url,
+            "bytes": used,
+            "size_str": fmt_bytes(used),
+        })
+
+    proj_items.sort(key=lambda x: -x["bytes"])
+    proj_total = sum(p["bytes"] for p in proj_items)
+    boinc_total = proj_total + d_boinc_other
+    other_bytes = max(0.0, d_total - d_free - boinc_total) if d_total > 0 else 0.0
+    boinc_avail = max(0.0, min(d_free, d_allowed - boinc_total)) if d_allowed > 0 else d_free
+
+    for p in proj_items:
+        p["share_boinc"] = (p["bytes"] / boinc_total) if boinc_total > 0 else 0.0
+
+    return {
+        "total_bytes": d_total,
+        "free_bytes": d_free,
+        "boinc_other_bytes": d_boinc_other,
+        "projects_bytes": proj_total,
+        "boinc_total_bytes": boinc_total,
+        "other_bytes": other_bytes,
+        "allowed_bytes": d_allowed,
+        "boinc_avail_bytes": boinc_avail,
+        "total_str": fmt_bytes(d_total),
+        "free_str": fmt_bytes(d_free),
+        "boinc_other_str": fmt_bytes(d_boinc_other),
+        "boinc_total_str": fmt_bytes(boinc_total),
+        "other_str": fmt_bytes(other_bytes),
+        "allowed_str": fmt_bytes(d_allowed) if d_allowed > 0 else "Unlimited",
+        "boinc_avail_str": fmt_bytes(boinc_avail),
+        "projects": proj_items,
     }, None
 

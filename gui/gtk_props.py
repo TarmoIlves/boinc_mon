@@ -6,6 +6,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
+from gui.gtk_theme import clear_box, get_project_hex
 
 def _make_prop_grid(rows):
     grid = Gtk.Grid(column_spacing=16, row_spacing=8)
@@ -171,6 +172,128 @@ class HelpDialog(Gtk.Window):
         btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
         btn_close.connect("clicked", lambda *_: self.close())
         root.append(btn_close)
+
+
+class DiskUsageDialog(Gtk.Window):
+    def __init__(self, parent, active_host, data_dir, projects=None):
+        title = f"Disk Usage — {active_host.get('name', 'Host')}"
+        super().__init__(title=title, transient_for=parent, modal=True)
+        self.set_default_size(600, 480)
+        self.set_titlebar(Gtk.HeaderBar())
+        self.active_host = active_host
+        self.data_dir = data_dir
+        self.projects = list(projects or [])
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(16)
+        self.set_child(root)
+
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        scroll.set_child(self.content)
+        root.append(scroll)
+
+        btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        self.btn_refresh = Gtk.Button(label="↻ Refresh")
+        self.btn_refresh.connect("clicked", lambda *_: self._load_async())
+        btn_close = Gtk.Button(label="Close")
+        btn_close.connect("clicked", lambda *_: self.close())
+        btn_bar.append(self.btn_refresh)
+        btn_bar.append(btn_close)
+        root.append(btn_bar)
+
+        self._load_async()
+
+    def _load_async(self):
+        self.btn_refresh.set_sensitive(False)
+        clear_box(self.content)
+        self.content.append(Gtk.Label(label="Fetching disk usage from BOINC client...", xalign=0))
+        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+
+        def worker():
+            data, err = boinc_rpc.get_disk_usage(
+                cwd=self.data_dir, host=h_addr, passwd=h_pass, projects=self.projects
+            )
+            GLib.idle_add(self._render, data, err)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _render(self, data, err):
+        self.btn_refresh.set_sensitive(True)
+        clear_box(self.content)
+        if err or not data:
+            lbl = Gtk.Label(label=f"Error fetching disk usage: {err or 'Unknown error'}", xalign=0, wrap=True)
+            lbl.add_css_class("status-err")
+            self.content.append(lbl)
+            return False
+
+        tot = data["total_bytes"] or 1.0
+        sum_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sum_card.add_css_class("card-box")
+        lbl_s = Gtk.Label(label="PARTITION & BOINC OVERVIEW", xalign=0)
+        lbl_s.add_css_class("section-title")
+        sum_card.append(lbl_s)
+
+        sum_grid = Gtk.Grid(column_spacing=12, row_spacing=6)
+        bars = [
+            ("Used by BOINC", data["boinc_total_bytes"] / tot, f"{data['boinc_total_str']}  (projects {boinc_rpc.fmt_bytes(data['projects_bytes'])} + BOINC {data['boinc_other_str']})", "prog-high"),
+            ("Used by Others", data["other_bytes"] / tot, data["other_str"], "prog-mid"),
+            ("Free Disk Space", data["free_bytes"] / tot, f"{data['free_str']}  /  {data['total_str']} total", "prog-high"),
+        ]
+        for idx, (label_txt, frac, detail, css_cls) in enumerate(bars):
+            lk = Gtk.Label(label=f"{label_txt}:", xalign=0)
+            lk.add_css_class("muted")
+            pb = Gtk.ProgressBar(fraction=max(0.0, min(1.0, frac)), show_text=True)
+            pb.set_size_request(180, -1)
+            pb.add_css_class(css_cls)
+            lv = Gtk.Label(label=detail, xalign=0, hexpand=True, wrap=True)
+            sum_grid.attach(lk, 0, idx, 1, 1)
+            sum_grid.attach(pb, 1, idx, 1, 1)
+            sum_grid.attach(lv, 2, idx, 1, 1)
+        sum_card.append(sum_grid)
+
+        lbl_allow = Gtk.Label(
+            label=f"Allowed for BOINC: {data['allowed_str']}   │   Remaining BOINC budget: {data['boinc_avail_str']}",
+            xalign=0,
+            wrap=True,
+        )
+        lbl_allow.add_css_class("muted")
+        sum_card.append(lbl_allow)
+        self.content.append(sum_card)
+
+        proj_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        proj_card.add_css_class("card-box")
+        lbl_p = Gtk.Label(label="USAGE BY PROJECT", xalign=0)
+        lbl_p.add_css_class("section-title")
+        proj_card.append(lbl_p)
+
+        if not data["projects"]:
+            proj_card.append(Gtk.Label(label="No projects reported disk usage.", xalign=0))
+        else:
+            pgrid = Gtk.Grid(column_spacing=12, row_spacing=6)
+            for idx, p in enumerate(data["projects"]):
+                p_hex = get_project_hex(p["name"])
+                safe = GLib.markup_escape_text(p["name"])
+                ln = Gtk.Label(xalign=0)
+                ln.set_markup(f'<span foreground="{p_hex}" weight="bold">{safe}</span>')
+                pb = Gtk.ProgressBar(fraction=max(0.0, min(1.0, p["share_boinc"])), show_text=True, hexpand=True)
+                pb.set_size_request(160, -1)
+                ls = Gtk.Label(label=p["size_str"], xalign=1)
+                ls.add_css_class("accent")
+                pgrid.attach(ln, 0, idx, 1, 1)
+                pgrid.attach(pb, 1, idx, 1, 1)
+                pgrid.attach(ls, 2, idx, 1, 1)
+            proj_card.append(pgrid)
+        self.content.append(proj_card)
+        return False
 
 class ProjectPropertiesDialog(Gtk.Window):
     def __init__(self, parent, proj):

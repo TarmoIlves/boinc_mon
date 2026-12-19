@@ -1,4 +1,5 @@
-from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW
+from cli.terminal_box import make_progress_bar, truncate
+from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
 
@@ -123,6 +124,40 @@ def show_host_properties(active_host, data_dir):
         ok, msg = boinc_actions.run_benchmarks(cwd=data_dir, host=h_addr, passwd=h_pass)
         return "Running CPU benchmarks..." if ok else f"Err: {msg}"
     return ""
+
+
+def show_disk_usage(active_host, data_dir, projects=None):
+    host_label = active_host.get("name") or active_host.get("host") or "Localhost"
+    h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
+
+    while True:
+        data, err = boinc_rpc.get_disk_usage(cwd=data_dir, host=h_addr, passwd=h_pass, projects=projects)
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}💾 DISK USAGE BREAKDOWN — {host_label}{RESET}\n")
+        if err or not data:
+            print(f"  {RED}Error fetching disk usage: {err or 'Unknown error'}{RESET}")
+            input(f"\n{CYAN}Press Enter to return...{RESET}")
+            return ""
+
+        tot = data["total_bytes"] or 1.0
+        print(f"  {GRAY}{'Used by BOINC:':<18}{RESET} {make_progress_bar(data['boinc_total_bytes'] / tot, width=18)}  {WHITE}{data['boinc_total_str']}{RESET} {GRAY}(projects {boinc_rpc.fmt_bytes(data['projects_bytes'])} + BOINC {data['boinc_other_str']}){RESET}")
+        print(f"  {GRAY}{'Used by Others:':<18}{RESET} {make_progress_bar(data['other_bytes'] / tot, width=18)}  {WHITE}{data['other_str']}{RESET}")
+        print(f"  {GRAY}{'Free Disk Space:':<18}{RESET} {make_progress_bar(data['free_bytes'] / tot, width=18)}  {WHITE}{data['free_str']}{RESET} {GRAY}/ {data['total_str']}{RESET}")
+        print(f"  {GRAY}{'BOINC Budget:':<18}{RESET} {WHITE}Allowed {data['allowed_str']}  │  Available {data['boinc_avail_str']}{RESET}\n")
+
+        print(f"  {BOLD}{WHITE}USAGE BY PROJECT{RESET}")
+        print(f"  {GRAY}{'─' * 68}{RESET}")
+        if not data["projects"]:
+            print(f"  {GRAY}No projects reported disk usage.{RESET}")
+        else:
+            for p in data["projects"]:
+                col = get_app_color(p["name"])
+                bar = make_progress_bar(p["share_boinc"], width=16)
+                print(f"  {BOLD}{col}{truncate(p['name'], 24):<24}{RESET}  {bar}  {CYAN}{p['size_str']:>10}{RESET}")
+
+        choice = input(f"\n{WHITE}Press {GREEN}[r]{WHITE} to refresh, or {CYAN}[Enter]{WHITE} to return: {RESET}").strip().lower()
+        if choice != "r":
+            return ""
 
 
 def _style_help_key(key_txt):

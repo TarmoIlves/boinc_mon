@@ -8,7 +8,13 @@ import tty
 from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs
-from cli.terminal_props import prompt_project_properties, show_help_screen, show_host_properties, show_task_properties
+from cli.terminal_props import (
+    prompt_project_properties,
+    show_disk_usage,
+    show_help_screen,
+    show_host_properties,
+    show_task_properties,
+)
 from cli.terminal_views import TABS, build_dashboard
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
 from core.prefixes import get_official_boinc_projects
@@ -390,6 +396,8 @@ def main():
                 prompted_ssh_hosts.clear()
             elif action == "HOST_PROPS" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_host_properties(active, data_dir))
+            elif action == "DISK_USAGE" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: show_disk_usage(active, data_dir, projects))
             elif action == "PROJ_PROPS" and not err:
                 notice = _cooked_input(
                     fd,

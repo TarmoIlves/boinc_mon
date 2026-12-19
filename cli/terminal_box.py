@@ -167,8 +167,10 @@ def read_input(timeout):
         return "CYCLE_GPU"
     if data in (b"a", b"A"):
         return "ATTACH_PROJECT"
-    if data in (b"d", b"D"):
+    if data == b"d":
         return "DETACH_PROJECT"
+    if data == b"D":
+        return "DISK_USAGE"
     if data in (b"t", b"T"):
         return "CYCLE_THEME"
     if data in (b"s", b"S"):

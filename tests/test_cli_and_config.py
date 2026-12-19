@@ -383,6 +383,38 @@ class TestCliAndConfig(unittest.TestCase):
             self.assertIn(token, help_plain)
             self.assertLessEqual(len(help_plain), terminal_box.MIN_BOX_WIDTH)
 
+    def test_tui_show_disk_usage(self):
+        fake_disk = {
+            "total_bytes": 100.0,
+            "free_bytes": 40.0,
+            "boinc_other_bytes": 5.0,
+            "projects_bytes": 15.0,
+            "boinc_total_bytes": 20.0,
+            "other_bytes": 40.0,
+            "allowed_bytes": 30.0,
+            "boinc_avail_bytes": 10.0,
+            "total_str": "100.0 GB",
+            "free_str": "40.0 GB",
+            "boinc_other_str": "5.0 GB",
+            "boinc_total_str": "20.0 GB",
+            "other_str": "40.0 GB",
+            "allowed_str": "30.0 GB",
+            "boinc_avail_str": "10.0 GB",
+            "projects": [
+                {"name": "Einstein@Home", "url": "https://e/", "bytes": 15.0, "size_str": "15.0 GB", "share_boinc": 0.75}
+            ],
+        }
+        buf = io.StringIO()
+        with redirect_stdout(buf), \
+             patch("core.boinc_rpc.get_disk_usage", return_value=(fake_disk, None)), \
+             patch("builtins.input", return_value=""):
+            res = terminal_props.show_disk_usage({"name": "Local", "host": None}, None)
+        self.assertEqual(res, "")
+        out = buf.getvalue()
+        self.assertIn("DISK USAGE BREAKDOWN", out)
+        self.assertIn("Einstein@Home", out)
+        self.assertIn("15.0 GB", out)
+
 
 if __name__ == "__main__":
     unittest.main()
