@@ -180,6 +180,44 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertEqual(msg2, "No New Tasks: ProjOne")
         mock_act2.assert_called_once_with("https://p1.example/", "nomorework", cwd=None, host="h1", passwd=None)
 
+    def test_event_log_filter_header_and_badges(self):
+        msgs = [
+            {"seq": 1, "time": "10:00:00", "project": "BOINC", "priority": "1", "severity": "info", "body": "General prefs"},
+            {"seq": 2, "time": "10:00:01", "project": "Proj", "priority": "1", "severity": "ok", "body": "Task finished"},
+            {"seq": 3, "time": "10:00:02", "project": "Proj", "priority": "3", "severity": "warn", "body": "Scheduler backoff"},
+            {"seq": 4, "time": "10:00:03", "project": "Proj", "priority": "2", "severity": "error", "body": "Download failed"},
+        ]
+        rendered_all = terminal_views.build_dashboard(
+            all_tasks=[], projects=[], transfers=[], messages=msgs, hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=0, cfg={"refresh_seconds": 2, "message_count": 6}, error=None,
+            log_filter="all",
+        )
+        self.assertIn("[OK ]", rendered_all)
+        self.assertIn("[WRN]", rendered_all)
+        self.assertIn("[ERR]", rendered_all)
+        self.assertLess(rendered_all.index("General prefs"), rendered_all.index("Download failed"))
+
+        rendered_warn = terminal_views.build_dashboard(
+            all_tasks=[], projects=[], transfers=[], messages=msgs, hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=0, cfg={"refresh_seconds": 2, "message_count": 6}, error=None,
+            log_filter="warn",
+        )
+        lines = rendered_warn.splitlines()
+        actions = {act: (r_min, c_min, c_max) for r_min, _r_max, c_min, c_max, act in terminal_box._hitboxes}
+        self.assertIn("CYCLE_LOG_FILTER", actions)
+        r_min, c_min, c_max = actions["CYCLE_LOG_FILTER"]
+        plain = terminal_theme.ANSI_RE.sub("", lines[r_min - 1])
+        self.assertEqual(plain[c_min - 1 : c_max], "[ m: Warn+Err ]")
+        self.assertIn("(2/4)", rendered_warn)
+        self.assertIn("Scheduler backoff", rendered_warn)
+        self.assertIn("Download failed", rendered_warn)
+        self.assertNotIn("General prefs", rendered_warn)
+        self.assertNotIn("Task finished", rendered_warn)
+
 
 if __name__ == "__main__":
     unittest.main()

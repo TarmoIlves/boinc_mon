@@ -1,5 +1,11 @@
 import shutil
-from core.boinc_rpc import fmt_credit
+from core.boinc_rpc import (
+    LOG_FILTER_LABELS,
+    filter_messages,
+    fmt_credit,
+    resolve_message_severity,
+    severity_badge,
+)
 from cli.terminal_box import (
     compute_scroll_window,
     get_target_box_width,
@@ -122,7 +128,7 @@ def _format_mode_badge(label, mode):
     col = GREEN if m == "always" else (RED if m == "never" else CYAN)
     return f"{GRAY}[{WHITE}{label}:{RESET} {BOLD}{col}{m.title()}{RESET}{GRAY}]{RESET}"
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all"):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -159,7 +165,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     rows.append("")
     if all_tasks is not None:
-        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ f Fleet │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
+        help_line = "◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ i Info │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ f Fleet │ m Log │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
         rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
     rows.append(None)
 
@@ -376,19 +382,44 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     if messages:
         rows.append(None)
-        min_lines = max(1, int(cfg.get("message_count", 6)))
-        term_rows = shutil.get_terminal_size((140, 36)).lines
-        avail_msg_rows = max(min_lines, term_rows - len(rows) - 3)
-        shown_msgs = messages[-avail_msg_rows:]
+        norm_filter = (log_filter or "all").strip().lower()
+        if norm_filter not in LOG_FILTER_LABELS:
+            norm_filter = "all"
+        filtered_msgs = filter_messages(messages, norm_filter)
+        filter_lbl = LOG_FILTER_LABELS[norm_filter]
+        hdr_left = "EVENT LOG  "
+        btn_txt = f"[ m: {filter_lbl} ]"
+        cnt_txt = f"({len(filtered_msgs)}/{len(messages)})" if norm_filter != "all" else f"({len(messages)})"
+        log_row_num = len(rows) + 2
+        c_start = 3 + len(hdr_left)
+        hitboxes.append((log_row_num, log_row_num, c_start, c_start + len(btn_txt) - 1, "CYCLE_LOG_FILTER"))
+        btn_col = CYAN if norm_filter == "all" else (YELLOW if norm_filter == "warn" else RED)
+        rows.append(f"{BOLD}{WHITE}{hdr_left}{RESET}{BOLD}{btn_col}{btn_txt}{RESET}  {GRAY}{cnt_txt}{RESET}")
 
-        box_w = max([target_w] + [visible_width(r) for r in rows if r is not None])
-        for m in shown_msgs:
-            p_color = get_app_color(m["project"])
-            body_color = RED if m["priority"] == "2" else (YELLOW if m["priority"] == "3" else WHITE)
-            proj_tag = truncate(m["project"], 20)
-            prefix = f"{GRAY}{m['time']}{RESET} {BOLD}{p_color}{proj_tag:<20}{RESET} {GRAY}│{RESET} "
-            avail = max(20, box_w - visible_width(prefix))
-            rows.append(f"{prefix}{body_color}{truncate(m['body'], avail)}{RESET}")
+        if not filtered_msgs:
+            rows.append(f"{GRAY}No messages matching '{filter_lbl}' ({len(messages)} in buffer).{RESET}")
+        else:
+            min_lines = max(1, int(cfg.get("message_count", 6)))
+            term_rows = shutil.get_terminal_size((140, 36)).lines
+            avail_msg_rows = max(min_lines, term_rows - len(rows) - 3)
+            shown_msgs = filtered_msgs[-avail_msg_rows:]
+
+            box_w = max([target_w] + [visible_width(r) for r in rows if r is not None])
+            sev_colors = {
+                "error": f"{BOLD}{RED}",
+                "warn": YELLOW,
+                "ok": GREEN,
+                "info": WHITE,
+            }
+            for m in shown_msgs:
+                p_color = get_app_color(m["project"])
+                sev = resolve_message_severity(m)
+                body_color = sev_colors[sev]
+                badge = severity_badge(sev)
+                proj_tag = truncate(m["project"], 20)
+                prefix = f"{GRAY}{m['time']}{RESET} {BOLD}{p_color}{proj_tag:<20}{RESET} {GRAY}│{RESET} {body_color}{badge}{RESET} "
+                avail = max(20, box_w - visible_width(prefix))
+                rows.append(f"{prefix}{body_color}{truncate(m['body'], avail)}{RESET}")
 
     final_w = max(
         [target_w, visible_width(left_header) + 3 + visible_width(right_header)]

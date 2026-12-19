@@ -205,6 +205,7 @@ def main():
     active_tab = 0
     selected_row = 0
     scroll_offset = 0
+    log_filter_idx = 0
     notice = ""
     prompted_ssh_hosts = set()
 
@@ -285,6 +286,7 @@ def main():
                     all_tasks, projects, transfers, messages, hw, cc_status,
                     active, host_idx, len(hosts), active_tab, cfg, err, notice,
                     selected_row, fleet_rows, scroll_offset=scroll_offset, window_size=window_size,
+                    log_filter=boinc_rpc.LOG_FILTER_MODES[log_filter_idx],
                 )
             )
             sys.stdout.flush()
@@ -397,6 +399,10 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_detach(projects, data_dir, h_addr, h_pass))
             elif action == "CYCLE_THEME":
                 notice = f"Theme: {_cycle_theme(cfg)}"
+            elif action == "CYCLE_LOG_FILTER":
+                log_filter_idx = (log_filter_idx + 1) % len(boinc_rpc.LOG_FILTER_MODES)
+                lf_mode = boinc_rpc.LOG_FILTER_MODES[log_filter_idx]
+                notice = f"Log filter: {boinc_rpc.LOG_FILTER_LABELS[lf_mode]}"
             elif action == "SSH_AUTH" and h_addr:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
             elif action == "COMPUTING_PREFS":

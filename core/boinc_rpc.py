@@ -47,6 +47,82 @@ _ACTIVE_TASK_STATE_MAP = {
     "9": "SUSPENDED",
 }
 
+LOG_FILTER_MODES = ("all", "warn", "error")
+LOG_FILTER_LABELS = {
+    "all": "All",
+    "warn": "Warn+Err",
+    "error": "Error",
+}
+
+_MSG_ERR_RE = re.compile(
+    r"\b(?:failed|failure|error|errors|aborted|aborting|cannot|couldn't|checksum|absent|missing|corrupt|denied|unauthorized|unrecoverable|panic|sigsegv)\b"
+    r"|http\s+[45]\d\d",
+    re.I,
+)
+_MSG_WARN_RE = re.compile(
+    r"\b(?:warn|warning|backoff|deferring|deferred|suspending|suspended|no tasks|no work|temporarily|timed out|timeout|retry|retrying|not responding|unreachable|disabled|postponed|throttl\w*|won't finish in time|disk space|low memory|waiting)\b",
+    re.I,
+)
+_MSG_OK_RE = re.compile(
+    r"\b(?:finished|completed|started|starting task|resuming|reported|got \d+ new tasks?|fetched|attached|benchmark results|cpu benchmarks completed)\b",
+    re.I,
+)
+
+
+def classify_message_severity(pri_raw, body=""):
+    """Classify a BOINC event log entry into error, warn, ok, or info."""
+    pri = str(pri_raw if pri_raw is not None else "1").strip()
+    if pri in ("2", "3"):
+        return "error"
+    text = body or ""
+    if _MSG_ERR_RE.search(text):
+        return "error"
+    if pri == "4":
+        return "warn"
+    if _MSG_WARN_RE.search(text):
+        return "warn"
+    if _MSG_OK_RE.search(text):
+        return "ok"
+    return "info"
+
+
+def severity_badge(severity):
+    return {
+        "error": "[ERR]",
+        "warn": "[WRN]",
+        "ok": "[OK ]",
+    }.get(severity, "     ")
+
+
+def resolve_message_severity(msg):
+    """Return severity for a message dict (using stored severity or fallback classification)."""
+    sev = msg.get("severity")
+    if sev in ("error", "warn", "ok", "info"):
+        return sev
+    prio = str(msg.get("priority", "1"))
+    if prio == "2":
+        return "error"
+    if prio == "3":
+        return "warn"
+    return classify_message_severity("1", msg.get("body", ""))
+
+
+def filter_messages(messages, mode="all"):
+    """Return messages matching the selected severity filter in original order."""
+    if not messages:
+        return []
+    norm = (mode or "all").strip().lower()
+    if norm not in ("warn", "error"):
+        return list(messages)
+    out = []
+    for m in messages:
+        sev = resolve_message_severity(m)
+        if norm == "error" and sev == "error":
+            out.append(m)
+        elif norm == "warn" and sev in ("error", "warn"):
+            out.append(m)
+    return out
+
 
 def _call_rpc(host, passwd, cwd, request_xml):
     from core.boinc_prefs import _rpc_call
@@ -453,6 +529,7 @@ def get_messages(cwd=None, host=None, passwd=None, limit=6):
         priority = "2" if pri_raw in ("2", "3") else ("3" if pri_raw == "4" else "1")
         project = (msg_el.findtext("project") or "").strip() or "BOINC"
         body = (msg_el.findtext("body") or "").strip()
+        severity = classify_message_severity(pri_raw, body)
         ts_str = _format_epoch(msg_el.findtext("time"), "%H:%M:%S")
 
         cache.append({
@@ -460,6 +537,7 @@ def get_messages(cwd=None, host=None, passwd=None, limit=6):
             "time": ts_str if ts_str != "N/A" else "--:--:--",
             "project": project,
             "priority": priority,
+            "severity": severity,
             "body": body,
         })
 

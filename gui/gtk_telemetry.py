@@ -2,6 +2,13 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
+from core.boinc_rpc import (
+    LOG_FILTER_LABELS,
+    LOG_FILTER_MODES,
+    filter_messages,
+    resolve_message_severity,
+    severity_badge,
+)
 from gui.gtk_theme import clear_box, get_project_hex
 
 class TelemetryPanel(Gtk.Box):
@@ -114,10 +121,18 @@ class EventLogPanel(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
         self.add_css_class("card-box")
         self._last_sig = None
+        self._filter_mode = "all"
+        self._all_messages = []
 
-        lbl_m = Gtk.Label(label="EVENT LOG", xalign=0)
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl_m = Gtk.Label(label="EVENT LOG", xalign=0, hexpand=True)
         lbl_m.add_css_class("section-title")
-        self.append(lbl_m)
+        self.dd_filter = Gtk.DropDown.new_from_strings([LOG_FILTER_LABELS[m] for m in LOG_FILTER_MODES])
+        self.dd_filter.set_tooltip_text("Filter Event Log by severity")
+        self.dd_filter.connect("notify::selected", self._on_filter_changed)
+        hdr.append(lbl_m)
+        hdr.append(self.dd_filter)
+        self.append(hdr)
 
         self.scroll = Gtk.ScrolledWindow(vexpand=True)
         self.scroll.set_min_content_height(115)  # ~6 lines minimum default
@@ -127,8 +142,16 @@ class EventLogPanel(Gtk.Box):
         self.scroll.set_child(self.view)
         self.append(self.scroll)
 
+    def _on_filter_changed(self, *_):
+        idx = self.dd_filter.get_selected()
+        if 0 <= idx < len(LOG_FILTER_MODES):
+            self._filter_mode = LOG_FILTER_MODES[idx]
+            self._last_sig = None
+            self.update(self._all_messages)
+
     def reset(self):
         self._last_sig = None
+        self._all_messages = []
 
     def _scroll_to_bottom(self):
         adj = self.scroll.get_vadjustment()
@@ -137,7 +160,13 @@ class EventLogPanel(Gtk.Box):
         return False
 
     def update(self, messages):
-        msg_sig = tuple((m.get("seq"), m.get("body")) for m in messages)
+        self._all_messages = list(messages or [])
+        shown = filter_messages(self._all_messages, self._filter_mode)
+        msg_sig = (
+            self._filter_mode,
+            len(self._all_messages),
+            tuple((m.get("seq"), m.get("body")) for m in shown),
+        )
         if msg_sig == self._last_sig:
             return
         self._last_sig = msg_sig
@@ -155,21 +184,34 @@ class EventLogPanel(Gtk.Box):
         t_time = get_tag("log_time", "#8fa6bf")
         t_sep = get_tag("log_sep", "#64748b")
         t_info = get_tag("log_info", "#f0f4f8")
+        t_ok = get_tag("log_ok", "#4ade80")
         t_warn = get_tag("log_warn", "#facc15")
-        t_err = get_tag("log_err", "#f87171")
+        t_err = get_tag("log_err", "#f87171", bold=True)
+        sev_tags = {"error": t_err, "warn": t_warn, "ok": t_ok, "info": t_info}
 
         it = buf.get_end_iter()
-        for idx, m in enumerate(messages):
+        if not shown and self._all_messages:
+            lbl = LOG_FILTER_LABELS.get(self._filter_mode, self._filter_mode)
+            buf.insert_with_tags(
+                it,
+                f"No messages matching '{lbl}' ({len(self._all_messages)} in buffer).",
+                t_time,
+            )
+            return
+
+        for idx, m in enumerate(shown):
             if idx > 0:
                 buf.insert(it, "\n")
             proj = m["project"]
             proj_hex = get_project_hex(proj)
             t_proj = get_tag(f"proj_{proj_hex}", proj_hex, bold=True)
-            body_tag = t_err if m["priority"] == "2" else (t_warn if m["priority"] == "3" else t_info)
+            sev = resolve_message_severity(m)
+            body_tag = sev_tags[sev]
+            badge = severity_badge(sev)
             buf.insert_with_tags(it, f"{m['time']} ", t_time)
             buf.insert_with_tags(it, f"{proj[:20]:<20}", t_proj)
             buf.insert_with_tags(it, " │ ", t_sep)
-            buf.insert_with_tags(it, m["body"], body_tag)
+            buf.insert_with_tags(it, f"{badge} {m['body']}", body_tag)
 
         GLib.idle_add(self._scroll_to_bottom)
 

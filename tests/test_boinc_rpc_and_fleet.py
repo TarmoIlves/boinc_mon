@@ -274,9 +274,42 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual(m1_seqs, [1, 2])
         self.assertEqual([m["seq"] for m in m2], [1, 2, 3])
         self.assertEqual(m2[0]["project"], "BOINC")
+        self.assertEqual(m2[0]["severity"], "info")
         self.assertEqual(m2[1]["priority"], "3")
+        self.assertEqual(m2[1]["severity"], "warn")
         self.assertEqual(m2[2]["priority"], "2")
+        self.assertEqual(m2[2]["severity"], "error")
         self.assertEqual(m2[2]["body"], "Download failed & retrying")
+
+    def test_classify_message_severity_and_filter(self):
+        self.assertEqual(boinc_rpc.classify_message_severity("2", "Finished download"), "error")
+        self.assertEqual(boinc_rpc.classify_message_severity("3", "Everything fine"), "error")
+        self.assertEqual(boinc_rpc.classify_message_severity("1", "Download failed for task x"), "error")
+        self.assertEqual(boinc_rpc.classify_message_severity("1", "Scheduler request failed: HTTP 500"), "error")
+        self.assertEqual(boinc_rpc.classify_message_severity("4", "Work fetch notice"), "warn")
+        self.assertEqual(boinc_rpc.classify_message_severity("1", "Deferring communication for 00:02:00"), "warn")
+        self.assertEqual(boinc_rpc.classify_message_severity("1", "Project has no tasks available"), "warn")
+        self.assertEqual(boinc_rpc.classify_message_severity("1", "Computation for task abc finished"), "ok")
+        self.assertEqual(boinc_rpc.classify_message_severity("1", "Starting task abc_0"), "ok")
+        self.assertEqual(boinc_rpc.classify_message_severity("1", "General prefs: from project"), "info")
+
+        # Legacy dict without explicit severity preserves priority 3 = warn
+        self.assertEqual(
+            boinc_rpc.resolve_message_severity({"priority": "3", "body": "notice"}),
+            "warn",
+        )
+        for sev in ("error", "warn", "ok", "info"):
+            self.assertEqual(len(boinc_rpc.severity_badge(sev)), 5)
+
+        msgs = [
+            {"seq": 1, "priority": "1", "severity": "info", "body": "General prefs"},
+            {"seq": 2, "priority": "1", "severity": "ok", "body": "Finished download"},
+            {"seq": 3, "priority": "3", "severity": "warn", "body": "Scheduler backoff"},
+            {"seq": 4, "priority": "2", "severity": "error", "body": "Download failed"},
+        ]
+        self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "all")], [1, 2, 3, 4])
+        self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "warn")], [3, 4])
+        self.assertEqual([m["seq"] for m in boinc_rpc.filter_messages(msgs, "error")], [4])
 
     def test_poll_fleet_mixed_online_and_offline(self):
         hosts = [
