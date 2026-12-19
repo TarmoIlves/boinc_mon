@@ -420,6 +420,48 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual(data["boinc_total_str"], "1000.0 MB")
         self.assertGreater(data["other_bytes"], 58 * gb)
 
+    def test_get_notices_html_cleanup_and_unread_tracking(self):
+        host_key = "unit_test_notice_host"
+        boinc_rpc._seen_notice_seq.pop(host_key, None)
+        notices_xml = """<boinc_gui_rpc_reply>
+<notices>
+  <notice>
+    <seqno>-1</seqno>
+  </notice>
+  <notice>
+    <seqno>5</seqno>
+    <title>Old news &amp; info</title>
+    <description><![CDATA[<p>Line 1<br/><b>Line 2</b></p>]]></description>
+    <create_time>1700000000.0</create_time>
+    <project_name>Einstein@Home</project_name>
+    <category>scheduler</category>
+    <link>https://einsteinathome.org/</link>
+  </notice>
+  <notice>
+    <seqno>9</seqno>
+    <title>Maintenance window</title>
+    <description><![CDATA[Server restart at 02:00 UTC]]></description>
+    <create_time>1700100000.0</create_time>
+    <project_name></project_name>
+    <category>client</category>
+  </notice>
+</notices>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", return_value=notices_xml):
+            notices, err = boinc_rpc.get_notices(host=host_key)
+
+        self.assertIsNone(err)
+        self.assertEqual(len(notices), 2)
+        # Newest first
+        self.assertEqual(notices[0]["seq"], 9)
+        self.assertEqual(notices[0]["project"], "BOINC")
+        self.assertEqual(notices[1]["seq"], 5)
+        self.assertEqual(notices[1]["title"], "Old news & info")
+        self.assertEqual(notices[1]["body"], "Line 1\nLine 2")
+        self.assertEqual(boinc_rpc.get_unread_notice_count(host_key, notices), 2)
+        boinc_rpc.mark_notices_read(host_key, notices)
+        self.assertEqual(boinc_rpc.get_unread_notice_count(host_key, notices), 0)
+
     def test_poll_fleet_mixed_online_and_offline(self):
         hosts = [
             {"name": "Local", "host": None, "passwd": None, "ssh_enabled": True},

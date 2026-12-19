@@ -415,6 +415,37 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertIn("Einstein@Home", out)
         self.assertIn("15.0 GB", out)
 
+    def test_tui_notices_view_and_unread_badge(self):
+        fake_notices = [{
+            "seq": 42,
+            "title": "Maintenance",
+            "body": "Back online soon",
+            "project": "PrimeGrid",
+            "category": "scheduler",
+            "link": "https://primegrid.com/",
+            "time_ts": 1700000000.0,
+            "time_str": "2023-11-15 00:13",
+        }]
+        buf = io.StringIO()
+        with redirect_stdout(buf), \
+             patch("core.boinc_rpc.get_notices", return_value=(fake_notices, None)), \
+             patch("builtins.input", return_value=""):
+            res = terminal_props.show_notices({"name": "Local", "host": "notice_tui_test"}, None)
+        self.assertEqual(res, "")
+        out = buf.getvalue()
+        self.assertIn("PROJECT NOTICES", out)
+        self.assertIn("PrimeGrid", out)
+        self.assertIn("Back online soon", out)
+
+        rendered = terminal_views.build_dashboard(
+            all_tasks=[], projects=[], transfers=[], messages=[], hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=0, cfg={"refresh_seconds": 2}, error=None,
+            unread_notices=3,
+        )
+        self.assertIn("✉ 3 New", terminal_theme.ANSI_RE.sub("", rendered))
+
 
 if __name__ == "__main__":
     unittest.main()

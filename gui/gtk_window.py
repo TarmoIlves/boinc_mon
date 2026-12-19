@@ -1,4 +1,5 @@
 import threading
+import time
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -13,6 +14,7 @@ from gui.gtk_props import (
     DiskUsageDialog,
     HelpDialog,
     HostPropertiesDialog,
+    NoticesDialog,
     TaskPropertiesDialog,
 )
 from gui.gtk_projects import ProjectsPanel
@@ -47,6 +49,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._last_running_tasks = []
         self._last_projects = []
         self._last_cc_status = {}
+        self._last_notices = {}
+        self._last_notice_poll = {}
         self._all_task_filter = "all"
         self._task_sort = {
             "running": ("default", False),
@@ -99,6 +103,11 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.btn_snooze_gpu.set_tooltip_text("GPU Snoozed — click to cancel & resume")
         self.btn_snooze_gpu.connect("clicked", self._on_snooze_gpu)
 
+        self.btn_notices = Gtk.Button(label="🔔 0", visible=False)
+        self.btn_notices.add_css_class("accent")
+        self.btn_notices.set_tooltip_text("Unread BOINC / project notices — click to view")
+        self.btn_notices.connect("clicked", self._open_notices)
+
         self.btn_prev = Gtk.Button(label="◀")
         self.btn_prev.connect("clicked", lambda *_: self._switch_host(-1))
         self.lbl_host = Gtk.Label(label="Localhost")
@@ -130,6 +139,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         add_menu_btn("⚡ Computing Preferences", self._open_computing_prefs)
         add_menu_btn("📄 Edit cc_config.xml", self._open_cc_config)
         add_menu_btn("💾 Disk Usage Breakdown", self._open_disk_usage)
+        self._mi_notices = add_menu_btn("🔔 Project Notices", self._open_notices)
         add_menu_btn("ℹ Host Info & Specs", self._open_host_info)
         add_menu_btn("⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
         menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
@@ -145,6 +155,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.dd_net_mode,
             self.btn_snooze_cpu,
             self.btn_snooze_gpu,
+            self.btn_notices,
             self.btn_prev,
             self.lbl_host,
             self.btn_next,
@@ -340,6 +351,22 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_disk_usage(self, *_):
         active, _ = self._active_host()
         DiskUsageDialog(self, active, self.data_dir, self._last_projects).present()
+
+    def _open_notices(self, *_):
+        active, _ = self._active_host()
+        NoticesDialog(self, active, self.data_dir, on_read=self._refresh_notice_badges).present()
+
+    def _refresh_notice_badges(self):
+        active, _ = self._active_host()
+        h_key = active.get("host") or "localhost"
+        unread = boinc_rpc.get_unread_notice_count(active.get("host"), self._last_notices.get(h_key, []))
+        if unread > 0:
+            self.btn_notices.set_label(f"🔔 {unread}")
+            self.btn_notices.set_visible(True)
+            self._mi_notices.set_label(f"🔔 Project Notices ({unread} new)")
+        else:
+            self.btn_notices.set_visible(False)
+            self._mi_notices.set_label("🔔 Project Notices")
 
     def _open_cc_config(self, *_):
         active, _ = self._active_host()
@@ -539,6 +566,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 if not err
                 else []
             )
+            h_key = h_addr or "localhost"
+            now_mono = time.monotonic()
+            if not err and (now_mono - self._last_notice_poll.get(h_key, 0.0)) >= 30.0:
+                notices, n_err = boinc_rpc.get_notices(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+                if not n_err and notices is not None:
+                    self._last_notices[h_key] = notices
+                self._last_notice_poll[h_key] = now_mono
             hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
             GLib.idle_add(
                 self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, err
@@ -609,6 +643,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
         self._last_projects = list(projects or [])
         self.projects_panel.update(projects)
+        self._refresh_notice_badges()
 
         if visible_tab == "running":
             self._last_running_tasks = list(running)

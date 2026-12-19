@@ -13,6 +13,7 @@ from cli.terminal_props import (
     show_disk_usage,
     show_help_screen,
     show_host_properties,
+    show_notices,
     show_task_properties,
 )
 from cli.terminal_views import TABS, build_dashboard
@@ -230,6 +231,8 @@ def main():
     }
     notice = ""
     prompted_ssh_hosts = set()
+    cached_notices = {}
+    last_notice_poll = {}
 
     sys_info.get_cpu_usage()
     time.sleep(0.15)
@@ -273,6 +276,14 @@ def main():
                 if not err
                 else []
             )
+            h_key = h_addr or "localhost"
+            now_mono = time.monotonic()
+            if not err and (now_mono - last_notice_poll.get(h_key, 0.0)) >= 30.0:
+                notices, n_err = boinc_rpc.get_notices(cwd=data_dir, host=h_addr, passwd=h_pass)
+                if not n_err and notices is not None:
+                    cached_notices[h_key] = notices
+                last_notice_poll[h_key] = now_mono
+            unread_notices = boinc_rpc.get_unread_notice_count(h_addr, cached_notices.get(h_key, []))
             hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
 
             fleet_rows = (
@@ -314,6 +325,7 @@ def main():
                     task_filter=tf_mode,
                     task_sort=ts_mode,
                     task_sort_desc=ts_desc,
+                    unread_notices=unread_notices,
                 )
             )
             sys.stdout.flush()
@@ -398,6 +410,9 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: show_host_properties(active, data_dir))
             elif action == "DISK_USAGE" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_disk_usage(active, data_dir, projects))
+            elif action == "NOTICES" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: show_notices(active, data_dir))
+                last_notice_poll[h_addr or "localhost"] = 0.0
             elif action == "PROJ_PROPS" and not err:
                 notice = _cooked_input(
                     fd,

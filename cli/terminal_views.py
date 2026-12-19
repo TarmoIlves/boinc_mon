@@ -155,7 +155,7 @@ def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes)
     return " ".join(parts)
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -178,6 +178,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         if due_cnt > 0:
             d_col = RED if alerts["deadline_crit"] > 0 else YELLOW
             alert_parts.append(f"{BOLD}{d_col}! {due_cnt} Due{RESET}")
+        if unread_notices > 0:
+            alert_parts.append(f"{BOLD}{CYAN}✉ {unread_notices} New{RESET}")
         alert_str = ("  " + "  ".join(alert_parts)) if alert_parts else ""
         stats = (
             f"{GREEN}{ICON_RUNNING} {len(running_tasks)} Running{RESET}  "

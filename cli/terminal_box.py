@@ -179,8 +179,10 @@ def read_input(timeout):
         return "COMPUTING_PREFS"
     if data == b"P":
         return "PROJ_PROPS"
-    if data in (b"n", b"N"):
+    if data == b"n":
         return "CYCLE_NET"
+    if data == b"N":
+        return "NOTICES"
     if data in (b"b", b"B"):
         return "RUN_BENCH"
     if data == b"R":

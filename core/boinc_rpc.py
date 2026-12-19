@@ -1,3 +1,4 @@
+import html
 import os
 import re
 import socket
@@ -16,7 +17,11 @@ DATA_DIRS = [
 
 _msg_cache = {}
 _last_msg_seq = {}
+_seen_notice_seq = {}
 _default_timeout = 4.0
+
+_HTML_BR_RE = re.compile(r"<\s*(?:br\s*/?|/p|/div|/li)\s*>", re.I)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 _RUN_MODE_MAP = {
     "1": "always",
@@ -815,4 +820,72 @@ def get_disk_usage(cwd=None, host=None, passwd=None, projects=None):
         "boinc_avail_str": fmt_bytes(boinc_avail),
         "projects": proj_items,
     }, None
+
+
+def _clean_notice_html(raw_text):
+    if not raw_text:
+        return ""
+    text = _HTML_BR_RE.sub("\n", raw_text)
+    text = _HTML_TAG_RE.sub("", text)
+    text = html.unescape(text)
+    lines = [ln.strip() for ln in text.splitlines()]
+    cleaned = []
+    for ln in lines:
+        if ln or (cleaned and cleaned[-1] != ""):
+            cleaned.append(ln)
+    return "\n".join(cleaned).strip()
+
+
+def get_notices(cwd=None, host=None, passwd=None, seqno=0):
+    """Fetch BOINC client/project notices via <get_notices> XML RPC (newest first)."""
+    req = f"<get_notices>\n<seqno>{int(seqno)}</seqno>\n</get_notices>"
+    try:
+        reply = _call_rpc(host, passwd, cwd, req)
+        if "<error>" in reply and "<notices>" not in reply:
+            return None, f"Error from BOINC RPC: {reply.strip()}"
+        root = _extract_xml_section(reply, "notices")
+    except Exception as e:
+        return None, str(e)
+
+    notices = []
+    for n_el in root.findall("notice"):
+        seq = int(to_float(n_el.findtext("seqno"), 0))
+        title = html.unescape((n_el.findtext("title") or "").strip())
+        body = _clean_notice_html(n_el.findtext("description") or "")
+        if seq <= 0 or (not title and not body):
+            continue
+        ts = to_float(n_el.findtext("create_time"), 0.0) or to_float(n_el.findtext("arrival_time"), 0.0)
+        proj = (n_el.findtext("project_name") or "").strip() or "BOINC"
+        cat = (n_el.findtext("category") or "").strip()
+        link = (n_el.findtext("link") or "").strip()
+        notices.append({
+            "seq": seq,
+            "title": title or proj,
+            "body": body,
+            "project": proj,
+            "category": cat,
+            "link": link,
+            "time_ts": ts,
+            "time_str": _format_epoch(ts, "%Y-%m-%d %H:%M"),
+        })
+
+    notices.sort(key=lambda x: (-x["time_ts"], -x["seq"]))
+    return notices, None
+
+
+def get_unread_notice_count(host, notices):
+    if not notices:
+        return 0
+    key = host or "localhost"
+    seen = _seen_notice_seq.get(key, 0)
+    return sum(1 for n in notices if n.get("seq", 0) > seen)
+
+
+def mark_notices_read(host, notices):
+    if not notices:
+        return
+    key = host or "localhost"
+    max_seq = max(n.get("seq", 0) for n in notices)
+    if max_seq > _seen_notice_seq.get(key, 0):
+        _seen_notice_seq[key] = max_seq
 

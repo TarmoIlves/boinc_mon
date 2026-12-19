@@ -295,6 +295,112 @@ class DiskUsageDialog(Gtk.Window):
         self.content.append(proj_card)
         return False
 
+
+class NoticesDialog(Gtk.Window):
+    def __init__(self, parent, active_host, data_dir, on_read=None):
+        title = f"Project Notices — {active_host.get('name', 'Host')}"
+        super().__init__(title=title, transient_for=parent, modal=True)
+        self.set_default_size(660, 520)
+        self.set_titlebar(Gtk.HeaderBar())
+        self.active_host = active_host
+        self.data_dir = data_dir
+        self.on_read = on_read
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(16)
+        self.set_child(root)
+
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.content.set_margin_end(6)
+        scroll.set_child(self.content)
+        root.append(scroll)
+
+        btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        self.btn_refresh = Gtk.Button(label="↻ Refresh")
+        self.btn_refresh.connect("clicked", lambda *_: self._load_async())
+        btn_close = Gtk.Button(label="Close")
+        btn_close.connect("clicked", lambda *_: self.close())
+        btn_bar.append(self.btn_refresh)
+        btn_bar.append(btn_close)
+        root.append(btn_bar)
+
+        self._load_async()
+
+    def _load_async(self):
+        self.btn_refresh.set_sensitive(False)
+        clear_box(self.content)
+        self.content.append(Gtk.Label(label="Fetching project notices...", xalign=0))
+        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+
+        def worker():
+            notices, err = boinc_rpc.get_notices(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+            GLib.idle_add(self._render, notices, err)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _render(self, notices, err):
+        self.btn_refresh.set_sensitive(True)
+        clear_box(self.content)
+        if err or notices is None:
+            lbl = Gtk.Label(label=f"Error fetching notices: {err or 'Unknown error'}", xalign=0, wrap=True)
+            lbl.add_css_class("status-err")
+            self.content.append(lbl)
+            return False
+
+        boinc_rpc.mark_notices_read(self.active_host.get("host"), notices)
+        if self.on_read is not None:
+            self.on_read()
+
+        if not notices:
+            self.content.append(Gtk.Label(label="No project or client notices available.", xalign=0))
+            return False
+
+        for n in notices:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.add_css_class("card-box")
+
+            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            p_hex = get_project_hex(n["project"])
+            safe_p = GLib.markup_escape_text(n["project"])
+            lbl_proj = Gtk.Label(xalign=0)
+            lbl_proj.set_markup(f'<span foreground="{p_hex}" weight="bold">{safe_p}</span>')
+            hdr.append(lbl_proj)
+
+            if n.get("category"):
+                lbl_cat = Gtk.Label(label=f"[{n['category']}]", xalign=0)
+                lbl_cat.add_css_class("muted")
+                hdr.append(lbl_cat)
+
+            lbl_time = Gtk.Label(label=n["time_str"], xalign=1, hexpand=True)
+            lbl_time.add_css_class("muted")
+            hdr.append(lbl_time)
+            card.append(hdr)
+
+            if n["title"] and n["title"] != n["project"]:
+                lbl_t = Gtk.Label(label=n["title"], xalign=0, wrap=True, selectable=True)
+                lbl_t.add_css_class("accent")
+                card.append(lbl_t)
+
+            if n["body"]:
+                lbl_b = Gtk.Label(label=n["body"], xalign=0, wrap=True, selectable=True)
+                card.append(lbl_b)
+
+            if n.get("link"):
+                link_btn = Gtk.LinkButton(uri=n["link"], label=n["link"], halign=Gtk.Align.START)
+                card.append(link_btn)
+
+            self.content.append(card)
+        return False
+
 class ProjectPropertiesDialog(Gtk.Window):
     def __init__(self, parent, proj):
         super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=500)

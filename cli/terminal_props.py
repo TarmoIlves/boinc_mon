@@ -160,6 +160,43 @@ def show_disk_usage(active_host, data_dir, projects=None):
             return ""
 
 
+def show_notices(active_host, data_dir):
+    host_label = active_host.get("name") or active_host.get("host") or "Localhost"
+    h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
+
+    while True:
+        notices, err = boinc_rpc.get_notices(cwd=data_dir, host=h_addr, passwd=h_pass)
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}✉ PROJECT NOTICES — {host_label}{RESET}\n")
+        if err or notices is None:
+            print(f"  {RED}Error fetching notices: {err or 'Unknown error'}{RESET}")
+            input(f"\n{CYAN}Press Enter to return...{RESET}")
+            return ""
+
+        boinc_rpc.mark_notices_read(h_addr, notices)
+        if not notices:
+            print(f"  {GRAY}No project or client notices available.{RESET}")
+        else:
+            for n in notices[:15]:
+                p_col = get_app_color(n["project"])
+                cat = f" {GRAY}[{n['category']}]{RESET}" if n.get("category") else ""
+                print(f"  {BOLD}{p_col}{n['project']}{RESET}{cat}  {GRAY}{n['time_str']}{RESET}")
+                if n["title"] and n["title"] != n["project"]:
+                    print(f"    {BOLD}{WHITE}{n['title']}{RESET}")
+                if n["body"]:
+                    for line in n["body"].splitlines():
+                        print(f"    {WHITE}{line}{RESET}")
+                if n.get("link"):
+                    print(f"    {CYAN}{n['link']}{RESET}")
+                print(f"  {GRAY}{'─' * 68}{RESET}")
+            if len(notices) > 15:
+                print(f"  {GRAY}(Showing latest 15 of {len(notices)} notices){RESET}")
+
+        choice = input(f"\n{WHITE}Press {GREEN}[r]{WHITE} to refresh, or {CYAN}[Enter]{WHITE} to return: {RESET}").strip().lower()
+        if choice != "r":
+            return ""
+
+
 def _style_help_key(key_txt):
     styles = {
         "[ERR]": f"{BOLD}{RED}",
