@@ -79,25 +79,44 @@ def retry_transfer(project_url, filename, cwd=None, host=None, passwd=None):
     return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
 
 
+SNOOZE_DURATION_SEC = 3600
+
+
 def set_run_mode(mode, duration_sec=0, cwd=None, host=None, passwd=None):
-    if mode not in ("always", "auto", "never"):
+    if mode not in ("always", "auto", "never", "restore"):
         return False, f"Invalid run mode: {mode}"
     payload = f"<set_run_mode>\n<{mode}/>\n<duration>{float(duration_sec)}</duration>\n</set_run_mode>"
     return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
 
 
 def set_gpu_mode(mode, duration_sec=0, cwd=None, host=None, passwd=None):
-    if mode not in ("always", "auto", "never"):
+    if mode not in ("always", "auto", "never", "restore"):
         return False, f"Invalid GPU mode: {mode}"
     payload = f"<set_gpu_mode>\n<{mode}/>\n<duration>{float(duration_sec)}</duration>\n</set_gpu_mode>"
     return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
 
 
 def set_network_mode(mode, duration_sec=0, cwd=None, host=None, passwd=None):
-    if mode not in ("always", "auto", "never"):
+    if mode not in ("always", "auto", "never", "restore"):
         return False, f"Invalid network mode: {mode}"
     payload = f"<set_network_mode>\n<{mode}/>\n<duration>{float(duration_sec)}</duration>\n</set_network_mode>"
     return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
+
+
+def snooze_cpu(duration_sec=SNOOZE_DURATION_SEC, cwd=None, host=None, passwd=None):
+    return set_run_mode("never", duration_sec=duration_sec, cwd=cwd, host=host, passwd=passwd)
+
+
+def snooze_gpu(duration_sec=SNOOZE_DURATION_SEC, cwd=None, host=None, passwd=None):
+    return set_gpu_mode("never", duration_sec=duration_sec, cwd=cwd, host=host, passwd=passwd)
+
+
+def cancel_snooze_cpu(cwd=None, host=None, passwd=None):
+    return set_run_mode("restore", duration_sec=0, cwd=cwd, host=host, passwd=passwd)
+
+
+def cancel_snooze_gpu(cwd=None, host=None, passwd=None):
+    return set_gpu_mode("restore", duration_sec=0, cwd=cwd, host=host, passwd=passwd)
 
 
 def network_available(cwd=None, host=None, passwd=None):

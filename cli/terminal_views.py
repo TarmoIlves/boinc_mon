@@ -5,6 +5,7 @@ from core.boinc_rpc import (
     filter_and_sort_tasks,
     filter_messages,
     fmt_credit,
+    fmt_snooze,
     resolve_message_severity,
     severity_badge,
     task_alert_summary,
@@ -127,8 +128,10 @@ def format_hardware_lines(hw, active_host):
         lines.append(f"{gpu_tag}{g_col1}{SEP}{g_col2}{SEP}{g_col3}{SEP}{g_col4}")
 
     return lines
-def _format_mode_badge(label, mode):
+def _format_mode_badge(label, mode, delay_sec=0.0):
     m = (mode or "auto").lower()
+    if m == "never" and (delay_sec or 0.0) > 0:
+        return f"{GRAY}[{WHITE}{label}:{RESET} {BOLD}{YELLOW}Zzz {fmt_snooze(delay_sec)}{RESET}{GRAY}]{RESET}"
     col = GREEN if m == "always" else (RED if m == "never" else CYAN)
     return f"{GRAY}[{WHITE}{label}:{RESET} {BOLD}{col}{m.title()}{RESET}{GRAY}]{RESET}"
 
@@ -188,9 +191,9 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         stats += f"  {BOLD}{CYAN}[{status_notice}]{RESET}"
     left_header = f"{title}  {stats}"
 
-    cpu_badge = _format_mode_badge("CPU", cc_status.get("cpu_mode"))
-    gpu_badge = _format_mode_badge("GPU", cc_status.get("gpu_mode"))
-    net_badge = _format_mode_badge("Net", cc_status.get("network_mode"))
+    cpu_badge = _format_mode_badge("CPU", cc_status.get("cpu_mode"), cc_status.get("cpu_delay", 0.0))
+    gpu_badge = _format_mode_badge("GPU", cc_status.get("gpu_mode"), cc_status.get("gpu_delay", 0.0))
+    net_badge = _format_mode_badge("Net", cc_status.get("network_mode"), cc_status.get("net_delay", 0.0))
     modes_str = f"{cpu_badge} {gpu_badge} {net_badge}  " if all_tasks is not None else ""
 
     host_label = active_host["name"]
@@ -201,7 +204,13 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     rows.append("")
     if all_tasks is not None:
-        help_line = "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc/x/Ent Task │ / Filt │ o/O Sort │ c/g/n Mode │ a/d/P Proj │ p Prefs │ b Bench │ R Cfg │ f Fleet │ m Log │ s SSH │ t Theme │ 1-4 Tab │ U Upd │ q Quit"
+        tab_hints = {
+            0: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Pause │ x Abort │ Ent Info │ q Quit",
+            1: "? Help │ / Filter │ o/O Sort │ Spc Pause │ x Abort │ Ent Info │ q Quit",
+            2: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Retry │ 1-4 Tab │ q Quit",
+            3: "? Help │ ↑/↓ Host │ Ent Open │ f Bulk Actions │ 1-4 Tab │ q Quit",
+        }
+        help_line = tab_hints.get(active_tab, tab_hints[0])
         hitboxes.append((3, 3, 3, 8, "HELP"))
         rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
     rows.append(None)

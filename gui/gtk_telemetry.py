@@ -135,7 +135,7 @@ class EventLogPanel(Gtk.Box):
         self.append(hdr)
 
         self.scroll = Gtk.ScrolledWindow(vexpand=True)
-        self.scroll.set_min_content_height(115)  # ~6 lines minimum default
+        self.scroll.set_min_content_height(180)  # ~10 lines of 12px monospace
 
         self.view = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.view.add_css_class("log-view")

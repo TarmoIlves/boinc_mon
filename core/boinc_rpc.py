@@ -335,6 +335,14 @@ def fmt_seconds(sec_val):
     except (ValueError, TypeError):
         return "0:00:00"
 
+
+def fmt_snooze(sec_val):
+    total = max(0, int(to_float(sec_val, 0.0)))
+    if total >= 3600:
+        return str(timedelta(seconds=total))
+    mins, secs = divmod(total, 60)
+    return f"{mins:02d}:{secs:02d}"
+
 def fmt_credit(val_val):
     try:
         return f"{float(val_val):,.1f}"
@@ -659,20 +667,42 @@ def get_messages(cwd=None, host=None, passwd=None, limit=6):
     return _msg_cache[key]
 
 def get_cc_status(cwd=None, host=None, passwd=None):
+    default_status = {
+        "cpu_mode": "auto",
+        "gpu_mode": "auto",
+        "network_mode": "auto",
+        "cpu_delay": 0.0,
+        "gpu_delay": 0.0,
+        "net_delay": 0.0,
+        "cpu_snoozed": False,
+        "gpu_snoozed": False,
+    }
     try:
         reply = _call_rpc(host, passwd, cwd, "<get_cc_status/>")
         root = _extract_xml_section(reply, "cc_status")
     except Exception:
-        return {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
+        return default_status
 
     def mode(tag_name):
         raw = (root.findtext(tag_name) or "").strip().lower()
         return _RUN_MODE_MAP.get(raw, "auto")
 
+    cpu_mode = mode("task_mode")
+    gpu_mode = mode("gpu_mode")
+    net_mode = mode("network_mode")
+    cpu_delay = max(0.0, to_float(root.findtext("task_mode_delay"), 0.0))
+    gpu_delay = max(0.0, to_float(root.findtext("gpu_mode_delay"), 0.0))
+    net_delay = max(0.0, to_float(root.findtext("network_mode_delay"), 0.0))
+
     return {
-        "cpu_mode": mode("task_mode"),
-        "gpu_mode": mode("gpu_mode"),
-        "network_mode": mode("network_mode"),
+        "cpu_mode": cpu_mode,
+        "gpu_mode": gpu_mode,
+        "network_mode": net_mode,
+        "cpu_delay": cpu_delay,
+        "gpu_delay": gpu_delay,
+        "net_delay": net_delay,
+        "cpu_snoozed": cpu_mode == "never" and cpu_delay > 0.0,
+        "gpu_snoozed": gpu_mode == "never" and gpu_delay > 0.0,
     }
 
 def get_host_info(cwd=None, host=None, passwd=None):

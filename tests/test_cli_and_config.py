@@ -335,6 +335,40 @@ class TestCliAndConfig(unittest.TestCase):
         r_min, c_min, c_max = actions["HELP"]
         self.assertEqual(terminal_theme.ANSI_RE.sub("", lines[r_min - 1])[c_min - 1 : c_max], "? Help")
 
+    def test_tui_snooze_badge_rendering(self):
+        rendered = terminal_views.build_dashboard(
+            all_tasks=[], projects=[], transfers=[], messages=[], hw=None,
+            cc_status={
+                "cpu_mode": "never", "cpu_delay": 3542.0, "cpu_snoozed": True,
+                "gpu_mode": "never", "gpu_delay": 0.0, "gpu_snoozed": False,
+                "network_mode": "auto", "net_delay": 0.0,
+            },
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=0, cfg={"refresh_seconds": 2}, error=None,
+        )
+        plain = terminal_theme.ANSI_RE.sub("", rendered)
+        self.assertIn("[CPU: Zzz 59:02]", plain)
+        self.assertIn("[GPU: Never]", plain)
+
+    def test_tui_context_aware_help_lines_fit_min_width(self):
+        expected_tokens = {
+            0: "Spc Pause",
+            1: "/ Filter",
+            2: "Spc Retry",
+            3: "f Bulk Actions",
+        }
+        for tab_idx, token in expected_tokens.items():
+            rendered = terminal_views.build_dashboard(
+                all_tasks=[], projects=[], transfers=[], messages=[], hw=None,
+                cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+                active_tab=tab_idx, cfg={"refresh_seconds": 2}, error=None,
+            )
+            help_plain = terminal_theme.ANSI_RE.sub("", rendered.splitlines()[2]).strip("│ ").strip()
+            self.assertTrue(help_plain.startswith("? Help"))
+            self.assertIn(token, help_plain)
+            self.assertLessEqual(len(help_plain), terminal_box.MIN_BOX_WIDTH)
+
 
 if __name__ == "__main__":
     unittest.main()

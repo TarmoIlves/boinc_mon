@@ -38,6 +38,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._prompted_ssh_hosts = set()
         self._last_all_tasks = []
         self._last_running_tasks = []
+        self._last_cc_status = {}
         self._all_task_filter = "all"
         self._task_sort = {
             "running": ("default", False),
@@ -80,17 +81,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.dd_net_mode = Gtk.DropDown.new_from_strings(["Net: Auto", "Net: Always", "Net: Never"])
         self.dd_net_mode.connect("notify::selected", self._on_net_mode_changed)
 
-        btn_net = Gtk.Button(label="↻")
-        btn_net.set_tooltip_text("Retry Network Communications Now")
-        btn_net.connect("clicked", lambda b: self._run_action(boinc_actions.network_available, btn=b))
+        self.btn_snooze_cpu = Gtk.Button(label="💤", visible=False)
+        self.btn_snooze_cpu.add_css_class("status-warn")
+        self.btn_snooze_cpu.set_tooltip_text("CPU Snoozed — click to cancel & resume")
+        self.btn_snooze_cpu.connect("clicked", self._on_snooze_cpu)
 
-        btn_bench = Gtk.Button(label="⏱")
-        btn_bench.set_tooltip_text("Run CPU Benchmarks")
-        btn_bench.connect("clicked", lambda b: self._run_action(boinc_actions.run_benchmarks, btn=b))
-
-        btn_cc_cfg = Gtk.Button(label="📄 Cfg")
-        btn_cc_cfg.set_tooltip_text("Edit & Reload cc_config.xml")
-        btn_cc_cfg.connect("clicked", self._open_cc_config)
+        self.btn_snooze_gpu = Gtk.Button(label="💤G", visible=False)
+        self.btn_snooze_gpu.add_css_class("status-warn")
+        self.btn_snooze_gpu.set_tooltip_text("GPU Snoozed — click to cancel & resume")
+        self.btn_snooze_gpu.connect("clicked", self._on_snooze_gpu)
 
         self.btn_prev = Gtk.Button(label="◀")
         self.btn_prev.connect("clicked", lambda *_: self._switch_host(-1))
@@ -101,23 +100,47 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.btn_next = Gtk.Button(label="▶")
         self.btn_next.connect("clicked", lambda *_: self._switch_host(1))
 
-        btn_host_info = Gtk.Button(label="ℹ Host")
-        btn_host_info.set_tooltip_text("Host Specs & BOINC Benchmarks")
-        btn_host_info.connect("clicked", self._open_host_info)
+        self._menu_popover = Gtk.Popover()
+        menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        menu_box.set_size_request(220, -1)
+        self._menu_popover.set_child(menu_box)
 
-        btn_comp_prefs = Gtk.Button(label="⚡ Prefs")
-        btn_comp_prefs.set_tooltip_text("Computing Preferences (CPU / RAM / Disk / Network)")
-        btn_comp_prefs.connect("clicked", self._open_computing_prefs)
+        def add_menu_btn(label, cb):
+            b = Gtk.Button(label=label)
+            b.add_css_class("menu-item-btn")
+            child = b.get_child()
+            if isinstance(child, Gtk.Label):
+                child.set_xalign(0)
+            b.connect("clicked", lambda w: (self._menu_popover.popdown(), cb(w)))
+            menu_box.append(b)
+            return b
 
-        btn_help = Gtk.Button(label="?")
-        btn_help.set_tooltip_text("Help & Shortcuts (? / F1)")
-        btn_help.connect("clicked", self._open_help)
+        self._mi_snooze_cpu = add_menu_btn("💤 Snooze CPU (1h)", self._on_snooze_cpu)
+        self._mi_snooze_gpu = add_menu_btn("💤 Snooze GPU (1h)", self._on_snooze_gpu)
+        add_menu_btn("↻ Retry Network Now", lambda b: self._run_action(boinc_actions.network_available))
+        menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        add_menu_btn("⚡ Computing Preferences", self._open_computing_prefs)
+        add_menu_btn("📄 Edit cc_config.xml", self._open_cc_config)
+        add_menu_btn("ℹ Host Info & Specs", self._open_host_info)
+        add_menu_btn("⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
+        menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        add_menu_btn("⚙ App Preferences", self._open_settings)
+        add_menu_btn("? Help & Shortcuts (? / F1)", self._open_help)
 
-        btn_settings = Gtk.Button(label="⚙")
-        btn_settings.set_tooltip_text("App Preferences")
-        btn_settings.connect("clicked", self._open_settings)
+        btn_menu = Gtk.MenuButton(label="☰", popover=self._menu_popover)
+        btn_menu.set_tooltip_text("Actions, Tools, Settings & Help")
 
-        for w in (self.dd_cpu_mode, self.dd_gpu_mode, self.dd_net_mode, btn_net, btn_bench, btn_cc_cfg, btn_host_info, btn_comp_prefs, self.btn_prev, self.lbl_host, self.btn_next, btn_help, btn_settings):
+        for w in (
+            self.dd_cpu_mode,
+            self.dd_gpu_mode,
+            self.dd_net_mode,
+            self.btn_snooze_cpu,
+            self.btn_snooze_gpu,
+            self.btn_prev,
+            self.lbl_host,
+            self.btn_next,
+            btn_menu,
+        ):
             right_box.append(w)
         header.pack_end(right_box)
 
@@ -177,13 +200,23 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.stack.add_titled(self.fleet_panel, "fleet", "Fleet Overview")
 
         tasks_card.append(self.stack)
-        main_box.append(tasks_card)
+
+        top_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, vexpand=True)
+        top_pane.append(tasks_card)
 
         self.telemetry_panel = TelemetryPanel(on_ssh_unlock=self._prompt_ssh_secret)
-        main_box.append(self.telemetry_panel)
+        top_pane.append(self.telemetry_panel)
 
         self.log_panel = EventLogPanel()
-        main_box.append(self.log_panel)
+
+        self.main_paned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
+        self.main_paned.set_start_child(top_pane)
+        self.main_paned.set_resize_start_child(True)
+        self.main_paned.set_shrink_start_child(False)
+        self.main_paned.set_end_child(self.log_panel)
+        self.main_paned.set_resize_end_child(False)
+        self.main_paned.set_shrink_end_child(False)
+        main_box.append(self.main_paned)
 
         sys_info.get_cpu_usage()
         self._poll_async()
@@ -392,6 +425,18 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             modes = ["auto", "always", "never"]
             self._run_action(boinc_actions.set_network_mode, modes[self.dd_net_mode.get_selected()])
 
+    def _on_snooze_cpu(self, btn):
+        if self._last_cc_status.get("cpu_snoozed"):
+            self._run_action(boinc_actions.cancel_snooze_cpu, btn=btn)
+        else:
+            self._run_action(boinc_actions.snooze_cpu, btn=btn)
+
+    def _on_snooze_gpu(self, btn):
+        if self._last_cc_status.get("gpu_snoozed"):
+            self._run_action(boinc_actions.cancel_snooze_gpu, btn=btn)
+        else:
+            self._run_action(boinc_actions.snooze_gpu, btn=btn)
+
     def _on_project_action(self, proj, action, btn=None):
         self._run_action(boinc_actions.project_action, proj["url"], action, btn=btn)
 
@@ -514,12 +559,33 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             stats_parts.append(f'<span foreground="{d_col}" weight="bold">! {due_cnt} Due</span>')
         self.lbl_stats.set_markup("   ".join(stats_parts))
 
+        self._last_cc_status = dict(cc_status)
         mode_order = ["auto", "always", "never"]
         self._syncing_modes = True
         self.dd_cpu_mode.set_selected(mode_order.index(cc_status["cpu_mode"]))
         self.dd_gpu_mode.set_selected(mode_order.index(cc_status["gpu_mode"]))
         self.dd_net_mode.set_selected(mode_order.index(cc_status.get("network_mode", "auto")))
         self._syncing_modes = False
+
+        if cc_status.get("cpu_snoozed"):
+            rem_c = boinc_rpc.fmt_snooze(cc_status.get("cpu_delay", 0.0))
+            self.btn_snooze_cpu.set_label(f"💤 {rem_c}")
+            self.btn_snooze_cpu.set_tooltip_text(f"CPU Snoozed ({rem_c} left) — click to cancel & resume")
+            self.btn_snooze_cpu.set_visible(True)
+            self._mi_snooze_cpu.set_label(f"▶ Cancel CPU Snooze ({rem_c})")
+        else:
+            self.btn_snooze_cpu.set_visible(False)
+            self._mi_snooze_cpu.set_label("💤 Snooze CPU (1h)")
+
+        if cc_status.get("gpu_snoozed"):
+            rem_g = boinc_rpc.fmt_snooze(cc_status.get("gpu_delay", 0.0))
+            self.btn_snooze_gpu.set_label(f"💤G {rem_g}")
+            self.btn_snooze_gpu.set_tooltip_text(f"GPU Snoozed ({rem_g} left) — click to cancel & resume")
+            self.btn_snooze_gpu.set_visible(True)
+            self._mi_snooze_gpu.set_label(f"▶ Cancel GPU Snooze ({rem_g})")
+        else:
+            self.btn_snooze_gpu.set_visible(False)
+            self._mi_snooze_gpu.set_label("💤 Snooze GPU (1h)")
 
         self.projects_panel.update(projects)
 

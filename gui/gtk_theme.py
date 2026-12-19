@@ -163,6 +163,27 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
         color: {accent_hex};
         font-weight: bold;
     }}
+    button.menu-item-btn {{
+        background-color: transparent;
+        background-image: none;
+        border: none;
+        border-radius: 4px;
+        padding: 6px 10px;
+        min-height: 26px;
+        color: #f0f4f8;
+    }}
+    button.menu-item-btn:hover {{
+        background-color: alpha({accent_hex}, 0.22);
+        color: {accent_hex};
+    }}
+    paned > separator {{
+        min-height: 8px;
+        background-color: transparent;
+        background-image: none;
+    }}
+    paned > separator:hover {{
+        background-color: alpha({accent_hex}, 0.35);
+    }}
     progressbar trough {{
         min-height: 10px;
         border-radius: 5px;

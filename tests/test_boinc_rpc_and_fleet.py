@@ -193,9 +193,33 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual(t_done["cpu_sec"], 300.0)
         self.assertEqual(wu_map["task_alpha"], "Alpha Solver")
         self.assertEqual(ver_map[("https://proj.example/", "101")], "Alpha Solver")
-        self.assertEqual(status, {"cpu_mode": "always", "gpu_mode": "auto", "network_mode": "never"})
+        self.assertEqual(status["cpu_mode"], "always")
+        self.assertEqual(status["gpu_mode"], "auto")
+        self.assertEqual(status["network_mode"], "never")
+        self.assertFalse(status["cpu_snoozed"])
+        self.assertFalse(status["gpu_snoozed"])
         # get_all_tasks uses a single <get_state/> RPC (no separate call)
         self.assertEqual(mock_rpc.call_count, 3)
+
+    def test_get_cc_status_snooze_countdown(self):
+        cc_xml = """<boinc_gui_rpc_reply>
+<cc_status>
+  <task_mode>3</task_mode>
+  <task_mode_delay>3542.5</task_mode_delay>
+  <gpu_mode>3</gpu_mode>
+  <gpu_mode_delay>120.0</gpu_mode_delay>
+  <network_mode>2</network_mode>
+  <network_mode_delay>0.0</network_mode_delay>
+</cc_status>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", return_value=cc_xml):
+            st = boinc_rpc.get_cc_status(host="h1")
+
+        self.assertTrue(st["cpu_snoozed"])
+        self.assertTrue(st["gpu_snoozed"])
+        self.assertAlmostEqual(st["cpu_delay"], 3542.5)
+        self.assertEqual(boinc_rpc.fmt_snooze(st["cpu_delay"]), "59:02")
+        self.assertEqual(boinc_rpc.fmt_snooze(3600), "1:00:00")
 
     def test_get_file_transfers_xml_parsing(self):
         future_retry = time.time() + 65

@@ -56,6 +56,18 @@ class TestBoincActions(unittest.TestCase):
             self.assertIn("<project_attach>", a_payload)
             self.assertIn("<authenticator>key123</authenticator>", a_payload)
 
+            self.assertTrue(boinc_actions.snooze_cpu(host="h1")[0])
+            self.assertIn("<set_run_mode>\n<never/>\n<duration>3600.0</duration>", mock_rpc.call_args[0][2])
+
+            self.assertTrue(boinc_actions.snooze_gpu(1800, host="h1")[0])
+            self.assertIn("<set_gpu_mode>\n<never/>\n<duration>1800.0</duration>", mock_rpc.call_args[0][2])
+
+            self.assertTrue(boinc_actions.cancel_snooze_cpu(host="h1")[0])
+            self.assertIn("<set_run_mode>\n<restore/>\n<duration>0.0</duration>", mock_rpc.call_args[0][2])
+
+            self.assertTrue(boinc_actions.cancel_snooze_gpu(host="h1")[0])
+            self.assertIn("<set_gpu_mode>\n<restore/>\n<duration>0.0</duration>", mock_rpc.call_args[0][2])
+
     def test_validation_and_error_handling(self):
         self.assertFalse(boinc_actions.project_action("https://p.example/", "bogus")[0])
         self.assertFalse(boinc_actions.task_action("https://p.example/", "t1", "bogus")[0])

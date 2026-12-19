@@ -399,6 +399,20 @@ def main():
                 nxt = _next_mode(cc_status.get("network_mode"))
                 ok, msg = boinc_actions.set_network_mode(nxt, cwd=data_dir, host=h_addr, passwd=h_pass)
                 notice = f"Net: {nxt.title()}" if ok else f"Err: {msg}"
+            elif action == "SNOOZE_CPU" and not err:
+                if cc_status.get("cpu_snoozed"):
+                    ok, msg = boinc_actions.cancel_snooze_cpu(cwd=data_dir, host=h_addr, passwd=h_pass)
+                    notice = "CPU Snooze cancelled" if ok else f"Err: {msg}"
+                else:
+                    ok, msg = boinc_actions.snooze_cpu(cwd=data_dir, host=h_addr, passwd=h_pass)
+                    notice = "CPU Snoozed (1h)" if ok else f"Err: {msg}"
+            elif action == "SNOOZE_GPU" and not err:
+                if cc_status.get("gpu_snoozed"):
+                    ok, msg = boinc_actions.cancel_snooze_gpu(cwd=data_dir, host=h_addr, passwd=h_pass)
+                    notice = "GPU Snooze cancelled" if ok else f"Err: {msg}"
+                else:
+                    ok, msg = boinc_actions.snooze_gpu(cwd=data_dir, host=h_addr, passwd=h_pass)
+                    notice = "GPU Snoozed (1h)" if ok else f"Err: {msg}"
             elif action == "RUN_BENCH" and not err:
                 ok, msg = boinc_actions.run_benchmarks(cwd=data_dir, host=h_addr, passwd=h_pass)
                 notice = "Running CPU benchmarks..." if ok else f"Err: {msg}"

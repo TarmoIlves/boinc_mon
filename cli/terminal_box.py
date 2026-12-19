@@ -157,6 +157,10 @@ def read_input(timeout):
         return "TOGGLE_TASK_SORT_DIR"
     if data in (b"?", b"\x1bOP", b"\x1b[[A"):
         return "HELP"
+    if data == b"z":
+        return "SNOOZE_CPU"
+    if data == b"Z":
+        return "SNOOZE_GPU"
     if data in (b"c", b"C"):
         return "CYCLE_CPU"
     if data in (b"g", b"G"):
