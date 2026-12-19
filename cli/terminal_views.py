@@ -7,6 +7,8 @@ from core.boinc_rpc import (
     fmt_credit,
     resolve_message_severity,
     severity_badge,
+    task_alert_summary,
+    task_deadline_alert,
 )
 from cli.terminal_box import (
     compute_scroll_window,
@@ -159,16 +161,28 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
     queued_count = len([t for t in (all_tasks or []) if t["state_key"] == "queued"])
+    alerts = task_alert_summary(all_tasks) if all_tasks is not None else {"error": 0, "deadline_crit": 0, "deadline_warn": 0}
 
     rows = []
     hitboxes = []
 
     title = f"{BOLD}{accent}{ICON_TITLE} BOINC MONITOR{RESET}"
-    stats = (
-        f"{GREEN}{ICON_RUNNING} {len(running_tasks)} Running{RESET}  "
-        f"{YELLOW}{ICON_QUEUED} {queued_count} Queued{RESET}  "
-        f"{GRAY}({refresh_sec}s){RESET}"
-    ) if all_tasks is not None else f"{GRAY}(◀/▶ Host | q Quit){RESET}"
+    if all_tasks is not None:
+        alert_parts = []
+        if alerts["error"] > 0:
+            alert_parts.append(f"{BOLD}{RED}✕ {alerts['error']} Err{RESET}")
+        due_cnt = alerts["deadline_crit"] + alerts["deadline_warn"]
+        if due_cnt > 0:
+            d_col = RED if alerts["deadline_crit"] > 0 else YELLOW
+            alert_parts.append(f"{BOLD}{d_col}! {due_cnt} Due{RESET}")
+        alert_str = ("  " + "  ".join(alert_parts)) if alert_parts else ""
+        stats = (
+            f"{GREEN}{ICON_RUNNING} {len(running_tasks)} Running{RESET}  "
+            f"{YELLOW}{ICON_QUEUED} {queued_count} Queued{RESET}{alert_str}  "
+            f"{GRAY}({refresh_sec}s){RESET}"
+        )
+    else:
+        stats = f"{GRAY}(◀/▶ Host | q Quit){RESET}"
 
     if status_notice:
         stats += f"  {BOLD}{CYAN}[{status_notice}]{RESET}"
@@ -298,9 +312,12 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         bar = make_progress_bar(t["fraction"])
                         r_num = len(rows) + 2
                         hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+                        dl_alert = task_deadline_alert(t)
+                        rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
+                        rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
                         rows.append(
                             f"{sel}{app_col} {name_col} {bar} "
-                            f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {CYAN}{t['remaining']:>11}{RESET}"
+                            f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}"
                         )
                     if len(shown) > win_sz:
                         info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"
@@ -332,9 +349,12 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         bar = make_progress_bar(t["fraction"])
                         r_num = len(rows) + 2
                         hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+                        dl_alert = task_deadline_alert(t)
+                        rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
+                        rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
                         rows.append(
                             f"{sel}{app_col} {name_col} {st_col}{t['state_label']:<16}{RESET} "
-                            f"{bar} {CYAN}{t['remaining']:>11}{RESET}"
+                            f"{bar} {rem_col}{rem_txt:>11}{RESET}"
                         )
                     if len(shown) > win_sz:
                         info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"
@@ -369,13 +389,24 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 online_cnt = sum(1 for r in fleet_rows if r["online"])
                 tot_run = sum(r["running"] for r in fleet_rows)
                 tot_que = sum(r["queued"] for r in fleet_rows)
+                tot_err = sum(r.get("errors", 0) for r in fleet_rows if r["online"])
+                tot_due = sum(r.get("deadline_alerts", 0) for r in fleet_rows if r["online"])
+                tot_hot = sum(1 for r in fleet_rows if r["online"] and r.get("max_temp") is not None and r["max_temp"] >= 85)
                 tot_rac = sum(r["rac"] for r in fleet_rows)
                 watts_list = [r["gpu_watts"] for r in fleet_rows if r["gpu_watts"] is not None]
                 pwr_tot = f"  │  {CYAN}GPU: {sum(watts_list):.1f}W{RESET}" if watts_list else ""
+                f_alerts = []
+                if tot_err:
+                    f_alerts.append(f"{tot_err} Err")
+                if tot_due:
+                    f_alerts.append(f"{tot_due} Due")
+                if tot_hot:
+                    f_alerts.append(f"{tot_hot} Hot")
+                f_alert_str = f"  │  {BOLD}{RED if tot_err else YELLOW}! {', '.join(f_alerts)}{RESET}" if f_alerts else ""
                 rows.append(
                     f"{BOLD}{accent}FLEET ({online_cnt}/{len(fleet_rows)} Online):{RESET}  "
                     f"{GREEN}{ICON_RUNNING} {tot_run} Run{RESET}  {YELLOW}{ICON_QUEUED} {tot_que} Que{RESET}  "
-                    f"{WHITE}RAC: {BOLD}{YELLOW}{fmt_credit(tot_rac)}{RESET}{pwr_tot}  "
+                    f"{WHITE}RAC: {BOLD}{YELLOW}{fmt_credit(tot_rac)}{RESET}{pwr_tot}{f_alert_str}  "
                     f"{GRAY}(Enter: open host){RESET}"
                 )
                 act_row_num = len(rows) + 2
@@ -406,7 +437,14 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     r_num = len(rows) + 2
                     hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
                     if fr["online"]:
-                        st_col = f"{GREEN}{'● Online':<10}{RESET}"
+                        has_err = fr.get("errors", 0) > 0
+                        has_warn = fr.get("deadline_alerts", 0) > 0 or (fr.get("max_temp") is not None and fr["max_temp"] >= 85)
+                        if has_err:
+                            st_col = f"{BOLD}{RED}{'● Online!':<10}{RESET}"
+                        elif has_warn:
+                            st_col = f"{BOLD}{YELLOW}{'● Online!':<10}{RESET}"
+                        else:
+                            st_col = f"{GREEN}{'● Online':<10}{RESET}"
                         rq_txt = f"{fr['running']}/{fr['queued']}"
                         rq_col = f"{WHITE}{rq_txt:>9}{RESET}"
                         def _m_tag(m):

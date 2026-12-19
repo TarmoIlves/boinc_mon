@@ -79,6 +79,45 @@ _STATE_SORT_RANK = {
     "queued": 4,
 }
 
+DEADLINE_WARN_SEC = 12 * 3600
+DEADLINE_CRIT_SEC = 3 * 3600
+
+
+def task_deadline_alert(task, now=None):
+    """Return 'critical' (<=3h/overdue), 'warn' (<=12h), or None for a task's deadline."""
+    if not task or task.get("state_key") in ("ready_to_report", "error"):
+        return None
+    dl = to_float(task.get("deadline_ts"), 0.0)
+    if dl <= 0:
+        return None
+    left = dl - (time.time() if now is None else now)
+    if left <= DEADLINE_CRIT_SEC:
+        return "critical"
+    if left <= DEADLINE_WARN_SEC:
+        return "warn"
+    return None
+
+
+def task_alert_summary(tasks, now=None):
+    """Count error tasks and approaching deadlines across a task list."""
+    ts = time.time() if now is None else now
+    err_cnt = 0
+    crit_cnt = 0
+    warn_cnt = 0
+    for t in (tasks or []):
+        if t.get("state_key") == "error":
+            err_cnt += 1
+        alert = task_deadline_alert(t, now=ts)
+        if alert == "critical":
+            crit_cnt += 1
+        elif alert == "warn":
+            warn_cnt += 1
+    return {
+        "error": err_cnt,
+        "deadline_crit": crit_cnt,
+        "deadline_warn": warn_cnt,
+    }
+
 
 def next_task_sort(cur_key, cur_desc, clicked_key):
     """Toggle sort direction when clicking the active column, else select column default."""

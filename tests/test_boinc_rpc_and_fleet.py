@@ -338,6 +338,27 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "app", False)], ["t2", "t4", "t1", "t3"])
         self.assertEqual([t["name"] for t in boinc_rpc.filter_and_sort_tasks(tasks, "all", "deadline", False)], ["t4", "t2", "t1", "t3"])
 
+    def test_task_deadline_alert_and_summary(self):
+        now = 1_000_000.0
+        tasks = [
+            {"state_key": "running", "deadline_ts": now + 3600},       # critical (1h)
+            {"state_key": "queued", "deadline_ts": now - 60},          # critical (overdue)
+            {"state_key": "queued", "deadline_ts": now + 6 * 3600},    # warn (6h)
+            {"state_key": "queued", "deadline_ts": now + 48 * 3600},   # ok
+            {"state_key": "ready_to_report", "deadline_ts": now - 10}, # ignored (done)
+            {"state_key": "error", "deadline_ts": now - 10},           # error only
+        ]
+        self.assertEqual(boinc_rpc.task_deadline_alert(tasks[0], now=now), "critical")
+        self.assertEqual(boinc_rpc.task_deadline_alert(tasks[1], now=now), "critical")
+        self.assertEqual(boinc_rpc.task_deadline_alert(tasks[2], now=now), "warn")
+        self.assertIsNone(boinc_rpc.task_deadline_alert(tasks[3], now=now))
+        self.assertIsNone(boinc_rpc.task_deadline_alert(tasks[4], now=now))
+        self.assertIsNone(boinc_rpc.task_deadline_alert(tasks[5], now=now))
+        self.assertEqual(
+            boinc_rpc.task_alert_summary(tasks, now=now),
+            {"error": 1, "deadline_crit": 2, "deadline_warn": 1},
+        )
+
     def test_poll_fleet_mixed_online_and_offline(self):
         hosts = [
             {"name": "Local", "host": None, "passwd": None, "ssh_enabled": True},

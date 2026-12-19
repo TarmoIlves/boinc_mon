@@ -18,6 +18,8 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
             "error": err or "Unreachable",
             "running": 0,
             "queued": 0,
+            "errors": 0,
+            "deadline_alerts": 0,
             "rac": 0.0,
             "host_credit": 0.0,
             "cpu_mode": "-",
@@ -40,6 +42,7 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
 
     running = sum(1 for t in tasks if t["state_key"] == "running")
     queued = sum(1 for t in tasks if t["state_key"] == "queued")
+    alerts = boinc_rpc.task_alert_summary(tasks)
     total_rac = sum(p.get("rac_raw", 0.0) for p in projects)
     total_hcred = sum(p.get("host_credit_raw", 0.0) for p in projects)
 
@@ -67,6 +70,8 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
         "error": None,
         "running": running,
         "queued": queued,
+        "errors": alerts["error"],
+        "deadline_alerts": alerts["deadline_crit"] + alerts["deadline_warn"],
         "rac": total_rac,
         "host_credit": total_hcred,
         "cpu_mode": cc_status.get("cpu_mode", "auto"),

@@ -177,12 +177,23 @@ class FleetPanel(Gtk.ScrolledWindow):
         online_cnt = sum(1 for r in fleet_rows if r["online"])
         tot_run = sum(r["running"] for r in fleet_rows)
         tot_que = sum(r["queued"] for r in fleet_rows)
+        tot_err = sum(r.get("errors", 0) for r in fleet_rows if r["online"])
+        tot_due = sum(r.get("deadline_alerts", 0) for r in fleet_rows if r["online"])
+        tot_hot = sum(1 for r in fleet_rows if r["online"] and r.get("max_temp") is not None and r["max_temp"] >= 85)
         tot_rac = sum(r["rac"] for r in fleet_rows)
         watts_list = [r["gpu_watts"] for r in fleet_rows if r["gpu_watts"] is not None]
         pwr_summary = f"  │  GPU Power: {sum(watts_list):.1f}W" if watts_list else ""
+        alert_bits = []
+        if tot_err:
+            alert_bits.append(f"{tot_err} Err")
+        if tot_due:
+            alert_bits.append(f"{tot_due} Due")
+        if tot_hot:
+            alert_bits.append(f"{tot_hot} Hot")
+        alert_summary = f"  │  ! {', '.join(alert_bits)}" if alert_bits else ""
         self._lbl_summary.set_text(
             f"FLEET TOTALS ({online_cnt}/{len(fleet_rows)} Online):  "
-            f"● {tot_run} Running  │  ◷ {tot_que} Queued  │  Combined RAC: {fmt_credit(tot_rac)}{pwr_summary}"
+            f"● {tot_run} Running  │  ◷ {tot_que} Queued  │  Combined RAC: {fmt_credit(tot_rac)}{pwr_summary}{alert_summary}"
         )
 
         for r in fleet_rows:
@@ -195,8 +206,21 @@ class FleetPanel(Gtk.ScrolledWindow):
                 w["temp"].remove_css_class(cls)
 
             if r["online"]:
-                w["stat"].set_text("● Online")
-                w["stat"].add_css_class("status-ok")
+                notes = []
+                if r.get("errors", 0) > 0:
+                    notes.append(f"{r['errors']} error task(s)")
+                if r.get("deadline_alerts", 0) > 0:
+                    notes.append(f"{r['deadline_alerts']} approaching deadline(s)")
+                if r.get("max_temp") is not None and r["max_temp"] >= 85:
+                    notes.append(f"high temp ({r['max_temp']:.1f}°C)")
+                if notes:
+                    w["stat"].set_text("● Online !")
+                    w["stat"].add_css_class("status-warn" if not r.get("errors", 0) else "status-err")
+                    w["stat"].set_tooltip_text("; ".join(notes))
+                else:
+                    w["stat"].set_text("● Online")
+                    w["stat"].add_css_class("status-ok")
+                    w["stat"].set_tooltip_text(None)
                 w["tasks"].set_text(f"{r['running']} / {r['queued']}")
                 def _fmt_m(m):
                     ml = (m or "auto").lower()

@@ -2,6 +2,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
+from core.boinc_rpc import task_deadline_alert
 from gui.gtk_theme import clear_box, get_project_hex
 
 def _make_col_header(title, align, expand, sort_key=None, sort_state=("default", False), on_sort=None):
@@ -142,7 +143,21 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
             w["pbar"].add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
             w["el"].set_text(t["elapsed"])
             w["cpu"].set_text(t["cpu"])
-            w["rem"].set_text(t["remaining"])
+            dl_alert = task_deadline_alert(t)
+            for cls in ("accent", "status-warn", "status-err"):
+                w["rem"].remove_css_class(cls)
+            if dl_alert == "critical":
+                w["rem"].set_text(f"! {t['remaining']}")
+                w["rem"].add_css_class("status-err")
+                w["rem"].set_tooltip_text(f"Deadline critical (<=3h/overdue): {t.get('deadline', 'N/A')}")
+            elif dl_alert == "warn":
+                w["rem"].set_text(f"! {t['remaining']}")
+                w["rem"].add_css_class("status-warn")
+                w["rem"].set_tooltip_text(f"Deadline approaching (<=12h): {t.get('deadline', 'N/A')}")
+            else:
+                w["rem"].set_text(t["remaining"])
+                w["rem"].add_css_class("accent")
+                w["rem"].set_tooltip_text(f"Deadline: {t.get('deadline', 'N/A')}")
 
 def populate_tasks_grid(container, tasks, on_task_action, sort_state=("default", False), on_sort=None):
     clear_box(container)
@@ -182,8 +197,18 @@ def populate_tasks_grid(container, tasks, on_task_action, sort_state=("default",
         pct = t["fraction"] * 100
         pbar.add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
 
-        lbl_rem = Gtk.Label(label=t["remaining"], xalign=1)
-        lbl_rem.add_css_class("accent")
+        dl_alert = task_deadline_alert(t)
+        rem_txt = f"! {t['remaining']}" if dl_alert else t["remaining"]
+        lbl_rem = Gtk.Label(label=rem_txt, xalign=1)
+        if dl_alert == "critical":
+            lbl_rem.add_css_class("status-err")
+            lbl_rem.set_tooltip_text(f"Deadline critical (<=3h/overdue): {t.get('deadline', 'N/A')}")
+        elif dl_alert == "warn":
+            lbl_rem.add_css_class("status-warn")
+            lbl_rem.set_tooltip_text(f"Deadline approaching (<=12h): {t.get('deadline', 'N/A')}")
+        else:
+            lbl_rem.add_css_class("accent")
+            lbl_rem.set_tooltip_text(f"Deadline: {t.get('deadline', 'N/A')}")
 
         act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         btn_info = Gtk.Button(label="ℹ")

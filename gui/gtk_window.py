@@ -490,10 +490,18 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.lbl_stats.remove_css_class("status-err")
         running = [t for t in all_tasks if t["state_key"] == "running"]
         queued = [t for t in all_tasks if t["state_key"] == "queued"]
-        self.lbl_stats.set_markup(
-            f'<span foreground="#4ade80" weight="bold">● {len(running)} Running</span>   '
-            f'<span foreground="#facc15" weight="bold">◷ {len(queued)} Queued</span>'
-        )
+        alerts = boinc_rpc.task_alert_summary(all_tasks)
+        stats_parts = [
+            f'<span foreground="#4ade80" weight="bold">● {len(running)} Running</span>',
+            f'<span foreground="#facc15" weight="bold">◷ {len(queued)} Queued</span>',
+        ]
+        if alerts["error"] > 0:
+            stats_parts.append(f'<span foreground="#f87171" weight="bold">✕ {alerts["error"]} Err</span>')
+        due_cnt = alerts["deadline_crit"] + alerts["deadline_warn"]
+        if due_cnt > 0:
+            d_col = "#f87171" if alerts["deadline_crit"] > 0 else "#facc15"
+            stats_parts.append(f'<span foreground="{d_col}" weight="bold">! {due_cnt} Due</span>')
+        self.lbl_stats.set_markup("   ".join(stats_parts))
 
         mode_order = ["auto", "always", "never"]
         self._syncing_modes = True

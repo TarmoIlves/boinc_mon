@@ -273,6 +273,38 @@ class TestCliAndConfig(unittest.TestCase):
         )
         self.assertIn("No tasks matching filter 'Suspended' (3 total).", rendered_empty)
 
+    def test_visual_alerts_in_header_tasks_and_fleet(self):
+        import time
+        soon = time.time() + 1800
+        tasks = [
+            {
+                "app": "App", "name": "t_crit", "state_key": "running", "state_label": "Running",
+                "fraction": 0.5, "elapsed": "0:10:00", "cpu": "0:09:00", "remaining": "0:05:00",
+                "deadline_ts": soon,
+            },
+            {
+                "app": "App", "name": "t_err", "state_key": "error", "state_label": "Compute Error",
+                "fraction": 0.2, "elapsed": "0:01:00", "cpu": "0:00:50", "remaining": "0:00:00",
+                "deadline_ts": 0.0,
+            },
+        ]
+        fleet_rows = [{
+            "idx": 0, "name": "Rig1", "host": "h1", "online": True, "error": None,
+            "running": 1, "queued": 0, "errors": 1, "deadline_alerts": 1,
+            "rac": 500.0, "host_credit": 1000.0, "cpu_mode": "auto", "gpu_mode": "auto",
+            "net_mode": "auto", "cpu_pct": 50.0, "mem_pct": 40.0, "max_temp": 88.0, "gpu_watts": 200.0,
+        }]
+        rendered = terminal_views.build_dashboard(
+            all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Rig1", "host": "h1"}, host_idx=0, host_count=1,
+            active_tab=3, cfg={"refresh_seconds": 2}, error=None, fleet_rows=fleet_rows,
+        )
+        self.assertIn("✕ 1 Err", rendered)
+        self.assertIn("! 1 Due", rendered)
+        self.assertIn("! 1 Err, 1 Due, 1 Hot", rendered)
+        self.assertIn("● Online!", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
