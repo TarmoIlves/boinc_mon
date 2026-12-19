@@ -14,12 +14,12 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
 
 ## Features
 
-- **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core.
-- **Multi-Host Management & Fleet Overview**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys) or monitor all configured nodes at once in the **Fleet** tab (live task counts, CPU/GPU/Net modes, combined RAC, temps, and GPU power).
+- **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core with direct TCP GUI RPC polling (port `31416` XML).
+- **Multi-Host Management & Fleet Overview**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys) or monitor all configured nodes at once in the **Fleet** tab (live task counts, CPU/GPU/Net modes, combined RAC, temps, GPU power, and fleet-wide bulk actions across online hosts: Update Projects, Retry Transfers, and Set CPU/GPU/Net mode).
 - **Remote OS Hardware Telemetry (SSH)**: Monitors CPU load, RAM usage, CPU/GPU temperatures, VRAM, and GPU power draw on remote Linux and macOS hosts via `ControlMaster` SSH multiplexing. Supports SSH keys, passphrase-protected keys, and standard SSH passwords (`SSH_ASKPASS`).
 - **Full Project & Task Control**:
-  - Attach projects from the official BOINC directory or saved account keys, detach, update, suspend/resume, and toggle *No New Tasks*.
-  - Suspend, resume, or abort individual tasks; retry deferred file transfers.
+  - Attach projects from the official BOINC directory or saved account keys, detach, update, suspend/resume, and toggle *No New Tasks* (in both GTK 4 and TUI).
+  - Suspend, resume, or abort individual tasks (with confirmation dialog in both GTK 4 and TUI); retry deferred file transfers; scroll long task and transfer lists smoothly in the TUI.
   - Inspect detailed **Host**, **Project**, and **Task Properties** (checkpoint CPU time, slot directory, scheduler backoff timers, Whetstone/Dhrystone benchmarks).
 - **Live Preferences & `cc_config.xml` RPC Editors**: Edit and apply `global_prefs_override.xml` (CPU %, CPU time %, RAM limits, disk limits, bandwidth caps, work buffer) and `cc_config.xml` (curated flags, custom `<options>`, log flags, and raw XML) locally or remotely via BOINC GUI RPC.
 - **Activity Controls & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`), run CPU benchmarks, reload `cc_config.xml`, and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
@@ -70,12 +70,13 @@ cd boinc_mon
 | :--- | :--- |
 | `◀` / `▶` or `h` / `l` or Click | Switch active host |
 | `1` / `2` / `3` / `4` or `Tab` or Click | Switch tab (*Running*, *All Tasks*, *Transfers*, *Fleet*) |
-| `↑` / `↓` or `j` / `k` or Click | Select task, file transfer, or fleet host row |
+| `↑` / `↓` / `j` / `k` / `PgUp` / `PgDn` / Wheel | Select or scroll task, file transfer, or fleet host row |
 | `Space` | Suspend / Resume selected task, Retry selected transfer, or Jump to fleet host |
 | `x` / `Delete` | Abort selected task (with confirmation) |
 | `Enter` / `v` | View selected task properties (or jump to selected fleet host) |
 | `c` / `g` / `n` or Click | Cycle CPU / GPU / Network mode (`Auto` / `Always` / `Never`) |
-| `a` / `d` / `U` / `P` | Attach project / Detach project / Update all / Project properties (`P` is uppercase) |
+| `f` / `F` or Click | Fleet-wide bulk actions across online hosts (*Update Projects*, *Retry Transfers*, *Set Modes*) |
+| `a` / `d` / `U` / `P` (or Click project) | Attach / Detach / Update all / Project properties & controls (*Update*, *Suspend/Resume*, *NNT*) |
 | `p` / `i` / `b` / `R` | Computing Preferences (`p`) / Host Info / Run Benchmarks / Edit & Reload `cc_config.xml` (`R`) |
 | `s` / `t` / `q` | Enter SSH password or passphrase / Cycle theme / Quit |
 
