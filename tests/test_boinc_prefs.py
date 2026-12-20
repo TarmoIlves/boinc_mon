@@ -46,6 +46,11 @@ class TestBoincPrefs(unittest.TestCase):
         custom = boinc_prefs.default_prefs()
         custom.update({
             "leave_apps_in_memory": True,
+            "idle_time_to_run": 5.5,
+            "cpu_scheduling_period_minutes": 90.0,
+            "disk_interval": 120.0,
+            "disk_max_used_gb": 50.0,
+            "vm_max_used_pct": 60.0,
             "daily_xfer_limit_mb": 2048.0,
             "daily_xfer_period_days": 30,
             "start_hour": 22.0,
@@ -61,6 +66,11 @@ class TestBoincPrefs(unittest.TestCase):
         })
         xml_text = boinc_prefs.build_prefs_xml(custom)
         self.assertIn("<leave_apps_in_memory>1</leave_apps_in_memory>", xml_text)
+        self.assertIn("<idle_time_to_run>5.50</idle_time_to_run>", xml_text)
+        self.assertIn("<cpu_scheduling_period_minutes>90.00</cpu_scheduling_period_minutes>", xml_text)
+        self.assertIn("<disk_interval>120.00</disk_interval>", xml_text)
+        self.assertIn("<disk_max_used_gb>50.00</disk_max_used_gb>", xml_text)
+        self.assertIn("<vm_max_used_pct>60.00</vm_max_used_pct>", xml_text)
         self.assertIn("<daily_xfer_limit_mb>2048.00</daily_xfer_limit_mb>", xml_text)
         self.assertIn("<daily_xfer_period_days>30</daily_xfer_period_days>", xml_text)
         self.assertIn("<start_hour>22.00</start_hour>", xml_text)
@@ -72,6 +82,11 @@ class TestBoincPrefs(unittest.TestCase):
         parsed, has_ov = boinc_prefs.parse_prefs_xml(xml_text)
         self.assertTrue(has_ov)
         self.assertTrue(parsed["leave_apps_in_memory"])
+        self.assertEqual(parsed["idle_time_to_run"], 5.5)
+        self.assertEqual(parsed["cpu_scheduling_period_minutes"], 90.0)
+        self.assertEqual(parsed["disk_interval"], 120.0)
+        self.assertEqual(parsed["disk_max_used_gb"], 50.0)
+        self.assertEqual(parsed["vm_max_used_pct"], 60.0)
         self.assertEqual(parsed["daily_xfer_limit_mb"], 2048.0)
         self.assertEqual(parsed["daily_xfer_period_days"], 30)
         self.assertEqual(parsed["start_hour"], 22.0)
@@ -95,8 +110,15 @@ class TestBoincPrefs(unittest.TestCase):
             saved_holder["vals"] = vals
             return True, "Computing preferences applied"
 
-        # Toggle #7 (leave_apps_in_memory), set #18 (start_hour)=22:30, open day overrides [d] -> day 1 (Sun) 21:00..06:00, return, save [w]
-        inputs = ["7", "18", "22:30", "d", "1", "21:00", "06:00", "", "", "", "w"]
+        field_num = {f[0]: str(i) for i, f in enumerate(terminal_prefs.FIELDS, 1)}
+        inputs = [
+            field_num["leave_apps_in_memory"],
+            field_num["idle_time_to_run"], "4.5",
+            field_num["disk_max_used_gb"], "80",
+            field_num["start_hour"], "22:30",
+            "d", "1", "21:00", "06:00", "", "", "",
+            "w",
+        ]
         with redirect_stdout(io.StringIO()), \
              patch("core.boinc_prefs.load_computing_prefs", return_value=(boinc_prefs.default_prefs(), False, None)), \
              patch("core.boinc_prefs.save_computing_prefs", side_effect=fake_save), \
@@ -106,6 +128,8 @@ class TestBoincPrefs(unittest.TestCase):
         self.assertEqual(msg, "Computing preferences applied")
         vals = saved_holder["vals"]
         self.assertTrue(vals["leave_apps_in_memory"])
+        self.assertAlmostEqual(vals["idle_time_to_run"], 4.5)
+        self.assertAlmostEqual(vals["disk_max_used_gb"], 80.0)
         self.assertAlmostEqual(vals["start_hour"], 22.5)
         self.assertIn(0, vals["day_prefs"])
         self.assertEqual(vals["day_prefs"][0]["start_hour"], 21.0)
