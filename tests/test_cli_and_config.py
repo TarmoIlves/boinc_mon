@@ -560,6 +560,47 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertIn("gpu_t1", plain)
         self.assertNotIn("cpu_t2", plain)
 
+    def test_notification_tracker_baseline_and_alerts(self):
+        from core.notifications import NotificationTracker
+
+        tr = NotificationTracker()
+        # Baseline poll with existing error & notice must not fire alerts
+        self.assertIsNone(tr.check_tasks("h1", "Rig1", [{"name": "old_err", "state_key": "error"}]))
+        self.assertIsNone(tr.check_notices("h1", "Rig1", [{"seq": 10, "project": "BOINC", "title": "Old"}]))
+
+        # Same error repeated -> no duplicate alert
+        self.assertIsNone(tr.check_tasks("h1", "Rig1", [{"name": "old_err", "state_key": "error"}]))
+
+        # New error task appears -> single alert
+        a1 = tr.check_tasks("h1", "Rig1", [
+            {"name": "old_err", "state_key": "error"},
+            {"name": "new_err_1", "state_key": "error"},
+        ])
+        self.assertIsNotNone(a1)
+        self.assertIn("Rig1", a1[0])
+        self.assertIn("new_err_1", a1[1])
+
+        # Multiple new errors at once -> summarized alert
+        a2 = tr.check_tasks("h1", "Rig1", [
+            {"name": "e_a", "state_key": "error"},
+            {"name": "e_b", "state_key": "error"},
+            {"name": "e_c", "state_key": "error"},
+        ])
+        self.assertIn("(3)", a2[0])
+        self.assertIn("+1 more", a2[1])
+
+        # New notice arrives -> alert fires once
+        n1 = tr.check_notices("h1", "Rig1", [
+            {"seq": 12, "project": "PrimeGrid", "title": "Challenge starts"},
+            {"seq": 10, "project": "BOINC", "title": "Old"},
+        ])
+        self.assertIsNotNone(n1)
+        self.assertIn("PrimeGrid", n1[0])
+        self.assertIn("Challenge starts", n1[1])
+        self.assertIsNone(tr.check_notices("h1", "Rig1", [
+            {"seq": 12, "project": "PrimeGrid", "title": "Challenge starts"},
+        ]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,9 +10,9 @@ class BoincMonitorApp(Gtk.Application):
         super().__init__(application_id="org.boinc.terminal.monitor")
 
     def do_activate(self):
-        win = self.props.active_window
-        if not win:
-            win = BoincMonitorWindow(self)
+        wins = self.get_windows()
+        win = wins[0] if wins else BoincMonitorWindow(self)
+        win.set_visible(True)
         win.present()
 
 def main():

@@ -12,6 +12,10 @@ DEFAULT_CONFIG = {
     "window_width": 1320,
     "window_height": 800,
     "window_maximized": False,
+    "tray_enabled": True,
+    "minimize_to_tray": False,
+    "notify_notices": True,
+    "notify_task_errors": True,
     "theme": {
         "preset": "Xed Cobalt",
         "bg_hex": "#001b33",

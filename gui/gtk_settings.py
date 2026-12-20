@@ -9,11 +9,18 @@ from gui.gtk_theme import PRESET_THEMES
 class SettingsDialog(Gtk.Window):
     def __init__(self, parent, cfg, on_saved):
         super().__init__(title="BOINC Monitor Preferences", transient_for=parent, modal=True)
-        self.set_default_size(840, 520)
+        self.set_default_size(860, 520)
         self.set_titlebar(Gtk.HeaderBar())
         self.cfg = cfg
         self.on_saved = on_saved
         self._updating_preset = False
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         root.set_margin_top(14)
@@ -26,22 +33,32 @@ class SettingsDialog(Gtk.Window):
         notebook.set_vexpand(True)
         root.append(notebook)
 
-        gen_grid = Gtk.Grid(column_spacing=14, row_spacing=12)
-        gen_grid.set_margin_top(16)
-        gen_grid.set_margin_start(16)
-        gen_grid.set_margin_end(16)
+        gen_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(gen_cols, f"set_margin_{m}")(16)
 
-        gen_grid.attach(Gtk.Label(label="Refresh Interval (seconds):", xalign=0), 0, 0, 1, 1)
+        left_grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+        left_hdr = Gtk.Label(label="POLLING & APPEARANCE", xalign=0)
+        left_hdr.add_css_class("section-title")
+        left_grid.attach(left_hdr, 0, 0, 2, 1)
+
+        left_grid.attach(Gtk.Label(label="Refresh Interval (seconds):", xalign=0), 0, 1, 1, 1)
         self.spin_refresh = Gtk.SpinButton.new_with_range(1, 60, 1)
         self.spin_refresh.set_value(cfg.get("refresh_seconds", 2))
-        gen_grid.attach(self.spin_refresh, 1, 0, 1, 1)
+        left_grid.attach(self.spin_refresh, 1, 1, 1, 1)
 
-        gen_grid.attach(Gtk.Label(label="Event Log Lines:", xalign=0), 0, 1, 1, 1)
+        left_grid.attach(Gtk.Label(label="Event Log Lines:", xalign=0), 0, 2, 1, 1)
         self.spin_msgs = Gtk.SpinButton.new_with_range(0, 50, 1)
         self.spin_msgs.set_value(cfg.get("message_count", 6))
-        gen_grid.attach(self.spin_msgs, 1, 1, 1, 1)
+        left_grid.attach(self.spin_msgs, 1, 2, 1, 1)
 
-        gen_grid.attach(Gtk.Label(label="Color Theme Preset:", xalign=0), 0, 2, 1, 1)
+        left_grid.attach(Gtk.Label(label="RPC Timeout (seconds):", xalign=0), 0, 3, 1, 1)
+        self.spin_timeout = Gtk.SpinButton.new_with_range(1.0, 30.0, 0.5)
+        self.spin_timeout.set_digits(1)
+        self.spin_timeout.set_value(float(cfg.get("rpc_timeout_seconds", 4.0)))
+        left_grid.attach(self.spin_timeout, 1, 3, 1, 1)
+
+        left_grid.attach(Gtk.Label(label="Color Theme Preset:", xalign=0), 0, 4, 1, 1)
         self.preset_names = list(PRESET_THEMES.keys()) + ["Custom"]
         self.dd_preset = Gtk.DropDown.new_from_strings(self.preset_names)
         current_preset = cfg.get("theme", {}).get("preset", "Xed Cobalt")
@@ -49,32 +66,56 @@ class SettingsDialog(Gtk.Window):
             current_preset = "Xed Cobalt"
         self.dd_preset.set_selected(self.preset_names.index(current_preset))
         self.dd_preset.connect("notify::selected", self._on_preset_changed)
-        gen_grid.attach(self.dd_preset, 1, 2, 1, 1)
+        left_grid.attach(self.dd_preset, 1, 4, 1, 1)
 
-        gen_grid.attach(Gtk.Label(label="Background Color:", xalign=0), 0, 3, 1, 1)
+        left_grid.attach(Gtk.Label(label="Background Color:", xalign=0), 0, 5, 1, 1)
         self.btn_bg = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
         self._set_btn_hex(self.btn_bg, cfg.get("theme", {}).get("bg_hex", "#001b33"))
         self.btn_bg.connect("notify::rgba", self._on_color_picked)
-        gen_grid.attach(self.btn_bg, 1, 3, 1, 1)
+        left_grid.attach(self.btn_bg, 1, 5, 1, 1)
 
-        gen_grid.attach(Gtk.Label(label="Accent Color:", xalign=0), 0, 4, 1, 1)
+        left_grid.attach(Gtk.Label(label="Accent Color:", xalign=0), 0, 6, 1, 1)
         self.btn_acc = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
         self._set_btn_hex(self.btn_acc, cfg.get("theme", {}).get("accent_hex", "#00d7ff"))
         self.btn_acc.connect("notify::rgba", self._on_color_picked)
-        gen_grid.attach(self.btn_acc, 1, 4, 1, 1)
+        left_grid.attach(self.btn_acc, 1, 6, 1, 1)
 
-        gen_grid.attach(Gtk.Label(label="RPC Timeout (seconds):", xalign=0), 0, 5, 1, 1)
-        self.spin_timeout = Gtk.SpinButton.new_with_range(1.0, 30.0, 0.5)
-        self.spin_timeout.set_digits(1)
-        self.spin_timeout.set_value(float(cfg.get("rpc_timeout_seconds", 4.0)))
-        gen_grid.attach(self.spin_timeout, 1, 5, 1, 1)
+        right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True)
+        lbl_win = Gtk.Label(label="WINDOW & SYSTEM TRAY", xalign=0)
+        lbl_win.add_css_class("section-title")
+        right_box.append(lbl_win)
 
-        gen_grid.attach(Gtk.Label(label="Window Size:", xalign=0), 0, 6, 1, 1)
         self.chk_win_size = Gtk.CheckButton(label="Remember last window size and maximized state")
         self.chk_win_size.set_active(bool(cfg.get("remember_window_size", False)))
-        gen_grid.attach(self.chk_win_size, 1, 6, 1, 1)
+        right_box.append(self.chk_win_size)
 
-        notebook.append_page(gen_grid, Gtk.Label(label="General & Theme"))
+        self.chk_tray = Gtk.CheckButton(label="Show system tray icon (StatusNotifierItem)")
+        self.chk_tray.set_active(bool(cfg.get("tray_enabled", True)))
+        right_box.append(self.chk_tray)
+
+        self.chk_min_tray = Gtk.CheckButton(label="Minimize to system tray when closing window")
+        self.chk_min_tray.set_active(bool(cfg.get("minimize_to_tray", False)))
+        self.chk_min_tray.set_sensitive(self.chk_tray.get_active())
+        self.chk_tray.connect("toggled", lambda b: self.chk_min_tray.set_sensitive(b.get_active()))
+        right_box.append(self.chk_min_tray)
+
+        right_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        lbl_notif = Gtk.Label(label="DESKTOP NOTIFICATIONS", xalign=0)
+        lbl_notif.add_css_class("section-title")
+        right_box.append(lbl_notif)
+
+        self.chk_notify_notices = Gtk.CheckButton(label="Desktop alerts for new Project Notices")
+        self.chk_notify_notices.set_active(bool(cfg.get("notify_notices", True)))
+        right_box.append(self.chk_notify_notices)
+
+        self.chk_notify_errs = Gtk.CheckButton(label="Desktop alerts for newly failed tasks")
+        self.chk_notify_errs.set_active(bool(cfg.get("notify_task_errors", True)))
+        right_box.append(self.chk_notify_errs)
+
+        gen_cols.append(left_grid)
+        gen_cols.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        gen_cols.append(right_box)
+        notebook.append_page(gen_cols, Gtk.Label(label="General & Theme"))
 
         hosts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         hosts_box.set_margin_top(12)
@@ -218,6 +259,10 @@ class SettingsDialog(Gtk.Window):
         self.cfg["rpc_timeout_seconds"] = round(float(self.spin_timeout.get_value()), 1)
         self.cfg["message_count"] = int(self.spin_msgs.get_value())
         self.cfg["remember_window_size"] = self.chk_win_size.get_active()
+        self.cfg["tray_enabled"] = self.chk_tray.get_active()
+        self.cfg["minimize_to_tray"] = self.chk_min_tray.get_active()
+        self.cfg["notify_notices"] = self.chk_notify_notices.get_active()
+        self.cfg["notify_task_errors"] = self.chk_notify_errs.get_active()
         self.cfg["theme"]["preset"] = self.preset_names[self.dd_preset.get_selected()]
         self.cfg["theme"]["bg_hex"] = self._rgba_to_hex(self.btn_bg.get_rgba())
         self.cfg["theme"]["accent_hex"] = self._rgba_to_hex(self.btn_acc.get_rgba())

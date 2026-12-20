@@ -7,6 +7,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
+from core.notifications import NotificationTracker
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
 from gui.gtk_props import (
     AbortTaskConfirmDialog,
@@ -27,6 +28,7 @@ from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
 from gui.gtk_theme import build_css, resolve_theme
+from gui.gtk_tray import ICONS_DIR, TrayManager, send_desktop_notification
 
 class BoincMonitorWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
@@ -57,6 +59,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._all_task_filter = "all"
         self._all_task_query = ""
         self._selected_all_tasks = set()
+        self._force_quit = False
+        self._notif_tracker = NotificationTracker()
+        self.tray = TrayManager(
+            on_toggle_window=self._toggle_window_visibility,
+            on_snooze_cpu=lambda: self._on_snooze_cpu(None),
+            on_snooze_gpu=lambda: self._on_snooze_gpu(None),
+            on_quit=self._quit_from_tray,
+        )
         self._task_sort = {
             "running": ("default", False),
             "all": ("default", False),
@@ -66,9 +76,16 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if settings is not None:
             settings.set_property("gtk-application-prefer-dark-theme", True)
 
+        display = Gdk.Display.get_default()
+        if display is not None:
+            icon_theme = Gtk.IconTheme.get_for_display(display)
+            icon_theme.add_search_path(ICONS_DIR)
+        Gtk.Window.set_default_icon_name("boinc-mon")
+        self.set_icon_name("boinc-mon")
+
         self.css_provider = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
+            display,
             self.css_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
@@ -276,10 +293,30 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         main_box.append(self.main_paned)
 
         sys_info.get_cpu_usage()
+        if self.cfg.get("tray_enabled", True):
+            self.tray.start()
         self._poll_async()
         self._restart_timer()
 
+    def _toggle_window_visibility(self):
+        if self.get_visible():
+            self.set_visible(False)
+        else:
+            self.set_visible(True)
+            self.present()
+        return False
+
+    def _quit_from_tray(self):
+        self._force_quit = True
+        self.close()
+        return False
+
     def _on_close_request(self, *_):
+        if not self._force_quit and self.cfg.get("minimize_to_tray", False) and self.tray.is_active:
+            self.set_visible(False)
+            return True
+
+        self.tray.stop()
         boinc_prefs.close_all_rpc_sockets()
         ssh_telemetry.close_all_sockets()
         if self.cfg.get("remember_window_size", False):
@@ -515,6 +552,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _on_settings_saved(self, new_cfg):
         self.cfg = new_cfg
         self._prompted_ssh_hosts.clear()
+        if self.cfg.get("tray_enabled", True):
+            self.tray.start()
+        else:
+            self.tray.stop()
         self._apply_theme()
         self._restart_timer()
         self._reset_panels()
@@ -774,6 +815,27 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._last_projects = list(projects or [])
         self.projects_panel.update(projects)
         self._refresh_notice_badges()
+
+        h_key = active.get("host") or "localhost"
+        tip_extra = ""
+        if cc_status.get("cpu_snoozed"):
+            tip_extra += f" | CPU Zzz {boinc_rpc.fmt_snooze(cc_status.get('cpu_delay', 0.0))}"
+        if cc_status.get("gpu_snoozed"):
+            tip_extra += f" | GPU Zzz {boinc_rpc.fmt_snooze(cc_status.get('gpu_delay', 0.0))}"
+        self.tray.update_state(
+            f"{active['name']}: {len(running)} Running, {len(queued)} Queued{tip_extra}",
+            cpu_snoozed=bool(cc_status.get("cpu_snoozed")),
+            gpu_snoozed=bool(cc_status.get("gpu_snoozed")),
+        )
+
+        if self.cfg.get("notify_task_errors", True):
+            err_alert = self._notif_tracker.check_tasks(h_key, active["name"], all_tasks)
+            if err_alert is not None:
+                send_desktop_notification(self.get_application(), err_alert[0], err_alert[1], notif_id=f"err-{h_key}")
+        if self.cfg.get("notify_notices", True) and h_key in self._last_notices:
+            notice_alert = self._notif_tracker.check_notices(h_key, active["name"], self._last_notices[h_key])
+            if notice_alert is not None:
+                send_desktop_notification(self.get_application(), notice_alert[0], notice_alert[1], notif_id=f"notice-{h_key}")
 
         if visible_tab == "running":
             self._last_running_tasks = list(running)
