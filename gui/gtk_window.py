@@ -7,7 +7,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
-from gui.gtk_prefs import ComputingPrefsDialog
+from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
 from gui.gtk_props import (
     AbortTaskConfirmDialog,
     AbortTransferConfirmDialog,
@@ -139,6 +139,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         add_menu_btn("⚡ Computing Preferences", self._open_computing_prefs)
         add_menu_btn("📄 Edit cc_config.xml", self._open_cc_config)
+        add_menu_btn("🌐 Proxy Settings", self._open_proxy_settings)
         add_menu_btn("💾 Disk Usage Breakdown", self._open_disk_usage)
         add_menu_btn("📈 Credit Statistics", self._open_statistics)
         self._mi_notices = add_menu_btn("🔔 Project Notices", self._open_notices)
@@ -383,6 +384,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_computing_prefs(self, *_):
         active, _ = self._active_host()
         ComputingPrefsDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _open_proxy_settings(self, *_):
+        active, _ = self._active_host()
+        ProxySettingsDialog(self, active, self.data_dir, self._on_action_done).present()
 
     def _open_settings(self, *_):
         SettingsDialog(self, self.cfg, self._on_settings_saved).present()

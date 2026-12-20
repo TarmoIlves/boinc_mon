@@ -1,5 +1,6 @@
+import getpass
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW
-from core import boinc_actions, boinc_cc_config, boinc_prefs
+from core import boinc_actions, boinc_cc_config, boinc_prefs, boinc_proxy
 
 FIELDS = [
     ("max_ncpus_pct", "Max % of CPUs", "float", 1.0, 100.0),
@@ -342,4 +343,100 @@ def prompt_cc_config(active_host, data_dir):
                 else:
                     raw = input(f"{WHITE}New value for <{CYAN}{key}{WHITE}> (blank to remove): {RESET}").strip()
                     extra_opts[key] = raw
+                    dirty = True
+
+
+PROXY_FIELDS = [
+    ("use_http_proxy", "Use HTTP proxy", "bool", 0, 1),
+    ("http_server_name", "HTTP proxy host", "str", 0, 0),
+    ("http_server_port", "HTTP proxy port", "int", 1, 65535),
+    ("use_http_auth", "HTTP proxy authentication", "bool", 0, 1),
+    ("http_user_name", "HTTP proxy username", "str", 0, 0),
+    ("http_user_passwd", "HTTP proxy password", "secret", 0, 0),
+    ("use_socks_proxy", "Use SOCKS proxy", "bool", 0, 1),
+    ("socks_version", "SOCKS version (4 or 5)", "socks_ver", 4, 5),
+    ("socks_server_name", "SOCKS proxy host", "str", 0, 0),
+    ("socks_server_port", "SOCKS proxy port", "int", 1, 65535),
+    ("socks5_user_name", "SOCKS5 username", "str", 0, 0),
+    ("socks5_user_passwd", "SOCKS5 password", "secret", 0, 0),
+    ("no_proxy", "No-proxy hosts (comma-separated)", "str", 0, 0),
+]
+
+
+def prompt_proxy_settings(active_host, data_dir):
+    host_label = active_host.get("name") or active_host.get("host") or "Localhost"
+    cfg, err = boinc_proxy.load_proxy_settings(active_host, cwd=data_dir)
+    dirty = False
+
+    while True:
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}🌐 PROXY SETTINGS — {host_label}{RESET}")
+        if err:
+            print(f"{YELLOW}Note: {err}{RESET}")
+        else:
+            active_parts = []
+            if cfg.get("use_http_proxy"):
+                active_parts.append(f"HTTP ({cfg.get('http_server_name')}:{cfg.get('http_server_port')})")
+            if cfg.get("use_socks_proxy"):
+                active_parts.append(f"SOCKS{cfg.get('socks_version', 5)} ({cfg.get('socks_server_name')}:{cfg.get('socks_server_port')})")
+            if active_parts:
+                print(f"{GREEN}Status: Active — {' + '.join(active_parts)}{RESET}")
+            else:
+                print(f"{GRAY}Status: Direct connection (no proxy enabled){RESET}")
+        print()
+
+        for idx, (key, label, ftype, _, _) in enumerate(PROXY_FIELDS, 1):
+            val = cfg.get(key)
+            if ftype == "bool":
+                disp = f"{GREEN}Yes{RESET}" if val else f"{RED}No{RESET}"
+            elif ftype in ("int", "socks_ver"):
+                disp = f"{CYAN}{int(val)}{RESET}"
+            elif ftype == "secret":
+                disp = f"{YELLOW}••••••{RESET}" if val else f"{GRAY}(empty){RESET}"
+            else:
+                disp = f"{WHITE}{val}{RESET}" if val else f"{GRAY}(empty){RESET}"
+            print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{label:<36}{RESET} {disp}")
+
+        print()
+        print(
+            f"  {BOLD}{GREEN}[w]{RESET} Save & Apply   "
+            f"{BOLD}{RED}[d]{RESET} Disable All Proxies   "
+            f"{BOLD}{GRAY}[q]{RESET} Cancel"
+        )
+        choice = input(f"\n{WHITE}Select #[1-{len(PROXY_FIELDS)}] to edit, or action [w/d/q]: {RESET}").strip().lower()
+
+        if choice in ("q", "quit", "exit") or (not choice and not dirty):
+            return "Cancelled"
+        elif choice == "d":
+            cfg["use_http_proxy"] = False
+            cfg["use_socks_proxy"] = False
+            ok, msg = boinc_proxy.save_proxy_settings(cfg, active_host, cwd=data_dir)
+            return "Proxies disabled" if ok else f"Err: {msg}"
+        elif choice == "w":
+            ok, msg = boinc_proxy.save_proxy_settings(cfg, active_host, cwd=data_dir)
+            return msg if ok else f"Err: {msg}"
+        elif choice.isdigit():
+            num = int(choice)
+            if 1 <= num <= len(PROXY_FIELDS):
+                key, label, ftype, lo, hi = PROXY_FIELDS[num - 1]
+                if ftype == "bool":
+                    cfg[key] = not bool(cfg.get(key))
+                    dirty = True
+                elif ftype == "socks_ver":
+                    cfg[key] = 4 if int(cfg.get(key, 5)) == 5 else 5
+                    dirty = True
+                elif ftype == "int":
+                    raw = input(f"{WHITE}New port for {CYAN}{label}{WHITE} [{lo}..{hi}]: {RESET}").strip()
+                    try:
+                        cfg[key] = max(int(lo), min(int(hi), int(raw)))
+                        dirty = True
+                    except ValueError:
+                        pass
+                elif ftype == "secret":
+                    raw = getpass.getpass(f"New {label} (blank to clear): ")
+                    cfg[key] = raw
+                    dirty = True
+                else:
+                    raw = input(f"{WHITE}New value for {CYAN}{label}{WHITE} (blank to clear): {RESET}").strip()
+                    cfg[key] = raw
                     dirty = True

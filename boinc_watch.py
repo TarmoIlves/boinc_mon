@@ -7,7 +7,7 @@ import time
 import tty
 from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
-from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs
+from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs, prompt_proxy_settings
 from cli.terminal_props import (
     prompt_log_export,
     prompt_log_search,
@@ -519,6 +519,8 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
             elif action == "COMPUTING_PREFS":
                 notice = _cooked_input(fd, old_settings, lambda: prompt_computing_prefs(active, data_dir))
+            elif action == "PROXY_SETTINGS" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: prompt_proxy_settings(active, data_dir))
             elif action == "FLEET_BULK":
                 notice = _cooked_input(
                     fd,

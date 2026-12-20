@@ -4,7 +4,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
-from core import boinc_prefs
+from core import boinc_prefs, boinc_proxy
 
 class ComputingPrefsDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_done):
@@ -228,6 +228,228 @@ class ComputingPrefsDialog(Gtk.Window):
 
         def worker():
             ok, msg = boinc_prefs.save_computing_prefs(vals, self.active_host, cwd=self.data_dir, clear=clear)
+            GLib.idle_add(self._on_saved, ok, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_saved(self, ok, msg):
+        self.on_done(ok, msg)
+        self.close()
+        return False
+
+
+class ProxySettingsDialog(Gtk.Window):
+    def __init__(self, parent, active_host, data_dir, on_done):
+        title = f"Proxy Settings — {active_host.get('name', 'Host')}"
+        super().__init__(title=title, transient_for=parent, modal=True, default_width=560, default_height=470)
+        self.set_titlebar(Gtk.HeaderBar())
+        self.active_host = active_host
+        self.data_dir = data_dir
+        self.on_done = on_done
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(14)
+        self.set_child(root)
+
+        self.lbl_status = Gtk.Label(label="Loading proxy settings...", xalign=0, wrap=True)
+        self.lbl_status.add_css_class("muted")
+        root.append(self.lbl_status)
+
+        nb = Gtk.Notebook(vexpand=True)
+        root.append(nb)
+
+        # Tab 1: HTTP Proxy
+        g_http = self._make_grid()
+        self.chk_http = Gtk.CheckButton(label="Connect via HTTP proxy server")
+        self.chk_http.connect("toggled", lambda *_: self._sync_sensitivity())
+        g_http.attach(self.chk_http, 0, 0, 2, 1)
+
+        self.e_http_host = Gtk.Entry(placeholder_text="proxy.example.com", hexpand=True)
+        self.sb_http_port = Gtk.SpinButton.new_with_range(1, 65535, 1)
+        self.sb_http_port.set_digits(0)
+        self.sb_http_port.set_value(8080)
+        self.chk_http_auth = Gtk.CheckButton(label="Require HTTP proxy authentication")
+        self.chk_http_auth.connect("toggled", lambda *_: self._sync_sensitivity())
+        self.e_http_user = Gtk.Entry(hexpand=True)
+        self.e_http_pass, self.http_pass_row = self._make_secret_row()
+
+        g_http.attach(Gtk.Label(label="HTTP Server:", xalign=0), 0, 1, 1, 1)
+        g_http.attach(self.e_http_host, 1, 1, 1, 1)
+        g_http.attach(Gtk.Label(label="Port:", xalign=0), 0, 2, 1, 1)
+        g_http.attach(self.sb_http_port, 1, 2, 1, 1)
+        g_http.attach(self.chk_http_auth, 0, 3, 2, 1)
+        g_http.attach(Gtk.Label(label="Username:", xalign=0), 0, 4, 1, 1)
+        g_http.attach(self.e_http_user, 1, 4, 1, 1)
+        g_http.attach(Gtk.Label(label="Password:", xalign=0), 0, 5, 1, 1)
+        g_http.attach(self.http_pass_row, 1, 5, 1, 1)
+        nb.append_page(g_http, Gtk.Label(label="HTTP Proxy"))
+
+        # Tab 2: SOCKS Proxy
+        g_socks = self._make_grid()
+        self.chk_socks = Gtk.CheckButton(label="Connect via SOCKS proxy server")
+        self.chk_socks.connect("toggled", lambda *_: self._sync_sensitivity())
+        g_socks.attach(self.chk_socks, 0, 0, 2, 1)
+
+        self.dd_socks_ver = Gtk.DropDown.new_from_strings(["SOCKS 5", "SOCKS 4"])
+        self.dd_socks_ver.connect("notify::selected", lambda *_: self._sync_sensitivity())
+        self.e_socks_host = Gtk.Entry(placeholder_text="socks.example.com", hexpand=True)
+        self.sb_socks_port = Gtk.SpinButton.new_with_range(1, 65535, 1)
+        self.sb_socks_port.set_digits(0)
+        self.sb_socks_port.set_value(1080)
+        self.e_socks_user = Gtk.Entry(placeholder_text="Optional (SOCKS 5 only)", hexpand=True)
+        self.e_socks_pass, self.socks_pass_row = self._make_secret_row()
+
+        g_socks.attach(Gtk.Label(label="SOCKS Version:", xalign=0), 0, 1, 1, 1)
+        g_socks.attach(self.dd_socks_ver, 1, 1, 1, 1)
+        g_socks.attach(Gtk.Label(label="SOCKS Server:", xalign=0), 0, 2, 1, 1)
+        g_socks.attach(self.e_socks_host, 1, 2, 1, 1)
+        g_socks.attach(Gtk.Label(label="Port:", xalign=0), 0, 3, 1, 1)
+        g_socks.attach(self.sb_socks_port, 1, 3, 1, 1)
+        g_socks.attach(Gtk.Label(label="SOCKS5 Username:", xalign=0), 0, 4, 1, 1)
+        g_socks.attach(self.e_socks_user, 1, 4, 1, 1)
+        g_socks.attach(Gtk.Label(label="SOCKS5 Password:", xalign=0), 0, 5, 1, 1)
+        g_socks.attach(self.socks_pass_row, 1, 5, 1, 1)
+        nb.append_page(g_socks, Gtk.Label(label="SOCKS Proxy"))
+
+        # Tab 3: Exclusions
+        excl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(excl_box, f"set_margin_{m}")(16)
+        lbl_np = Gtk.Label(
+            label="Do not use proxy for these hosts or domains (comma-separated, e.g. localhost, 127.0.0.1, .local):",
+            xalign=0,
+            wrap=True,
+        )
+        lbl_np.add_css_class("muted")
+        self.e_no_proxy = Gtk.Entry(placeholder_text="localhost,127.0.0.1,.local", hexpand=True)
+        excl_box.append(lbl_np)
+        excl_box.append(self.e_no_proxy)
+        nb.append_page(excl_box, Gtk.Label(label="No Proxy"))
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_disable = Gtk.Button(label="Disable All Proxies")
+        self.btn_disable.connect("clicked", self._disable_all)
+        spacer = Gtk.Box(hexpand=True)
+        btn_cancel = Gtk.Button(label="Cancel")
+        btn_cancel.connect("clicked", lambda *_: self.close())
+        self.btn_save = Gtk.Button(label="Save & Apply")
+        self.btn_save.add_css_class("suggested-action")
+        self.btn_save.connect("clicked", self._submit)
+        for w in (self.btn_disable, spacer, btn_cancel, self.btn_save):
+            bar.append(w)
+        root.append(bar)
+
+        self._sync_sensitivity()
+        self._load_async()
+
+    def _make_grid(self):
+        g = Gtk.Grid(column_spacing=14, row_spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(g, f"set_margin_{m}")(16)
+        return g
+
+    def _make_secret_row(self):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ent = Gtk.Entry(visibility=False, hexpand=True)
+        chk = Gtk.CheckButton(label="Show")
+        chk.connect("toggled", lambda b: ent.set_visibility(b.get_active()))
+        row.append(ent)
+        row.append(chk)
+        return ent, row
+
+    def _sync_sensitivity(self):
+        h_on = self.chk_http.get_active()
+        for w in (self.e_http_host, self.sb_http_port, self.chk_http_auth):
+            w.set_sensitive(h_on)
+        ha_on = h_on and self.chk_http_auth.get_active()
+        self.e_http_user.set_sensitive(ha_on)
+        self.http_pass_row.set_sensitive(ha_on)
+
+        s_on = self.chk_socks.get_active()
+        for w in (self.dd_socks_ver, self.e_socks_host, self.sb_socks_port):
+            w.set_sensitive(s_on)
+        s5_on = s_on and self.dd_socks_ver.get_selected() == 0
+        self.e_socks_user.set_sensitive(s5_on)
+        self.socks_pass_row.set_sensitive(s5_on)
+
+    def _load_async(self):
+        def worker():
+            cfg, err = boinc_proxy.load_proxy_settings(self.active_host, cwd=self.data_dir)
+            GLib.idle_add(self._on_loaded, cfg, err)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_loaded(self, cfg, err):
+        if err:
+            self.lbl_status.set_text(f"Note: {err}")
+            self.lbl_status.add_css_class("status-warn")
+        else:
+            active_parts = []
+            if cfg.get("use_http_proxy"):
+                active_parts.append(f"HTTP ({cfg.get('http_server_name')}:{cfg.get('http_server_port')})")
+            if cfg.get("use_socks_proxy"):
+                active_parts.append(f"SOCKS{cfg.get('socks_version', 5)} ({cfg.get('socks_server_name')}:{cfg.get('socks_server_port')})")
+            if active_parts:
+                self.lbl_status.set_text("Active: " + " + ".join(active_parts))
+                self.lbl_status.add_css_class("status-ok")
+            else:
+                self.lbl_status.set_text("Direct connection (no proxy enabled)")
+
+        self.chk_http.set_active(bool(cfg.get("use_http_proxy")))
+        self.e_http_host.set_text(str(cfg.get("http_server_name", "")))
+        self.sb_http_port.set_value(int(cfg.get("http_server_port", 8080)))
+        self.chk_http_auth.set_active(bool(cfg.get("use_http_auth")))
+        self.e_http_user.set_text(str(cfg.get("http_user_name", "")))
+        self.e_http_pass.set_text(str(cfg.get("http_user_passwd", "")))
+
+        self.chk_socks.set_active(bool(cfg.get("use_socks_proxy")))
+        self.dd_socks_ver.set_selected(1 if int(cfg.get("socks_version", 5)) == 4 else 0)
+        self.e_socks_host.set_text(str(cfg.get("socks_server_name", "")))
+        self.sb_socks_port.set_value(int(cfg.get("socks_server_port", 1080)))
+        self.e_socks_user.set_text(str(cfg.get("socks5_user_name", "")))
+        self.e_socks_pass.set_text(str(cfg.get("socks5_user_passwd", "")))
+
+        self.e_no_proxy.set_text(str(cfg.get("no_proxy", "")))
+        self._sync_sensitivity()
+        return False
+
+    def _collect(self):
+        return {
+            "use_http_proxy": self.chk_http.get_active(),
+            "http_server_name": self.e_http_host.get_text().strip(),
+            "http_server_port": int(self.sb_http_port.get_value()),
+            "use_http_auth": self.chk_http_auth.get_active(),
+            "http_user_name": self.e_http_user.get_text().strip(),
+            "http_user_passwd": self.e_http_pass.get_text(),
+            "use_socks_proxy": self.chk_socks.get_active(),
+            "socks_version": 4 if self.dd_socks_ver.get_selected() == 1 else 5,
+            "socks_server_name": self.e_socks_host.get_text().strip(),
+            "socks_server_port": int(self.sb_socks_port.get_value()),
+            "socks5_user_name": self.e_socks_user.get_text().strip(),
+            "socks5_user_passwd": self.e_socks_pass.get_text(),
+            "no_proxy": self.e_no_proxy.get_text().strip(),
+        }
+
+    def _disable_all(self, *_):
+        self.chk_http.set_active(False)
+        self.chk_socks.set_active(False)
+        self._submit()
+
+    def _submit(self, *_):
+        vals = self._collect()
+        self.btn_save.set_sensitive(False)
+        self.btn_disable.set_sensitive(False)
+
+        def worker():
+            ok, msg = boinc_proxy.save_proxy_settings(vals, self.active_host, cwd=self.data_dir)
             GLib.idle_add(self._on_saved, ok, msg)
 
         threading.Thread(target=worker, daemon=True).start()

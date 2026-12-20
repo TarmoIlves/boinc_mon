@@ -193,5 +193,7 @@ def read_input(timeout):
         return "RUN_BENCH"
     if data == b"R":
         return "READ_CC_CFG"
+    if data in (b"y", b"Y"):
+        return "PROXY_SETTINGS"
     return None
 
