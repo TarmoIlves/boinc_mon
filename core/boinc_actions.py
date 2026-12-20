@@ -81,6 +81,36 @@ def task_action(project_url, task_name, action, cwd=None, host=None, passwd=None
     return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
 
 
+def batch_task_action(tasks, action, cwd=None, host=None, passwd=None):
+    """Apply a task action (suspend/resume/abort) to a list of task dicts."""
+    if action not in _TASK_RPC_MAP:
+        return 0, len(tasks or []), f"Invalid task action: {action}"
+    items = list(tasks or [])
+    if not items:
+        return 0, 0, "No tasks selected"
+    ok_cnt = 0
+    fail_cnt = 0
+    last_err = ""
+    for t in items:
+        ok, msg = task_action(
+            t.get("project_url", ""),
+            t.get("name", ""),
+            action,
+            cwd=cwd,
+            host=host,
+            passwd=passwd,
+        )
+        if ok:
+            ok_cnt += 1
+        else:
+            fail_cnt += 1
+            last_err = msg
+    verb = {"suspend": "Suspended", "resume": "Resumed", "abort": "Aborted"}[action]
+    if fail_cnt == 0:
+        return ok_cnt, 0, f"{verb} {ok_cnt}/{len(items)} task(s)"
+    return ok_cnt, fail_cnt, f"{verb} {ok_cnt}/{len(items)} task(s) ({fail_cnt} failed: {last_err})"
+
+
 def retry_transfer(project_url, filename, cwd=None, host=None, passwd=None):
     url = xml_escape((project_url or "").strip())
     fname = xml_escape((filename or "").strip())

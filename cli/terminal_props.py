@@ -12,7 +12,9 @@ def show_task_properties(task):
         ("Application", f"{task.get('app', 'Unknown')} (v{task.get('ver_num', 'N/A')})"),
         ("Task Name", task.get("name", "")),
         ("Workunit Name", task.get("wu_name", "")),
+        ("Project", task.get("project") or task.get("project_url", "")),
         ("Project URL", task.get("project_url", "")),
+        ("Resources", task.get("resources") or "1 CPU"),
         ("State", f"{task.get('state_label', '')} ({task.get('fraction', 0.0) * 100:.2f}%)"),
         ("Elapsed Time", task.get("elapsed", "0:00:00")),
         ("CPU Time", task.get("cpu", "0:00:00")),
@@ -360,6 +362,15 @@ def prompt_log_search(current_query=""):
     if current_query:
         print(f"  {GRAY}Current search:{RESET} {YELLOW}{current_query}{RESET}\n")
     q = input(f"{WHITE}Enter search text (blank to clear): {RESET}").strip()
+    return q
+
+
+def prompt_task_search(current_query=""):
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}🔍 ALL TASKS SEARCH{RESET}\n")
+    if current_query:
+        print(f"  {GRAY}Current search:{RESET} {YELLOW}{current_query}{RESET}\n")
+    q = input(f"{WHITE}Search by app, task name, project, or resource (blank to clear): {RESET}").strip()
     return q
 
 

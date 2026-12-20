@@ -155,6 +155,14 @@ def read_input(timeout):
         return "LOG_EXPORT"
     if data == b"/":
         return "CYCLE_TASK_FILTER"
+    if data == b"\\":
+        return "TASK_SEARCH"
+    if data in (b"+", b"=", b"\x1b[2~"):
+        return "TASK_MARK_TOGGLE"
+    if data == b"*":
+        return "TASK_MARK_ALL"
+    if data == b"r":
+        return "TASK_BATCH_RESUME"
     if data == b"o":
         return "CYCLE_TASK_SORT"
     if data == b"O":

@@ -12,6 +12,7 @@ from cli.terminal_props import (
     prompt_log_export,
     prompt_log_search,
     prompt_project_properties,
+    prompt_task_search,
     show_disk_usage,
     show_help_screen,
     show_host_properties,
@@ -193,6 +194,24 @@ def _prompt_abort_task(task, data_dir, h_addr, h_pass):
     ok, msg = boinc_actions.task_action(task["project_url"], task["name"], "abort", cwd=data_dir, host=h_addr, passwd=h_pass)
     return f"Aborted {task['name'][:28]}" if ok else f"Err: {msg}"
 
+
+def _prompt_abort_tasks_batch(tasks, data_dir, h_addr, h_pass):
+    items = list(tasks or [])
+    if not items:
+        return "No tasks marked"
+    print(f"{BOLD}{RED}✕ ABORT {len(items)} MARKED WORKUNIT(S){RESET}\n")
+    for t in items[:8]:
+        print(f"  {GRAY}•{RESET} {WHITE}{t['name']}{RESET}")
+    if len(items) > 8:
+        print(f"  {GRAY}... and {len(items) - 8} more{RESET}")
+    confirm = input(f"\n{YELLOW}Abort all {len(items)} marked task(s)? Progress will be lost [y/N]: {RESET}").strip().lower()
+    if confirm not in ("y", "yes"):
+        return "Cancelled"
+    _ok_cnt, _fail_cnt, summary = boinc_actions.batch_task_action(
+        items, "abort", cwd=data_dir, host=h_addr, passwd=h_pass
+    )
+    return summary
+
 def _prompt_abort_transfer(ft, data_dir, h_addr, h_pass):
     print(f"{BOLD}{RED}✕ ABORT FILE TRANSFER{RESET}\n")
     confirm = input(
@@ -313,6 +332,8 @@ def main():
     log_filter_idx = 0
     log_query = ""
     task_filter_idx = 0
+    task_query = ""
+    marked_tasks = set()
     task_sorts = {0: ("default", False), 1: ("default", False)}
     tab_sort_cols = {
         0: ("default", "app", "name", "progress", "elapsed", "cpu", "remaining"),
@@ -383,12 +404,14 @@ def main():
                 else None
             )
             running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
+            valid_task_keys = {(t.get("project_url", ""), t.get("name", "")) for t in (all_tasks or [])}
+            marked_tasks.intersection_update(valid_task_keys)
             tf_mode = boinc_rpc.TASK_FILTER_MODES[task_filter_idx]
             ts_mode, ts_desc = task_sorts.get(active_tab, ("default", False))
             if active_tab == 0:
                 tab_items = boinc_rpc.filter_and_sort_tasks(running_tasks, "all", ts_mode, ts_desc)
             elif active_tab == 1:
-                tab_items = boinc_rpc.filter_and_sort_tasks(all_tasks or [], tf_mode, ts_mode, ts_desc)
+                tab_items = boinc_rpc.filter_and_sort_tasks(all_tasks or [], tf_mode, ts_mode, ts_desc, query=task_query)
             elif active_tab == 2:
                 tab_items = transfers
             else:
@@ -413,6 +436,8 @@ def main():
                     log_filter=boinc_rpc.LOG_FILTER_MODES[log_filter_idx],
                     log_query=log_query,
                     task_filter=tf_mode,
+                    task_query=task_query,
+                    marked_tasks=marked_tasks,
                     task_sort=ts_mode,
                     task_sort_desc=ts_desc,
                     unread_notices=unread_notices,
@@ -435,11 +460,13 @@ def main():
                 host_idx = (host_idx - 1) % len(hosts)
                 selected_row = 0
                 scroll_offset = 0
+                marked_tasks.clear()
                 prompted_ssh_hosts.clear()
             elif action == "NEXT_HOST" and len(hosts) > 1:
                 host_idx = (host_idx + 1) % len(hosts)
                 selected_row = 0
                 scroll_offset = 0
+                marked_tasks.clear()
                 prompted_ssh_hosts.clear()
             elif action == "NEXT_TAB":
                 active_tab = (active_tab + 1) % len(TABS)
@@ -468,9 +495,44 @@ def main():
             elif action == "PAGE_DOWN" and tab_items:
                 step = window_size or 10
                 selected_row = min(len(tab_items) - 1, selected_row + step)
+            elif action == "TASK_SEARCH" and active_tab == 1:
+                task_query = _cooked_input(fd, old_settings, lambda: prompt_task_search(task_query))
+                selected_row = 0
+                scroll_offset = 0
+                notice = f"Task search: '{task_query}'" if task_query else "Task search cleared"
+            elif action == "TASK_MARK_TOGGLE" and active_tab == 1 and tab_items:
+                item = tab_items[selected_row]
+                t_key = (item.get("project_url", ""), item.get("name", ""))
+                if t_key in marked_tasks:
+                    marked_tasks.remove(t_key)
+                else:
+                    marked_tasks.add(t_key)
+                if selected_row + 1 < len(tab_items):
+                    selected_row += 1
+            elif action == "TASK_MARK_ALL" and active_tab == 1 and tab_items:
+                if marked_tasks:
+                    marked_tasks.clear()
+                    notice = "Cleared task marks"
+                else:
+                    for it in tab_items:
+                        marked_tasks.add((it.get("project_url", ""), it.get("name", "")))
+                    notice = f"Marked {len(marked_tasks)} task(s)"
+            elif action == "TASK_BATCH_RESUME" and active_tab == 1 and marked_tasks and not err:
+                chosen = [t for t in (all_tasks or []) if (t.get("project_url", ""), t.get("name", "")) in marked_tasks]
+                _ok_c, _f_c, notice = boinc_actions.batch_task_action(
+                    chosen, "resume", cwd=data_dir, host=h_addr, passwd=h_pass
+                )
+                marked_tasks.clear()
             elif action == "ROW_TOGGLE" and tab_items and not err:
                 item = tab_items[selected_row]
-                if active_tab in (0, 1):
+                if active_tab == 1 and marked_tasks:
+                    chosen = [t for t in (all_tasks or []) if (t.get("project_url", ""), t.get("name", "")) in marked_tasks]
+                    batch_act = "resume" if chosen and all(t.get("suspended") for t in chosen) else "suspend"
+                    _ok_c, _f_c, notice = boinc_actions.batch_task_action(
+                        chosen, batch_act, cwd=data_dir, host=h_addr, passwd=h_pass
+                    )
+                    marked_tasks.clear()
+                elif active_tab in (0, 1):
                     act = "resume" if item.get("suspended") else "suspend"
                     ok, msg = boinc_actions.task_action(item["project_url"], item["name"], act, cwd=data_dir, host=h_addr, passwd=h_pass)
                     notice = f"{act.title()}d {item['name'][:24]}" if ok else f"Err: {msg}"
@@ -481,10 +543,17 @@ def main():
                     host_idx = item["idx"]
                     active_tab = 0
                     selected_row = 0
+                    marked_tasks.clear()
                     prompted_ssh_hosts.clear()
             elif action == "ROW_ABORT" and tab_items and active_tab in (0, 1) and not err:
-                item = tab_items[selected_row]
-                notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, h_addr, h_pass))
+                if active_tab == 1 and marked_tasks:
+                    chosen = [t for t in (all_tasks or []) if (t.get("project_url", ""), t.get("name", "")) in marked_tasks]
+                    notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_tasks_batch(chosen, data_dir, h_addr, h_pass))
+                    if notice != "Cancelled":
+                        marked_tasks.clear()
+                else:
+                    item = tab_items[selected_row]
+                    notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, h_addr, h_pass))
             elif action == "ROW_ABORT" and tab_items and active_tab == 2 and not err:
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_transfer(item, data_dir, h_addr, h_pass))

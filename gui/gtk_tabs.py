@@ -53,6 +53,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
         headers = [
             ("APPLICATION", 0, False, "app"),
             ("TASK NAME", 0, True, "name"),
+            ("RESOURCES", 0, False, None),
             ("PROGRESS", 0.5, False, "progress"),
             ("ELAPSED", 1, False, "elapsed"),
             ("CPU TIME", 1, False, "cpu"),
@@ -80,8 +81,14 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 lbl_app.set_markup(f'<span foreground="{app_hex}" weight="bold">{safe_app}</span>')
 
                 lbl_name = Gtk.Label(label=tname, xalign=0, hexpand=True, ellipsize=3)
+                res_txt = t.get("resources") or "1 CPU"
+                lbl_res = Gtk.Label(label=res_txt, xalign=0, ellipsize=3)
+                lbl_res.set_max_width_chars(22)
+                lbl_res.set_tooltip_text(res_txt)
+                lbl_res.add_css_class("accent" if "gpu" in res_txt.lower() else "muted")
+
                 pbar = Gtk.ProgressBar(show_text=True)
-                pbar.set_size_request(200, -1)
+                pbar.set_size_request(190, -1)
 
                 lbl_el = Gtk.Label(xalign=1)
                 lbl_cpu = Gtk.Label(xalign=1)
@@ -106,14 +113,16 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
 
                 grid.attach(lbl_app, 0, r_idx, 1, 1)
                 grid.attach(lbl_name, 1, r_idx, 1, 1)
-                grid.attach(pbar, 2, r_idx, 1, 1)
-                grid.attach(lbl_el, 3, r_idx, 1, 1)
-                grid.attach(lbl_cpu, 4, r_idx, 1, 1)
-                grid.attach(lbl_rem, 5, r_idx, 1, 1)
-                grid.attach(act_box, 6, r_idx, 1, 1)
+                grid.attach(lbl_res, 2, r_idx, 1, 1)
+                grid.attach(pbar, 3, r_idx, 1, 1)
+                grid.attach(lbl_el, 4, r_idx, 1, 1)
+                grid.attach(lbl_cpu, 5, r_idx, 1, 1)
+                grid.attach(lbl_rem, 6, r_idx, 1, 1)
+                grid.attach(act_box, 7, r_idx, 1, 1)
 
                 self._widgets[tname] = {
                     "data": t,
+                    "res": lbl_res,
                     "pbar": pbar,
                     "el": lbl_el,
                     "cpu": lbl_cpu,
@@ -159,29 +168,56 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 w["rem"].add_css_class("accent")
                 w["rem"].set_tooltip_text(f"Deadline: {t.get('deadline', 'N/A')}")
 
-def populate_tasks_grid(container, tasks, on_task_action, sort_state=("default", False), on_sort=None):
+def populate_tasks_grid(
+    container,
+    tasks,
+    on_task_action,
+    sort_state=("default", False),
+    on_sort=None,
+    selected_keys=None,
+    on_toggle_select=None,
+    on_toggle_all=None,
+):
     clear_box(container)
     if not tasks:
-        container.append(Gtk.Label(label="No tasks in queue.", xalign=0))
+        container.append(Gtk.Label(label="No tasks matching current filter.", xalign=0))
         return
 
-    grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+    use_select = selected_keys is not None and on_toggle_select is not None
+    col_off = 1 if use_select else 0
+    grid = Gtk.Grid(column_spacing=12, row_spacing=6)
     headers = [
         ("APPLICATION", 0, False, "app"),
         ("TASK NAME", 0, True, "name"),
+        ("RESOURCES", 0, False, None),
         ("STATE", 0, False, "state"),
         ("PROGRESS", 0.5, False, "progress"),
         ("REMAINING", 1, False, "remaining"),
         ("ACTIONS", 0.5, False, None),
     ]
+    if use_select:
+        visible_keys = [(t.get("project_url", ""), t.get("name", "")) for t in tasks]
+        all_checked = bool(visible_keys) and all(k in selected_keys for k in visible_keys)
+        chk_all = Gtk.CheckButton(active=all_checked)
+        chk_all.set_tooltip_text("Select / deselect all visible tasks")
+        if on_toggle_all is not None:
+            chk_all.connect("toggled", lambda b, ks=visible_keys: on_toggle_all(ks, b.get_active()))
+        grid.attach(chk_all, 0, 0, 1, 1)
+
     for col_idx, (title, align, expand, s_key) in enumerate(headers):
         hdr_w = _make_col_header(title, align, expand, s_key, sort_state, on_sort)
-        grid.attach(hdr_w, col_idx, 0, 1, 1)
+        grid.attach(hdr_w, col_idx + col_off, 0, 1, 1)
 
-    grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+    grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers) + col_off, 1)
 
     for idx, t in enumerate(tasks):
         r_idx = idx + 2
+        t_key = (t.get("project_url", ""), t.get("name", ""))
+        if use_select:
+            chk = Gtk.CheckButton(active=t_key in selected_keys)
+            chk.connect("toggled", lambda b, k=t_key: on_toggle_select(k, b.get_active()))
+            grid.attach(chk, 0, r_idx, 1, 1)
+
         app_hex = get_project_hex(t["app"])
         safe_app = GLib.markup_escape_text(t["app"])
         lbl_app = Gtk.Label(xalign=0)
@@ -189,11 +225,17 @@ def populate_tasks_grid(container, tasks, on_task_action, sort_state=("default",
 
         lbl_name = Gtk.Label(label=t["name"], xalign=0, hexpand=True, ellipsize=3)
 
+        res_txt = t.get("resources") or "1 CPU"
+        lbl_res = Gtk.Label(label=res_txt, xalign=0, ellipsize=3)
+        lbl_res.set_max_width_chars(20)
+        lbl_res.set_tooltip_text(res_txt)
+        lbl_res.add_css_class("accent" if "gpu" in res_txt.lower() else "muted")
+
         lbl_st = Gtk.Label(label=t["state_label"], xalign=0)
         lbl_st.add_css_class("status-ok" if t["state_key"] == "running" else ("status-err" if t["state_key"] == "error" else "status-warn"))
 
         pbar = Gtk.ProgressBar(fraction=t["fraction"], show_text=True)
-        pbar.set_size_request(200, -1)
+        pbar.set_size_request(185, -1)
         pct = t["fraction"] * 100
         pbar.add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
 
@@ -229,12 +271,13 @@ def populate_tasks_grid(container, tasks, on_task_action, sort_state=("default",
         act_box.append(btn_toggle)
         act_box.append(btn_abort)
 
-        grid.attach(lbl_app, 0, r_idx, 1, 1)
-        grid.attach(lbl_name, 1, r_idx, 1, 1)
-        grid.attach(lbl_st, 2, r_idx, 1, 1)
-        grid.attach(pbar, 3, r_idx, 1, 1)
-        grid.attach(lbl_rem, 4, r_idx, 1, 1)
-        grid.attach(act_box, 5, r_idx, 1, 1)
+        grid.attach(lbl_app, 0 + col_off, r_idx, 1, 1)
+        grid.attach(lbl_name, 1 + col_off, r_idx, 1, 1)
+        grid.attach(lbl_res, 2 + col_off, r_idx, 1, 1)
+        grid.attach(lbl_st, 3 + col_off, r_idx, 1, 1)
+        grid.attach(pbar, 4 + col_off, r_idx, 1, 1)
+        grid.attach(lbl_rem, 5 + col_off, r_idx, 1, 1)
+        grid.attach(act_box, 6 + col_off, r_idx, 1, 1)
 
     container.append(grid)
 

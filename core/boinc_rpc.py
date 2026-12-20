@@ -142,8 +142,25 @@ def next_task_sort(cur_key, cur_desc, clicked_key):
     return col, bool(TASK_SORT_DEFAULT_DESC.get(col, False))
 
 
-def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_desc=False):
-    """Filter tasks by state_key and sort by column + direction."""
+def compact_resources(res_str):
+    """Shorten BOINC <resources> text for narrow tables (e.g. '0.5 CPUs + 1 NVIDIA GPU' -> '0.5C+1NV')."""
+    raw = (res_str or "").strip()
+    if not raw:
+        return "1 CPU"
+    s = raw
+    s = re.sub(r"\s*NVIDIA\s+GPUs?\b", "NV", s, flags=re.I)
+    s = re.sub(r"\s*AMD/ATI\s+GPUs?\b", "AMD", s, flags=re.I)
+    s = re.sub(r"\s*Intel\s+GPUs?\b", "iGPU", s, flags=re.I)
+    s = re.sub(r"\s*Apple\s+GPUs?\b", "GPU", s, flags=re.I)
+    s = re.sub(r"\s*GPUs?\b", "GPU", s, flags=re.I)
+    s = re.sub(r"\s*CPUs?\b", "C", s, flags=re.I)
+    s = re.sub(r"\s*\+\s*", "+", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_desc=False, query=""):
+    """Filter tasks by state_key + optional text/project query, and sort by column + direction."""
     if not tasks:
         return []
     f_mode = (state_filter or "all").strip().lower()
@@ -151,6 +168,19 @@ def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_de
         out = [t for t in tasks if t.get("state_key") == f_mode]
     else:
         out = list(tasks)
+
+    q = (query or "").strip().lower()
+    if q:
+        filtered = []
+        for t in out:
+            hay = (
+                f"{t.get('app', '')} {t.get('name', '')} {t.get('wu_name', '')} "
+                f"{t.get('project', '')} {t.get('project_url', '')} "
+                f"{t.get('state_label', '')} {t.get('resources', '')}"
+            ).lower()
+            if q in hay:
+                filtered.append(t)
+        out = filtered
 
     s_mode = (sort_key or "default").strip().lower()
     rev = bool(sort_desc)
@@ -572,6 +602,12 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
         return None, f"Error connecting to {host or 'localhost'}: {e}"
 
     wu_to_app, ver_to_app = _parse_client_state_app_maps(root)
+    proj_names = {}
+    for p_el in root.findall("project"):
+        p_url = (p_el.findtext("master_url") or "").strip()
+        p_name = (p_el.findtext("project_name") or "").strip()
+        if p_url and p_name:
+            proj_names[p_url.rstrip("/")] = p_name
     all_tasks = []
 
     for r_el in root.findall("result"):
@@ -583,6 +619,8 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
         wu_name = rtag("wu_name")
         ver_num = rtag("version_num")
         project_url = rtag("project_url")
+        resources_raw = rtag("resources")
+        proj_name = proj_names.get(project_url.rstrip("/"), "")
 
         raw_state = rtag("state")
         task_state = _RESULT_STATE_MAP.get(raw_state, raw_state.upper())
@@ -632,7 +670,10 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "name": name,
             "wu_name": wu_name,
             "ver_num": ver_num or "N/A",
+            "project": proj_name,
             "project_url": project_url,
+            "resources": resources_raw,
+            "resources_short": compact_resources(resources_raw),
             "state_key": state_key,
             "state_label": state_label,
             "suspended": state_key == "suspended",

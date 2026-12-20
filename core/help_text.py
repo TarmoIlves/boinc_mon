@@ -18,8 +18,11 @@ HELP_SECTIONS = (
         (
             ("Space  (or ⏸ / ▶ button)", "Suspend / Resume selected task, retry transfer, or open fleet host"),
             ("x  /  Delete  (or ✕ button)", "Abort selected task or file transfer (with confirmation in GTK 4 & TUI)"),
-            ("Enter  /  v  (or ℹ button)", "Inspect Task Properties (slot, PID, checkpoint, deadline, RAM)"),
+            ("Enter  /  v  (or ℹ button)", "Inspect Task Properties (resources, slot, PID, checkpoint, deadline, RAM)"),
             ("/  (or Filter dropdown)", "Filter All Tasks: All, Running, Queued, Suspended, Ready, Error"),
+            ("\\  (or Task Search box)", "Search All Tasks by app, task name, project, or resource"),
+            ("+ / Ins / *  (or Checkboxes)", "Mark/unmark tasks (+) or select/clear all (*) for batch Suspend/Resume/Abort"),
+            ("r  (TUI when marked)", "Resume all marked tasks (Space toggles pause/resume, x aborts marked)"),
             ("Click Column Header", "Sort Running Tasks or All Tasks by column (▲ asc / ▼ desc)"),
             ("o  /  O  (TUI)", "Cycle sort column (o) or flip sort direction ▲/▼ (O)"),
         ),

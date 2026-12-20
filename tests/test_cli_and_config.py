@@ -527,6 +527,39 @@ class TestCliAndConfig(unittest.TestCase):
             self.assertIn("Download failed", saved)
             self.assertNotIn("Scheduler backoff", saved)
 
+    def test_all_tasks_search_marked_and_resources_tui(self):
+        tasks = [
+            {
+                "app": "GPU App", "name": "gpu_t1", "project": "Einstein@Home",
+                "project_url": "https://e/", "resources": "0.5 CPUs + 1 NVIDIA GPU",
+                "resources_short": "0.5C+1NV", "state_key": "running", "state_label": "Running",
+                "fraction": 0.6, "elapsed": "0:05:00", "cpu": "0:01:00", "remaining": "0:03:00",
+            },
+            {
+                "app": "CPU App", "name": "cpu_t2", "project": "PrimeGrid",
+                "project_url": "https://p/", "resources": "",
+                "resources_short": "1 CPU", "state_key": "queued", "state_label": "Queued",
+                "fraction": 0.0, "elapsed": "0:00:00", "cpu": "0:00:00", "remaining": "0:20:00",
+            },
+        ]
+        rendered = terminal_views.build_dashboard(
+            all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
+            cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+            active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+            active_tab=1, cfg={"refresh_seconds": 2}, error=None,
+            task_filter="all", task_query="nvidia", marked_tasks={("https://e/", "gpu_t1")},
+        )
+        lines = rendered.splitlines()
+        actions = {act: (r_min, c_min, c_max) for r_min, _r_max, c_min, c_max, act in terminal_box._hitboxes}
+        self.assertIn("TASK_SEARCH", actions)
+        r_min, c_min, c_max = actions["TASK_SEARCH"]
+        self.assertEqual(terminal_theme.ANSI_RE.sub("", lines[r_min - 1])[c_min - 1 : c_max], '[ \\: "nvidia" ]')
+        plain = terminal_theme.ANSI_RE.sub("", rendered)
+        self.assertIn("Marked 1 task(s):", plain)
+        self.assertIn("✓", plain)
+        self.assertIn("gpu_t1", plain)
+        self.assertNotIn("cpu_t2", plain)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -672,6 +672,45 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         ok_empty, _ = boinc_rpc.export_messages_to_file(msgs, "   ")
         self.assertFalse(ok_empty)
 
+    def test_resources_parsing_and_task_text_search(self):
+        self.assertEqual(boinc_rpc.compact_resources(""), "1 CPU")
+        self.assertEqual(boinc_rpc.compact_resources("0.5 CPUs + 1 NVIDIA GPU"), "0.5C+1NV")
+        self.assertEqual(boinc_rpc.compact_resources("0.25 CPUs + 1 AMD/ATI GPU"), "0.25C+1AMD")
+
+        state_xml = """<boinc_gui_rpc_reply>
+<client_state>
+  <project>
+    <master_url>https://einstein.example/</master_url>
+    <project_name>Einstein@Home</project_name>
+  </project>
+  <app>
+    <name>gw_gpu</name>
+    <user_friendly_name>Gravitational Wave GPU</user_friendly_name>
+  </app>
+  <workunit>
+    <name>wu_gpu_1</name>
+    <app_name>gw_gpu</app_name>
+  </workunit>
+  <result>
+    <name>wu_gpu_1_0</name>
+    <wu_name>wu_gpu_1</wu_name>
+    <project_url>https://einstein.example/</project_url>
+    <state>2</state>
+    <resources>0.5 CPUs + 1 NVIDIA GPU</resources>
+  </result>
+</client_state>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", return_value=state_xml):
+            tasks, err = boinc_rpc.get_all_tasks(host="h1")
+        self.assertIsNone(err)
+        self.assertEqual(tasks[0]["project"], "Einstein@Home")
+        self.assertEqual(tasks[0]["resources"], "0.5 CPUs + 1 NVIDIA GPU")
+        self.assertEqual(tasks[0]["resources_short"], "0.5C+1NV")
+
+        self.assertEqual(len(boinc_rpc.filter_and_sort_tasks(tasks, "all", "default", False, query="nvidia")), 1)
+        self.assertEqual(len(boinc_rpc.filter_and_sort_tasks(tasks, "all", "default", False, query="einstein")), 1)
+        self.assertEqual(len(boinc_rpc.filter_and_sort_tasks(tasks, "all", "default", False, query="primegrid")), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

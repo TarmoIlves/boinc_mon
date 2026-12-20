@@ -231,6 +231,36 @@ class TestBoincActions(unittest.TestCase):
         self.assertEqual(res_rel, "Reloaded local computing preferences")
         mock_rel.assert_called_once_with(cwd=None, host=None, passwd=None)
 
+    def test_batch_task_action_and_tui_batch_abort(self):
+        import io
+        from contextlib import redirect_stdout
+        import boinc_watch
+
+        items = [
+            {"project_url": "https://p.example/", "name": "t1"},
+            {"project_url": "https://p.example/", "name": "t2"},
+        ]
+        with patch("core.boinc_actions._rpc_call", return_value=OK_REPLY):
+            ok_c, fail_c, msg = boinc_actions.batch_task_action(items, "suspend", host="h1")
+        self.assertEqual((ok_c, fail_c), (2, 0))
+        self.assertEqual(msg, "Suspended 2/2 task(s)")
+
+        err_reply = "<boinc_gui_rpc_reply><error>Not found</error></boinc_gui_rpc_reply>"
+        with patch("core.boinc_actions._rpc_call", side_effect=[OK_REPLY, err_reply]):
+            ok_c2, fail_c2, msg2 = boinc_actions.batch_task_action(items, "abort", host="h1")
+        self.assertEqual((ok_c2, fail_c2), (1, 1))
+        self.assertIn("1 failed", msg2)
+
+        self.assertEqual(boinc_actions.batch_task_action([], "resume")[2], "No tasks selected")
+        self.assertIn("Invalid", boinc_actions.batch_task_action(items, "bogus")[2])
+
+        with redirect_stdout(io.StringIO()), \
+             patch("builtins.input", return_value="y"), \
+             patch("core.boinc_actions.batch_task_action", return_value=(2, 0, "Aborted 2/2 task(s)")) as mock_b:
+            res = boinc_watch._prompt_abort_tasks_batch(items, None, "h1", None)
+        self.assertEqual(res, "Aborted 2/2 task(s)")
+        mock_b.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@ import shutil
 from core.boinc_rpc import (
     LOG_FILTER_LABELS,
     TASK_FILTER_LABELS,
+    compact_resources,
     filter_and_sort_tasks,
     filter_messages,
     fmt_credit,
@@ -155,7 +156,7 @@ def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes)
     return " ".join(parts)
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query=""):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -208,7 +209,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
     if all_tasks is not None:
         tab_hints = {
             0: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Pause │ x Abort │ Ent Info │ q Quit",
-            1: "? Help │ / Filter │ o/O Sort │ Spc Pause │ x Abort │ Ent Info │ q Quit",
+            1: "? Help │ / Filter │ \\ Search │ +/* Mark │ Spc Pause │ x Abort │ q Quit",
             2: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Retry │ x Abort │ 1-4 Tab │ q Quit",
             3: "? Help │ ↑/↓ Host │ Ent Open │ f Bulk Actions │ 1-4 Tab │ q Quit",
         }
@@ -271,28 +272,41 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         rows.append(None)
         if active_tab in (0, 1):
             ts_mode = (task_sort or "default").strip().lower()
+            marked_set = set(marked_tasks or ())
+            show_res_col = target_w >= 110
             if active_tab == 0:
                 shown = filter_and_sort_tasks(running_tasks, "all", ts_mode, task_sort_desc)
             else:
                 tf_mode = (task_filter or "all").strip().lower()
                 if tf_mode not in TASK_FILTER_LABELS:
                     tf_mode = "all"
-                shown = filter_and_sort_tasks(all_tasks or [], tf_mode, ts_mode, task_sort_desc)
+                clean_tq = (task_query or "").strip()
+                shown = filter_and_sort_tasks(all_tasks or [], tf_mode, ts_mode, task_sort_desc, query=clean_tq)
                 ctrl_row_num = len(rows) + 2
                 f_lbl = f"[ /: Filter: {TASK_FILTER_LABELS[tf_mode]} ]"
+                s_lbl = f'[ \\: "{truncate(clean_tq, 10)}" ]' if clean_tq else "[ \\: Search ]"
                 total_all = len(all_tasks or [])
-                cnt_lbl = f"({len(shown)}/{total_all})" if tf_mode != "all" else f"({total_all})"
+                has_tf = tf_mode != "all" or bool(clean_tq)
+                cnt_lbl = f"({len(shown)}/{total_all})" if has_tf else f"({total_all})"
                 f_col = CYAN if tf_mode == "all" else YELLOW
+                s_col = YELLOW if clean_tq else CYAN
                 hitboxes.append((ctrl_row_num, ctrl_row_num, 3, 3 + len(f_lbl) - 1, "CYCLE_TASK_FILTER"))
-                hint_txt = f"{GRAY}(Click header or o/O to sort){RESET}"
-                rows.append(f"{BOLD}{f_col}{f_lbl}{RESET}  {GRAY}{cnt_lbl}{RESET}  {hint_txt}")
+                c_srch = 3 + len(f_lbl) + 2
+                hitboxes.append((ctrl_row_num, ctrl_row_num, c_srch, c_srch + len(s_lbl) - 1, "TASK_SEARCH"))
+                rows.append(
+                    f"{BOLD}{f_col}{f_lbl}{RESET}  {BOLD}{s_col}{s_lbl}{RESET}  {GRAY}{cnt_lbl}{RESET}"
+                )
+                if marked_set:
+                    b_line = f"Marked {len(marked_set)} task(s): Spc Pause/Resume │ r Resume │ x Abort │ * Clear"
+                    rows.append(f"{BOLD}{YELLOW}{truncate(b_line, target_w)}{RESET}")
                 rows.append(None)
 
             if not shown:
                 if active_tab == 0:
                     msg = "No tasks currently executing."
                 elif all_tasks:
-                    msg = f"No tasks matching filter '{TASK_FILTER_LABELS[tf_mode]}' ({len(all_tasks)} total)."
+                    q_hint = f" & '{clean_tq}'" if clean_tq else ""
+                    msg = f"No tasks matching filter '{TASK_FILTER_LABELS[tf_mode]}'{q_hint} ({len(all_tasks)} total)."
                 else:
                     msg = "No tasks in queue."
                 rows.append(f"{YELLOW}{msg}{RESET}")
@@ -300,20 +314,23 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 if active_tab == 0:
                     win_sz = window_size if window_size is not None else max(1, len(shown))
                     start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
-                    name_w = max(14, target_w - 91)
+                    res_w = 11 if show_res_col else 0
+                    name_w = max(14, target_w - 91 - (res_w + 1 if show_res_col else 0))
                     hdr_row_num = len(rows) + 2
+                    run_cols = [
+                        ("APPLICATION", 24, "left", "app"),
+                        ("TASK NAME", name_w, "left", "name"),
+                    ]
+                    if show_res_col:
+                        run_cols.append(("RESOURCES", res_w, "left", None))
+                    run_cols.extend([
+                        ("PROGRESS", 29, "left", "progress"),
+                        ("ELAPSED", 11, "right", "elapsed"),
+                        ("CPU TIME", 11, "right", "cpu"),
+                        ("REMAINING", 11, "right", "remaining"),
+                    ])
                     rows.append(
-                        _build_sortable_header(
-                            [
-                                ("APPLICATION", 24, "left", "app"),
-                                ("TASK NAME", name_w, "left", "name"),
-                                ("PROGRESS", 29, "left", "progress"),
-                                ("ELAPSED", 11, "right", "elapsed"),
-                                ("CPU TIME", 11, "right", "cpu"),
-                                ("REMAINING", 11, "right", "remaining"),
-                            ],
-                            ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes,
-                        )
+                        _build_sortable_header(run_cols, ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes)
                     )
                     rows.append(None)
                     for r_i in range(start, end):
@@ -321,6 +338,11 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         sel = f"{BOLD}{accent}▸{RESET}" if r_i == sel_idx else " "
                         app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 22):<23}{RESET}"
                         name_col = f"{WHITE}{truncate(t['name'], name_w - 1):<{name_w}}{RESET}"
+                        res_part = ""
+                        if show_res_col:
+                            r_short = t.get("resources_short") or compact_resources(t.get("resources"))
+                            r_col = CYAN if ("nv" in r_short.lower() or "amd" in r_short.lower() or "gpu" in r_short.lower()) else GRAY
+                            res_part = f" {r_col}{truncate(r_short, res_w):<{res_w}}{RESET}"
                         bar = make_progress_bar(t["fraction"])
                         r_num = len(rows) + 2
                         hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
@@ -328,7 +350,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
                         rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
                         rows.append(
-                            f"{sel}{app_col} {name_col} {bar} "
+                            f"{sel}{app_col} {name_col}{res_part} {bar} "
                             f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}"
                         )
                     if len(shown) > win_sz:
@@ -337,26 +359,41 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 else:
                     win_sz = window_size if window_size is not None else 25
                     start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
-                    all_name_w = max(16, target_w - 81)
+                    res_w = 11 if show_res_col else 0
+                    all_name_w = max(16, target_w - 81 - (res_w + 1 if show_res_col else 0))
                     hdr_row_num = len(rows) + 2
+                    all_cols = [
+                        ("APPLICATION", 21, "left", "app"),
+                        ("TASK NAME", all_name_w, "left", "name"),
+                    ]
+                    if show_res_col:
+                        all_cols.append(("RESOURCES", res_w, "left", None))
+                    all_cols.extend([
+                        ("STATE", 16, "left", "state"),
+                        ("PROGRESS", 29, "left", "progress"),
+                        ("REMAINING", 11, "right", "remaining"),
+                    ])
                     rows.append(
-                        _build_sortable_header(
-                            [
-                                ("APPLICATION", 21, "left", "app"),
-                                ("TASK NAME", all_name_w, "left", "name"),
-                                ("STATE", 16, "left", "state"),
-                                ("PROGRESS", 29, "left", "progress"),
-                                ("REMAINING", 11, "right", "remaining"),
-                            ],
-                            ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes,
-                        )
+                        _build_sortable_header(all_cols, ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes)
                     )
                     rows.append(None)
                     for r_i in range(start, end):
                         t = shown[r_i]
-                        sel = f"{BOLD}{accent}▸{RESET}" if r_i == sel_idx else " "
+                        t_key = (t.get("project_url", ""), t.get("name", ""))
+                        is_marked = t_key in marked_set
+                        if is_marked:
+                            sel = f"{BOLD}{YELLOW}✓{RESET}"
+                        elif r_i == sel_idx:
+                            sel = f"{BOLD}{accent}▸{RESET}"
+                        else:
+                            sel = " "
                         app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 19):<20}{RESET}"
                         name_col = f"{WHITE}{truncate(t['name'], all_name_w - 1):<{all_name_w}}{RESET}"
+                        res_part = ""
+                        if show_res_col:
+                            r_short = t.get("resources_short") or compact_resources(t.get("resources"))
+                            r_col = CYAN if ("nv" in r_short.lower() or "amd" in r_short.lower() or "gpu" in r_short.lower()) else GRAY
+                            res_part = f" {r_col}{truncate(r_short, res_w):<{res_w}}{RESET}"
                         st_col = GREEN if t["state_key"] == "running" else (RED if t["state_key"] == "error" else YELLOW)
                         bar = make_progress_bar(t["fraction"])
                         r_num = len(rows) + 2
@@ -365,7 +402,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
                         rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
                         rows.append(
-                            f"{sel}{app_col} {name_col} {st_col}{t['state_label']:<16}{RESET} "
+                            f"{sel}{app_col} {name_col}{res_part} {st_col}{t['state_label']:<16}{RESET} "
                             f"{bar} {rem_col}{rem_txt:>11}{RESET}"
                         )
                     if len(shown) > win_sz:

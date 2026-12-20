@@ -10,6 +10,7 @@ from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_po
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
 from gui.gtk_props import (
     AbortTaskConfirmDialog,
+    AbortTasksBatchConfirmDialog,
     AbortTransferConfirmDialog,
     DiskUsageDialog,
     HelpDialog,
@@ -54,6 +55,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._last_notices = {}
         self._last_notice_poll = {}
         self._all_task_filter = "all"
+        self._all_task_query = ""
+        self._selected_all_tasks = set()
         self._task_sort = {
             "running": ("default", False),
             "all": ("default", False),
@@ -206,11 +209,38 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         )
         self.dd_task_filter.set_tooltip_text("Filter All Tasks by state")
         self.dd_task_filter.connect("notify::selected", self._on_all_task_filter_changed)
+
+        self.e_task_search = Gtk.SearchEntry()
+        self.e_task_search.set_placeholder_text("Search tasks / project...")
+        self.e_task_search.set_size_request(210, -1)
+        self.e_task_search.set_tooltip_text("Filter All Tasks by app, task name, project, or resource")
+        self.e_task_search.connect("search-changed", self._on_all_task_search_changed)
+
         self.lbl_all_count = Gtk.Label(label="", xalign=1, hexpand=True)
         self.lbl_all_count.add_css_class("muted")
-        for w in (lbl_af, self.dd_task_filter, self.lbl_all_count):
+        for w in (lbl_af, self.dd_task_filter, self.e_task_search, self.lbl_all_count):
             all_bar.append(w)
         all_page.append(all_bar)
+
+        self.batch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, visible=False)
+        self.lbl_batch_sel = Gtk.Label(label="0 selected", xalign=0)
+        self.lbl_batch_sel.add_css_class("accent")
+        btn_bsus = Gtk.Button(label="⏸ Suspend")
+        btn_bsus.add_css_class("mini-btn")
+        btn_bsus.connect("clicked", lambda *_: self._on_batch_task_action("suspend"))
+        btn_bres = Gtk.Button(label="▶ Resume")
+        btn_bres.add_css_class("mini-btn")
+        btn_bres.connect("clicked", lambda *_: self._on_batch_task_action("resume"))
+        btn_bab = Gtk.Button(label="✕ Abort")
+        btn_bab.add_css_class("mini-btn")
+        btn_bab.add_css_class("status-err")
+        btn_bab.connect("clicked", lambda *_: self._on_batch_task_action("abort"))
+        btn_bclr = Gtk.Button(label="Clear")
+        btn_bclr.add_css_class("mini-btn")
+        btn_bclr.connect("clicked", lambda *_: self._clear_task_selection())
+        for w in (self.lbl_batch_sel, btn_bsus, btn_bres, btn_bab, btn_bclr):
+            self.batch_bar.append(w)
+        all_page.append(self.batch_bar)
 
         self.all_tasks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         sc_all = Gtk.ScrolledWindow(vexpand=True)
@@ -273,6 +303,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _reset_panels(self):
         self._last_all_tasks = []
         self._last_running_tasks = []
+        self._selected_all_tasks.clear()
+        self._update_batch_bar()
         self.projects_panel.reset()
         self.running_panel.reset()
         self.fleet_panel.reset()
@@ -284,6 +316,71 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if 0 <= f_idx < len(boinc_rpc.TASK_FILTER_MODES):
             self._all_task_filter = boinc_rpc.TASK_FILTER_MODES[f_idx]
         self._render_all_tasks()
+
+    def _on_all_task_search_changed(self, entry):
+        self._all_task_query = entry.get_text().strip()
+        self._render_all_tasks()
+
+    def _update_batch_bar(self):
+        cnt = len(self._selected_all_tasks)
+        self.lbl_batch_sel.set_text(f"{cnt} selected")
+        self.batch_bar.set_visible(cnt > 0)
+
+    def _on_toggle_task_select(self, t_key, checked):
+        if checked:
+            self._selected_all_tasks.add(t_key)
+        else:
+            self._selected_all_tasks.discard(t_key)
+        self._update_batch_bar()
+
+    def _on_toggle_all_tasks(self, keys, checked):
+        if checked:
+            self._selected_all_tasks.update(keys)
+        else:
+            for k in keys:
+                self._selected_all_tasks.discard(k)
+        self._update_batch_bar()
+        self._render_all_tasks()
+
+    def _clear_task_selection(self):
+        self._selected_all_tasks.clear()
+        self._update_batch_bar()
+        self._render_all_tasks()
+
+    def _on_batch_task_action(self, action):
+        chosen = [
+            t for t in self._last_all_tasks
+            if (t.get("project_url", ""), t.get("name", "")) in self._selected_all_tasks
+        ]
+        if not chosen:
+            self._clear_task_selection()
+            return
+        if action == "abort":
+            AbortTasksBatchConfirmDialog(
+                self,
+                chosen,
+                lambda items: self._run_batch_task_action(items, "abort"),
+            ).present()
+            return
+        self._run_batch_task_action(chosen, action)
+
+    def _run_batch_task_action(self, items, action):
+        active, _ = self._active_host()
+        h_addr, h_pass = active.get("host"), active.get("passwd")
+
+        def worker():
+            ok_cnt, fail_cnt, msg = boinc_actions.batch_task_action(
+                items, action, cwd=self.data_dir, host=h_addr, passwd=h_pass
+            )
+            GLib.idle_add(self._on_batch_task_done, fail_cnt == 0, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_batch_task_done(self, ok, msg):
+        self._selected_all_tasks.clear()
+        self._update_batch_bar()
+        self._on_action_done(ok, msg)
+        return False
 
     def _on_task_header_sort(self, tab_name, col_key):
         cur_k, cur_d = self._task_sort.get(tab_name, ("default", False))
@@ -299,12 +396,16 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.running_panel.update(shown, sort_state=(s_key, s_desc))
 
     def _render_all_tasks(self):
+        valid_keys = {(t.get("project_url", ""), t.get("name", "")) for t in self._last_all_tasks}
+        self._selected_all_tasks.intersection_update(valid_keys)
+        self._update_batch_bar()
+
         total = len(self._last_all_tasks)
         s_key, s_desc = self._task_sort["all"]
         shown = boinc_rpc.filter_and_sort_tasks(
-            self._last_all_tasks, self._all_task_filter, s_key, s_desc
+            self._last_all_tasks, self._all_task_filter, s_key, s_desc, query=self._all_task_query
         )
-        if self._all_task_filter != "all":
+        if self._all_task_filter != "all" or self._all_task_query:
             self.lbl_all_count.set_text(f"Showing {len(shown)}/{total}")
         else:
             self.lbl_all_count.set_text(f"{total} task(s)" if total else "")
@@ -314,6 +415,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._on_task_action,
             sort_state=(s_key, s_desc),
             on_sort=lambda col: self._on_task_header_sort("all", col),
+            selected_keys=self._selected_all_tasks,
+            on_toggle_select=self._on_toggle_task_select,
+            on_toggle_all=self._on_toggle_all_tasks,
         )
 
     def _active_host(self):

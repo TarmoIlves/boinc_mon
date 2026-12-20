@@ -44,7 +44,9 @@ class TaskPropertiesDialog(Gtk.Window):
             ("Application", f"{task.get('app', 'Unknown')} (v{task.get('ver_num', 'N/A')})"),
             ("Task Name", task.get("name", "")),
             ("Workunit Name", task.get("wu_name", "")),
+            ("Project", task.get("project") or task.get("project_url", "")),
             ("Project URL", task.get("project_url", "")),
+            ("Resources", task.get("resources") or "1 CPU"),
             ("State", f"{task.get('state_label', '')} ({task.get('fraction', 0.0) * 100:.2f}%)"),
             ("Elapsed Time", task.get("elapsed", "0:00:00")),
             ("CPU Time", task.get("cpu", "0:00:00")),
@@ -95,6 +97,55 @@ class AbortTaskConfirmDialog(Gtk.Window):
         btn_yes = Gtk.Button(label="Abort Task")
         btn_yes.add_css_class("status-err")
         btn_yes.connect("clicked", lambda *_: (on_confirm(task), self.close()))
+        btn_bar.append(btn_no)
+        btn_bar.append(btn_yes)
+        box.append(btn_bar)
+
+
+class AbortTasksBatchConfirmDialog(Gtk.Window):
+    def __init__(self, parent, tasks, on_confirm):
+        items = list(tasks or [])
+        super().__init__(title=f"Abort {len(items)} Workunit(s)", transient_for=parent, modal=True, default_width=480)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        self.set_child(box)
+
+        preview = [f"• {t.get('name', '')}" for t in items[:6]]
+        if len(items) > 6:
+            preview.append(f"... and {len(items) - 6} more")
+        lbl = Gtk.Label(
+            label=(
+                f"Abort {len(items)} selected task(s)?\n"
+                f"All computation progress for these workunits will be permanently lost:\n\n"
+                + "\n".join(preview)
+            ),
+            xalign=0,
+            wrap=True,
+        )
+        box.append(lbl)
+
+        btn_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=8,
+            halign=Gtk.Align.END,
+            vexpand=True,
+            valign=Gtk.Align.END,
+        )
+        btn_no = Gtk.Button(label="Cancel")
+        btn_no.connect("clicked", lambda *_: self.close())
+        btn_yes = Gtk.Button(label=f"Abort {len(items)} Task(s)")
+        btn_yes.add_css_class("status-err")
+        btn_yes.connect("clicked", lambda *_: (on_confirm(items), self.close()))
         btn_bar.append(btn_no)
         btn_bar.append(btn_yes)
         box.append(btn_bar)
