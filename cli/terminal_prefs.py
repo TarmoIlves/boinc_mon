@@ -179,10 +179,65 @@ CC_FIELDS = [
     ("flg", "http_debug", "Log: http_debug", "bool", 0, 1),
 ]
 
+def _prompt_exclusive_apps(excl_apps, excl_gpu_apps, host_label):
+    changed = False
+    while True:
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}🎮 EXCLUSIVE APPLICATIONS (cc_config.xml) — {host_label}{RESET}")
+        print(f"{GRAY}Suspend BOINC automatically while these executables are running.{RESET}\n")
+
+        combined = []
+        print(f"  {BOLD}{WHITE}EXCLUSIVE APPS (Suspend CPU + GPU){RESET}")
+        if not excl_apps:
+            print(f"    {GRAY}None configured.{RESET}")
+        else:
+            for app in excl_apps:
+                combined.append(("cpu", app))
+                print(f"    {CYAN}[{len(combined):>2}]{RESET} {WHITE}{app}{RESET}")
+
+        print(f"\n  {BOLD}{WHITE}EXCLUSIVE GPU APPS (Suspend GPU only){RESET}")
+        if not excl_gpu_apps:
+            print(f"    {GRAY}None configured.{RESET}")
+        else:
+            for app in excl_gpu_apps:
+                combined.append(("gpu", app))
+                print(f"    {CYAN}[{len(combined):>2}]{RESET} {YELLOW}{app}{RESET}")
+
+        print()
+        print(
+            f"  {BOLD}{GREEN}[a]{RESET} Add CPU+GPU App   "
+            f"{BOLD}{YELLOW}[g]{RESET} Add GPU-only App   "
+            f"{BOLD}{RED}[d]{RESET} Remove #   "
+            f"{BOLD}{CYAN}[Enter]{RESET} Return"
+        )
+        choice = input(f"\n{WHITE}Action [a/g/d/Enter]: {RESET}").strip().lower()
+        if not choice or choice == "q":
+            return changed
+        elif choice == "a":
+            name = input(f"{WHITE}Executable name (e.g. blender, steam): {RESET}").strip()
+            if name and name not in excl_apps:
+                excl_apps.append(name)
+                changed = True
+        elif choice == "g":
+            name = input(f"{WHITE}GPU executable name (e.g. obs, ffmpeg): {RESET}").strip()
+            if name and name not in excl_gpu_apps:
+                excl_gpu_apps.append(name)
+                changed = True
+        elif choice == "d" and combined:
+            num_s = input(f"{WHITE}Remove item #[1-{len(combined)}]: {RESET}").strip()
+            if num_s.isdigit() and 1 <= int(num_s) <= len(combined):
+                kind, name = combined[int(num_s) - 1]
+                target = excl_apps if kind == "cpu" else excl_gpu_apps
+                if name in target:
+                    target.remove(name)
+                    changed = True
+
+
 def prompt_cc_config(active_host, data_dir):
     host_label = active_host.get("name") or active_host.get("host") or "Localhost"
     h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
     opts, flags, extra_opts, base_xml, has_ex, err = boinc_cc_config.load_cc_config(active_host, cwd=data_dir)
+    excl_apps, excl_gpu_apps = boinc_cc_config.parse_exclusive_apps(base_xml)
     dirty = False
 
     while True:
@@ -215,17 +270,23 @@ def prompt_cc_config(active_host, data_dir):
                 disp = f"{YELLOW}{val}{RESET}" if val else f"{GRAY}(removed){RESET}"
             print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{label:<40}{RESET} {disp}")
 
+        excl_total = len(excl_apps) + len(excl_gpu_apps)
+        excl_tag = f" ({excl_total})" if excl_total else ""
         print()
         print(
             f"  {BOLD}{GREEN}[w]{RESET} Save & Apply   "
-            f"{BOLD}{YELLOW}[a]{RESET} Add/Set Custom <option>   "
-            f"{BOLD}{CYAN}[r]{RESET} Reload Disk XML   "
+            f"{BOLD}{YELLOW}[e]{RESET} Exclusive Apps{excl_tag}   "
+            f"{BOLD}{YELLOW}[a]{RESET} Add <option>   "
+            f"{BOLD}{CYAN}[r]{RESET} Reload XML   "
             f"{BOLD}{GRAY}[q]{RESET} Cancel"
         )
-        choice = input(f"\n{WHITE}Select #[1-{len(dynamic_fields)}] to edit, or action [w/a/r/q]: {RESET}").strip().lower()
+        choice = input(f"\n{WHITE}Select #[1-{len(dynamic_fields)}] to edit, or action [w/e/a/r/q]: {RESET}").strip().lower()
 
         if choice in ("q", "quit", "exit") or (not choice and not dirty):
             return "Cancelled"
+        elif choice == "e":
+            if _prompt_exclusive_apps(excl_apps, excl_gpu_apps, host_label):
+                dirty = True
         elif choice == "r":
             ok, msg = boinc_actions.read_cc_config(cwd=data_dir, host=h_addr, passwd=h_pass)
             return "Reloaded cc_config.xml" if ok else f"Err: {msg}"
@@ -242,11 +303,24 @@ def prompt_cc_config(active_host, data_dir):
                                 opts[tag] = int(float(val))
                             except ValueError:
                                 pass
+                    elif tag == "exclusive_app":
+                        if val not in excl_apps:
+                            excl_apps.append(val)
+                    elif tag == "exclusive_gpu_app":
+                        if val not in excl_gpu_apps:
+                            excl_gpu_apps.append(val)
                     else:
                         extra_opts[tag] = val
                     dirty = True
         elif choice == "w":
-            merged = boinc_cc_config.merge_cc_config_xml(base_xml, opts, flags, extra_opts)
+            merged = boinc_cc_config.merge_cc_config_xml(
+                base_xml,
+                opts,
+                flags,
+                extra_opts,
+                exclusive_apps=excl_apps,
+                exclusive_gpu_apps=excl_gpu_apps,
+            )
             ok, msg = boinc_cc_config.save_cc_config(merged, active_host, cwd=data_dir)
             return msg if ok else f"Err: {msg}"
         elif choice.isdigit():

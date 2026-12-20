@@ -103,6 +103,68 @@ class TestBoincCcConfig(unittest.TestCase):
         self.assertIn("<set_cc_config>", rpc_mock.call_args_list[0][0][2])
         self.assertEqual(rpc_mock.call_args_list[1][0][2], "<read_cc_config/>")
 
+    def test_exclusive_apps_parse_merge_and_preserve(self):
+        xml_in = """<cc_config>
+  <log_flags/>
+  <options>
+    <ncpus>4</ncpus>
+    <exclusive_app>steam</exclusive_app>
+    <exclusive_app>blender</exclusive_app>
+    <exclusive_app>steam</exclusive_app>
+    <exclusive_gpu_app>obs</exclusive_gpu_app>
+    <exclude_gpu><url>https://example.org/</url></exclude_gpu>
+  </options>
+</cc_config>"""
+        opts, flags, extra, clean = boinc_cc_config.parse_cc_config(xml_in)
+        self.assertEqual(extra, {})  # exclusive_app tags stay out of single-value extra_opts
+        cpu_apps, gpu_apps = boinc_cc_config.parse_exclusive_apps(clean)
+        self.assertEqual(cpu_apps, ["steam", "blender"])
+        self.assertEqual(gpu_apps, ["obs"])
+
+        # Passing None preserves existing exclusive_app tags untouched
+        merged_keep = boinc_cc_config.merge_cc_config_xml(clean, opts, flags, extra)
+        self.assertEqual(boinc_cc_config.parse_exclusive_apps(merged_keep), (["steam", "blender"], ["obs"]))
+
+        # Passing updated lists replaces them cleanly while preserving <exclude_gpu>
+        merged_upd = boinc_cc_config.merge_cc_config_xml(
+            clean,
+            opts,
+            flags,
+            extra,
+            exclusive_apps=["blender", "godot"],
+            exclusive_gpu_apps=["ffmpeg", "ffmpeg"],
+        )
+        root = ET.fromstring(merged_upd)
+        self.assertEqual([e.text for e in root.findall("options/exclusive_app")], ["blender", "godot"])
+        self.assertEqual([e.text for e in root.findall("options/exclusive_gpu_app")], ["ffmpeg"])
+        self.assertIsNotNone(root.find("options/exclude_gpu"))
+
+    def test_tui_cc_config_exclusive_apps_workflow(self):
+        import io
+        from contextlib import redirect_stdout
+        from cli import terminal_prefs
+
+        saved = {}
+
+        def fake_save(xml_body, host_cfg=None, cwd=None):
+            saved["xml"] = xml_body
+            return True, "cc_config.xml saved & reloaded"
+
+        base = "<cc_config><log_flags/><options><exclusive_app>old_game</exclusive_app></options></cc_config>"
+        # [e] Exclusive Apps -> [a] add blender -> [g] add obs -> [d] remove #1 (old_game) -> Enter return -> [w] save
+        inputs = ["e", "a", "blender", "g", "obs", "d", "1", "", "w"]
+        with redirect_stdout(io.StringIO()), \
+             patch(
+                 "core.boinc_cc_config.load_cc_config",
+                 return_value=(dict(boinc_cc_config.DEFAULT_OPTIONS), dict(boinc_cc_config.DEFAULT_LOG_FLAGS), {}, base, True, None),
+             ), \
+             patch("core.boinc_cc_config.save_cc_config", side_effect=fake_save), \
+             patch("builtins.input", side_effect=inputs):
+            msg = terminal_prefs.prompt_cc_config({"name": "Local", "host": None}, None)
+
+        self.assertEqual(msg, "cc_config.xml saved & reloaded")
+        self.assertEqual(boinc_cc_config.parse_exclusive_apps(saved["xml"]), (["blender"], ["obs"]))
+
 
 if __name__ == "__main__":
     unittest.main()

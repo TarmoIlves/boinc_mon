@@ -2,8 +2,10 @@ import threading
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_cc_config
+from gui.gtk_theme import clear_box
 
 class CcConfigDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_done):
@@ -16,8 +18,19 @@ class CcConfigDialog(Gtk.Window):
         self._opt_widgets = {}
         self._flag_widgets = {}
         self._extra_entries = {}
+        self._excl_apps = []
+        self._excl_gpu_apps = []
         self._base_xml = boinc_cc_config.BASE_XML
         self._syncing_tabs = False
+        self._prev_page = 0
+        self._raw_xml_page_idx = 3
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
@@ -81,7 +94,36 @@ class CcConfigDialog(Gtk.Window):
             self._flag_widgets[fkey] = chk
         self.nb.append_page(g_flg, Gtk.Label(label="Log Flags"))
 
-        # Tab 3: Raw XML Editor
+        # Tab 3: Exclusive Applications (<exclusive_app> & <exclusive_gpu_app>)
+        sc_excl = Gtk.ScrolledWindow(vexpand=True)
+        excl_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(excl_wrap, f"set_margin_{m}")(14)
+        sc_excl.set_child(excl_wrap)
+
+        lbl_excl_hint = Gtk.Label(
+            label="Suspend BOINC automatically when these applications are running (executable filename, e.g. steam, blender, obs):",
+            xalign=0,
+            wrap=True,
+        )
+        lbl_excl_hint.add_css_class("muted")
+        excl_wrap.append(lbl_excl_hint)
+
+        self._excl_cpu_list = self._build_excl_section(
+            excl_wrap,
+            "EXCLUSIVE APPS (SUSPEND CPU + GPU)",
+            "Executable name (e.g. blender, steam)",
+            gpu_only=False,
+        )
+        self._excl_gpu_list = self._build_excl_section(
+            excl_wrap,
+            "EXCLUSIVE GPU APPS (SUSPEND GPU ONLY)",
+            "GPU app name (e.g. obs, ffmpeg)",
+            gpu_only=True,
+        )
+        self.nb.append_page(sc_excl, Gtk.Label(label="Exclusive Apps"))
+
+        # Tab 4: Raw XML Editor
         sc_xml = Gtk.ScrolledWindow(vexpand=True)
         self.xml_view = Gtk.TextView(monospace=True)
         self.xml_view.add_css_class("log-view")
@@ -190,6 +232,67 @@ class CcConfigDialog(Gtk.Window):
         dlg.present()
         e_tag.grab_focus()
 
+    def _build_excl_section(self, parent_box, title_txt, placeholder, gpu_only=False):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("card-box")
+        lbl = Gtk.Label(label=title_txt, xalign=0)
+        lbl.add_css_class("section-title")
+        card.append(lbl)
+
+        add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        entry = Gtk.Entry(placeholder_text=placeholder, hexpand=True)
+        btn_add = Gtk.Button(label="+ Add")
+        btn_add.add_css_class("mini-btn")
+
+        def do_add(*_):
+            name = entry.get_text().strip()
+            if not name:
+                return
+            target = self._excl_gpu_apps if gpu_only else self._excl_apps
+            if name not in target:
+                target.append(name)
+                self._rebuild_excl_lists()
+            entry.set_text("")
+
+        btn_add.connect("clicked", do_add)
+        entry.connect("activate", do_add)
+        add_row.append(entry)
+        add_row.append(btn_add)
+        card.append(add_row)
+
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        card.append(list_box)
+        parent_box.append(card)
+        return list_box
+
+    def _rebuild_excl_lists(self):
+        for list_box, items, gpu_only in (
+            (self._excl_cpu_list, self._excl_apps, False),
+            (self._excl_gpu_list, self._excl_gpu_apps, True),
+        ):
+            clear_box(list_box)
+            if not items:
+                lbl = Gtk.Label(label="None configured.", xalign=0)
+                lbl.add_css_class("muted")
+                list_box.append(lbl)
+                continue
+            for app_name in items:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                lbl = Gtk.Label(label=app_name, xalign=0, hexpand=True)
+                btn_rm = Gtk.Button(label="✕ Remove")
+                btn_rm.add_css_class("mini-btn")
+
+                def do_rm(_b, name=app_name, is_gpu=gpu_only):
+                    target = self._excl_gpu_apps if is_gpu else self._excl_apps
+                    if name in target:
+                        target.remove(name)
+                        self._rebuild_excl_lists()
+
+                btn_rm.connect("clicked", do_rm)
+                row.append(lbl)
+                row.append(btn_rm)
+                list_box.append(row)
+
     def _collect_form_xml(self):
         opts = {
             k: (w.get_active() if isinstance(w, Gtk.CheckButton) else int(w.get_value()))
@@ -197,10 +300,18 @@ class CcConfigDialog(Gtk.Window):
         }
         flags = {k: w.get_active() for k, w in self._flag_widgets.items()}
         extra = {k: ent.get_text().strip() for k, ent in self._extra_entries.items()}
-        return boinc_cc_config.merge_cc_config_xml(self._base_xml, opts, flags, extra)
+        return boinc_cc_config.merge_cc_config_xml(
+            self._base_xml,
+            opts,
+            flags,
+            extra,
+            exclusive_apps=self._excl_apps,
+            exclusive_gpu_apps=self._excl_gpu_apps,
+        )
 
     def _apply_xml_to_form(self, xml_str):
         opts, flags, extra_opts, clean_xml = boinc_cc_config.parse_cc_config(xml_str)
+        self._excl_apps, self._excl_gpu_apps = boinc_cc_config.parse_exclusive_apps(clean_xml)
         self._base_xml = clean_xml
         for k, w in self._opt_widgets.items():
             if isinstance(w, Gtk.CheckButton):
@@ -210,19 +321,21 @@ class CcConfigDialog(Gtk.Window):
         for k, w in self._flag_widgets.items():
             w.set_active(bool(flags.get(k)))
         self._rebuild_extra_grid(extra_opts)
+        self._rebuild_excl_lists()
 
     def _on_tab_switched(self, _nb, _page, page_num):
         if self._syncing_tabs:
             return
         self._syncing_tabs = True
-        if page_num == 2:
+        if page_num == self._raw_xml_page_idx:
             merged = self._collect_form_xml()
             self._base_xml = merged
             self.xml_buf.set_text(merged)
-        else:
+        elif self._prev_page == self._raw_xml_page_idx:
             s, e = self.xml_buf.get_bounds()
             raw_txt = self.xml_buf.get_text(s, e, False)
             self._apply_xml_to_form(raw_txt)
+        self._prev_page = page_num
         self._syncing_tabs = False
 
     def _load_async(self):
@@ -263,7 +376,7 @@ class CcConfigDialog(Gtk.Window):
     def _submit(self, *_):
         self.btn_save.set_sensitive(False)
         self.btn_reload.set_sensitive(False)
-        if self.nb.get_current_page() == 2:
+        if self.nb.get_current_page() == self._raw_xml_page_idx:
             s, e = self.xml_buf.get_bounds()
             xml_body = self.xml_buf.get_text(s, e, False)
         else:

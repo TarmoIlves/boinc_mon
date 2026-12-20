@@ -32,6 +32,8 @@ DEFAULT_LOG_FLAGS = {
     "work_fetch_debug": False,
 }
 
+EXCLUSIVE_APP_TAGS = {"exclusive_app", "exclusive_gpu_app"}
+
 BASE_XML = """<cc_config>
    <log_flags>
    </log_flags>
@@ -39,6 +41,44 @@ BASE_XML = """<cc_config>
    </options>
 </cc_config>
 """
+
+
+def _dedup_app_list(items):
+    seen = set()
+    out = []
+    for raw in (items or []):
+        name = str(raw).strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append(name)
+    return out
+
+
+def parse_exclusive_apps(xml_text):
+    """Extract repeatable <exclusive_app> and <exclusive_gpu_app> lists from cc_config XML."""
+    clean_xml = _extract_cc_xml(xml_text)
+    try:
+        root = ET.fromstring(clean_xml)
+    except ET.ParseError:
+        return [], []
+
+    opt_el = root.find("options")
+    if opt_el is None:
+        return [], []
+
+    cpu_apps = []
+    gpu_apps = []
+    for child in opt_el:
+        tag = child.tag.strip()
+        val = (child.text or "").strip()
+        if not val:
+            continue
+        if tag == "exclusive_app":
+            cpu_apps.append(val)
+        elif tag == "exclusive_gpu_app":
+            gpu_apps.append(val)
+    return _dedup_app_list(cpu_apps), _dedup_app_list(gpu_apps)
 
 def _extract_cc_xml(raw_reply):
     if not raw_reply or "<cc_config" not in raw_reply:
@@ -76,6 +116,8 @@ def parse_cc_config(xml_text):
                         opts[k] = int(float(val))
                     except ValueError:
                         pass
+            elif k in EXCLUSIVE_APP_TAGS:
+                continue
             elif len(child) == 0 and val:
                 extra_opts[k] = val
 
@@ -88,8 +130,8 @@ def parse_cc_config(xml_text):
 
     return opts, flags, extra_opts, clean_xml
 
-def merge_cc_config_xml(base_xml, opts, flags, extra_opts=None):
-    """Merge curated options, custom <options> tags, and log_flags into existing XML."""
+def merge_cc_config_xml(base_xml, opts, flags, extra_opts=None, exclusive_apps=None, exclusive_gpu_apps=None):
+    """Merge curated options, custom <options> tags, exclusive apps, and log_flags into existing XML."""
     try:
         root = ET.fromstring(_extract_cc_xml(base_xml))
     except ET.ParseError:
@@ -116,7 +158,7 @@ def merge_cc_config_xml(base_xml, opts, flags, extra_opts=None):
     if isinstance(extra_opts, dict):
         for k, v in extra_opts.items():
             tag = k.strip()
-            if not tag or tag in DEFAULT_OPTIONS:
+            if not tag or tag in DEFAULT_OPTIONS or tag in EXCLUSIVE_APP_TAGS:
                 continue
             val = str(v).strip()
             child = opt_el.find(tag)
@@ -127,6 +169,18 @@ def merge_cc_config_xml(base_xml, opts, flags, extra_opts=None):
                 if child is None:
                     child = ET.SubElement(opt_el, tag)
                 child.text = val
+
+    for tag_name, app_list in (
+        ("exclusive_app", exclusive_apps),
+        ("exclusive_gpu_app", exclusive_gpu_apps),
+    ):
+        if app_list is None:
+            continue
+        for old in list(opt_el.findall(tag_name)):
+            opt_el.remove(old)
+        for app_name in _dedup_app_list(app_list):
+            el = ET.SubElement(opt_el, tag_name)
+            el.text = app_name
 
     if hasattr(ET, "indent"):
         ET.indent(root, space="   ")
