@@ -116,6 +116,12 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
         border-radius: 8px;
         padding: 10px 14px;
     }}
+    .update-banner {{
+        background-color: alpha({accent_hex}, 0.16);
+        border: 1px solid alpha({accent_hex}, 0.55);
+        border-radius: 8px;
+        padding: 6px 12px;
+    }}
     .section-title {{
         color: {accent_hex};
         font-weight: bold;

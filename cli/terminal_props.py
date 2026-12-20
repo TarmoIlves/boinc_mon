@@ -1,8 +1,9 @@
 import shutil
 from cli.terminal_box import make_progress_bar, truncate
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
-from core import boinc_actions, boinc_rpc
+from core import boinc_actions, boinc_rpc, config_manager, update_check
 from core.help_text import HELP_SECTIONS
+from core.version import APP_VERSION, RELEASES_URL
 
 _VBLOCKS = (" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█")
 
@@ -427,7 +428,7 @@ def _style_help_key(key_txt):
 
 def show_help_screen():
     print("\033[2J\033[H", end="")
-    print(f"{BOLD}{CYAN}? BOINC MONITOR — HELP & SHORTCUTS{RESET}")
+    print(f"{BOLD}{CYAN}? BOINC MONITOR v{APP_VERSION} — HELP & SHORTCUTS{RESET}")
     for section_title, items in HELP_SECTIONS:
         print(f"\n{BOLD}{WHITE}{section_title}{RESET}")
         print(f"{GRAY}{'─' * 72}{RESET}")
@@ -435,4 +436,78 @@ def show_help_screen():
             print(f"  {_style_help_key(key_txt)}  {WHITE}{desc_txt}{RESET}")
     input(f"\n{CYAN}Press Enter to return...{RESET}")
     return ""
+
+
+def show_update_screen(cfg, cached_info=None):
+    """Interactive TUI update & version view. Returns (latest_info_dict, status_notice)."""
+    info = dict(cached_info) if isinstance(cached_info, dict) else None
+    notice = ""
+
+    while True:
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}⬆ BOINC MONITOR — VERSION & UPDATES{RESET}\n")
+        print(f"  {GRAY}{'Installed version:':<24}{RESET} {BOLD}{WHITE}v{APP_VERSION}{RESET}")
+        auto_on = bool(cfg.get("check_updates", True))
+        auto_str = f"{GREEN}ON (every 24h){RESET}" if auto_on else f"{YELLOW}OFF{RESET}"
+        print(f"  {GRAY}{'Startup check:':<24}{RESET} {auto_str}")
+
+        if info is None:
+            print(f"  {GRAY}{'Update status:':<24}{RESET} {GRAY}Not checked yet in this session{RESET}")
+            print(f"  {GRAY}{'Releases page:':<24}{RESET} {CYAN}{RELEASES_URL}{RESET}")
+        elif info.get("status") == "error":
+            print(f"  {GRAY}{'Update status:':<24}{RESET} {RED}Check failed ({info.get('error') or 'network error'}){RESET}")
+            print(f"  {GRAY}{'Releases page:':<24}{RESET} {CYAN}{RELEASES_URL}{RESET}")
+        elif info.get("is_newer"):
+            lat = info.get("latest_version", "")
+            url = info.get("url") or RELEASES_URL
+            state_lbl = (
+                f"{YELLOW}v{lat} available (dismissed){RESET}"
+                if info.get("dismissed")
+                else f"{BOLD}{GREEN}v{lat} available!{RESET}"
+            )
+            print(f"  {GRAY}{'Latest release:':<24}{RESET} {state_lbl}")
+            print(f"  {GRAY}{'Release URL:':<24}{RESET} {CYAN}{url}{RESET}")
+            print(f"  {GRAY}{'How to update:':<24}{RESET} {WHITE}git pull  (or download from GitHub Releases){RESET}")
+            notes = (info.get("notes") or "").strip()
+            if notes:
+                print(f"\n  {BOLD}{WHITE}Release Notes:{RESET}")
+                for ln in notes.splitlines()[:10]:
+                    print(f"    {GRAY}{truncate(ln, 70)}{RESET}")
+        else:
+            lat = info.get("latest_version") or APP_VERSION
+            print(f"  {GRAY}{'Latest release:':<24}{RESET} {GREEN}Up to date (v{lat}){RESET}")
+            print(f"  {GRAY}{'Releases page:':<24}{RESET} {CYAN}{info.get('url') or RELEASES_URL}{RESET}")
+
+        opts = [f"{CYAN}[c]{WHITE} Check now"]
+        if info and info.get("is_newer") and info.get("update_available"):
+            opts.append(f"{YELLOW}[d]{WHITE} Dismiss v{info.get('latest_version', '')}")
+        opts.append(f"{CYAN}[a]{WHITE} Toggle startup check")
+        opts.append(f"{GRAY}[Enter]{WHITE} Return")
+
+        choice = input(f"\n  {'  │  '.join(opts)}: ").strip().lower()
+        if choice == "c":
+            print(f"\n  {GRAY}Checking GitHub releases...{RESET}")
+            info = update_check.check_for_update(cfg, force=True)
+            if info.get("config_changed") and info.get("cache_patch"):
+                cfg.update(info["cache_patch"])
+                config_manager.save_config(cfg)
+            notice = (
+                f"Update v{info['latest_version']} available"
+                if info.get("is_newer")
+                else ("Up to date" if info.get("status") == "up_to_date" else "Update check failed")
+            )
+        elif choice == "d" and info and info.get("is_newer"):
+            lat = info.get("latest_version", "")
+            update_check.dismiss_update(cfg, lat)
+            config_manager.save_config(cfg)
+            info["update_available"] = False
+            info["dismissed"] = True
+            info["status"] = "dismissed"
+            return info, f"Dismissed v{lat}"
+        elif choice == "a":
+            cfg["check_updates"] = not bool(cfg.get("check_updates", True))
+            config_manager.save_config(cfg)
+            notice = f"Startup update check: {'ON' if cfg['check_updates'] else 'OFF'}"
+        else:
+            return info, notice
 

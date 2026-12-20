@@ -31,7 +31,7 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
   - Edit and reload `global_prefs_override.xml` (CPU/RAM/swap/disk limits, idle time, task switch & checkpoint intervals, `leave_apps_in_memory`, bandwidth & daily transfer caps, work buffer, daily & day-of-week computing/network schedules) via BOINC GUI RPC.
   - Edit `cc_config.xml` (curated options, custom `<options>`, **Exclusive Applications** `<exclusive_app>` / `<exclusive_gpu_app>`, log flags, and raw XML) via GUI RPC.
   - Configure **HTTP & SOCKS (v4/v5) Proxy Settings** and `no_proxy` exclusions (`<get_proxy_settings/>` / `<set_proxy_settings>`) via GUI RPC (`☰ → Proxy Settings` / `y`).
-- **Activity Controls, System Tray, Notifications & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`), **Snooze CPU or GPU for 1 hour** with live countdown and cancel (`z` / `Z` / `💤`), run CPU benchmarks, gracefully shut down the connected BOINC client (`<quit/>` with confirmation), minimize to a native DBus **System Tray** with quick menu & desktop alerts for new Notices and failed tasks (GTK 4), open the built-in Help & Shortcuts menu (`?` / `F1`), and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
+- **Activity Controls, System Tray, Notifications, Updates & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`), **Snooze CPU or GPU for 1 hour** with live countdown and cancel (`z` / `Z` / `💤`), run CPU benchmarks, gracefully shut down the connected BOINC client (`<quit/>` with confirmation), minimize to a native DBus **System Tray** with quick menu & desktop alerts for new Notices and failed tasks (GTK 4), receive non-intrusive **startup update notifications** (cached 24h, dismissible, opt-out in Settings / TUI `V`), open the built-in Help & Shortcuts menu (`?` / `F1`), and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
 
 ## Requirements
 
@@ -94,7 +94,7 @@ cd boinc_mon
 | `a` / `d` / `U` / `P` (or Click project) | Attach / Detach (`d`) / Update all / Project properties (*Update*, *Suspend/Resume*, *NNT*, *Reset*) |
 | `D` / `G` / `N` | Disk Usage Breakdown (`D`) / Credit Statistics & Graphs (`G`) / Project Notices (`N`) |
 | `p` / `R` / `y` / `i` / `b` / `W` | Computing Prefs (`p`) / `cc_config.xml` (`R`) / Proxy (`y`) / Host Info (`i`) / Benchmarks (`b`) / Shut down BOINC (`W`) |
-| `s` / `t` / `q` | Enter SSH password or passphrase / Cycle theme / Quit |
+| `s` / `t` / `V` / `q` | Enter SSH password or passphrase / Cycle theme / Check for updates (`V`) / Quit |
 
 ## Configuration & Permissions
 

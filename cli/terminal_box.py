@@ -127,8 +127,10 @@ def read_input(timeout):
         return "PAGE_DOWN"
     if data == b" ":
         return "ROW_TOGGLE"
-    if data in (b"\r", b"\n", b"v", b"V"):
+    if data in (b"\r", b"\n", b"v"):
         return "ROW_PROPS"
+    if data == b"V":
+        return "UPDATE_INFO"
     if data in (b"i", b"I"):
         return "HOST_PROPS"
     if data in (b"x", b"X", b"\x1b[3~"):

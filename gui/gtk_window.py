@@ -1,12 +1,13 @@
 import threading
 import time
+import webbrowser
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info, update_check
 from core.notifications import NotificationTracker
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
 from gui.gtk_props import (
@@ -20,6 +21,7 @@ from gui.gtk_props import (
     ShutdownClientConfirmDialog,
     StatisticsDialog,
     TaskPropertiesDialog,
+    UpdateDialog,
 )
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
@@ -60,6 +62,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._all_task_query = ""
         self._selected_all_tasks = set()
         self._force_quit = False
+        self._update_result = None
+        self._checking_updates = False
         self._notif_tracker = NotificationTracker()
         self.tray = TrayManager(
             on_toggle_window=self._toggle_window_visibility,
@@ -169,6 +173,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         add_menu_btn("⏻ Shut Down Connected Client", self._confirm_shutdown_client)
         menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         add_menu_btn("⚙ App Preferences", self._open_settings)
+        add_menu_btn("⬆ Check for Updates", lambda *_: self._check_updates_async(force=True))
         add_menu_btn("? Help & Shortcuts (? / F1)", self._open_help)
 
         btn_menu = Gtk.MenuButton(label="☰", popover=self._menu_popover)
@@ -195,6 +200,22 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         main_box.set_margin_start(12)
         main_box.set_margin_end(12)
         self.set_child(main_box)
+
+        self.update_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, visible=False)
+        self.update_banner.add_css_class("update-banner")
+        self.lbl_update_banner = Gtk.Label(label="", xalign=0, hexpand=True, wrap=True)
+        self.lbl_update_banner.add_css_class("accent")
+        self.btn_update_open = Gtk.Button(label="Open Release")
+        self.btn_update_open.add_css_class("suggested-action")
+        self.btn_update_open.add_css_class("mini-btn")
+        self.btn_update_open.connect("clicked", self._on_open_update_url)
+        btn_update_dismiss = Gtk.Button(label="✕")
+        btn_update_dismiss.add_css_class("mini-btn")
+        btn_update_dismiss.set_tooltip_text("Dismiss notification for this version")
+        btn_update_dismiss.connect("clicked", lambda *_: self._on_dismiss_update())
+        for w in (self.lbl_update_banner, self.btn_update_open, btn_update_dismiss):
+            self.update_banner.append(w)
+        main_box.append(self.update_banner)
 
         self.projects_panel = ProjectsPanel(
             self._on_project_action,
@@ -297,6 +318,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.tray.start()
         self._poll_async()
         self._restart_timer()
+        if self.cfg.get("check_updates", True):
+            self._check_updates_async(force=False)
 
     def _toggle_window_visibility(self):
         if self.get_visible():
@@ -548,6 +571,65 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _open_help(self, *_):
         HelpDialog(self).present()
+
+    def _open_url(self, url):
+        if not url:
+            return
+        try:
+            launcher = Gtk.UriLauncher.new(url)
+            launcher.launch(self, None, None)
+        except Exception:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+
+    def _on_open_update_url(self, *_):
+        if self._update_result and self._update_result.get("url"):
+            self._open_url(self._update_result["url"])
+
+    def _on_dismiss_update(self, version=None):
+        ver = version or (self._update_result or {}).get("latest_version") or ""
+        if ver:
+            update_check.dismiss_update(self.cfg, ver)
+            config_manager.save_config(self.cfg)
+        self.update_banner.set_visible(False)
+
+    def _check_updates_async(self, force=False):
+        if self._checking_updates:
+            return
+        self._checking_updates = True
+        cfg_snap = dict(self.cfg)
+
+        def worker():
+            res = update_check.check_for_update(cfg_snap, force=force)
+            GLib.idle_add(self._on_update_checked, res, force)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_checked(self, res, force):
+        self._checking_updates = False
+        if res.get("config_changed") and res.get("cache_patch"):
+            self.cfg.update(res["cache_patch"])
+            config_manager.save_config(self.cfg)
+
+        if res.get("update_available"):
+            self._update_result = res
+            lat = res.get("latest_version", "")
+            cur = res.get("current_version", "")
+            self.lbl_update_banner.set_text(f"⬆ Update available: v{lat}  (installed: v{cur})")
+            self.update_banner.set_visible(True)
+        elif not res.get("is_newer") and res.get("status") == "up_to_date":
+            self.update_banner.set_visible(False)
+
+        if force:
+            UpdateDialog(
+                self,
+                res,
+                on_open_url=self._open_url,
+                on_dismiss=self._on_dismiss_update if res.get("is_newer") else None,
+            ).present()
+        return False
 
     def _on_settings_saved(self, new_cfg):
         self.cfg = new_cfg

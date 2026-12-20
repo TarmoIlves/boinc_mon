@@ -7,6 +7,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
+from core.version import APP_VERSION
 from gui.gtk_theme import clear_box, get_project_hex
 
 
@@ -236,7 +237,7 @@ class ShutdownClientConfirmDialog(Gtk.Window):
 
 class HelpDialog(Gtk.Window):
     def __init__(self, parent):
-        super().__init__(title="Help & Shortcuts", transient_for=parent, modal=True)
+        super().__init__(title=f"Help & Shortcuts — boinc_mon v{APP_VERSION}", transient_for=parent, modal=True)
         self.set_default_size(680, 560)
         self.set_titlebar(Gtk.HeaderBar())
 
@@ -279,6 +280,86 @@ class HelpDialog(Gtk.Window):
         btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
         btn_close.connect("clicked", lambda *_: self.close())
         root.append(btn_close)
+
+
+class UpdateDialog(Gtk.Window):
+    def __init__(self, parent, result, on_open_url, on_dismiss=None):
+        super().__init__(title="Software Update", transient_for=parent, modal=True, default_width=480)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(16)
+        self.set_child(root)
+
+        cur_ver = result.get("current_version") or APP_VERSION
+        lat_ver = result.get("latest_version") or ""
+        status = result.get("status")
+        url = result.get("url") or ""
+
+        if status == "error":
+            hdr = Gtk.Label(label="Could not check for updates", xalign=0)
+            hdr.add_css_class("status-err")
+            root.append(hdr)
+            root.append(
+                Gtk.Label(
+                    label=f"Installed version: v{cur_ver}\nError: {result.get('error') or 'Network unavailable'}",
+                    xalign=0,
+                    wrap=True,
+                    selectable=True,
+                )
+            )
+        elif result.get("is_newer"):
+            hdr = Gtk.Label(label=f"⬆ Update Available: v{lat_ver}", xalign=0)
+            hdr.add_css_class("accent")
+            root.append(hdr)
+            root.append(
+                Gtk.Label(
+                    label=f"Installed version: v{cur_ver}  →  Latest release: v{lat_ver}\nRelease page: {url}",
+                    xalign=0,
+                    wrap=True,
+                    selectable=True,
+                )
+            )
+            notes = (result.get("notes") or "").strip()
+            if notes:
+                sc = Gtk.ScrolledWindow(vexpand=True)
+                sc.set_min_content_height(140)
+                sc.set_max_content_height(240)
+                tv = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+                tv.add_css_class("log-view")
+                tv.get_buffer().set_text(notes[:4000])
+                sc.set_child(tv)
+                root.append(sc)
+        else:
+            hdr = Gtk.Label(label=f"✓ boinc_mon v{cur_ver} is up to date", xalign=0)
+            hdr.add_css_class("status-ok")
+            root.append(hdr)
+            sub = f"Latest GitHub release: v{lat_ver}" if lat_ver else "You are running the latest release."
+            root.append(Gtk.Label(label=sub, xalign=0, wrap=True))
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        if result.get("is_newer") and on_dismiss is not None:
+            btn_skip = Gtk.Button(label="Skip This Version")
+            btn_skip.connect("clicked", lambda *_: (on_dismiss(lat_ver), self.close()))
+            bar.append(btn_skip)
+        if url:
+            btn_open = Gtk.Button(label="Open Release Page" if result.get("is_newer") else "View Releases")
+            if result.get("is_newer"):
+                btn_open.add_css_class("suggested-action")
+            btn_open.connect("clicked", lambda *_: (on_open_url(url), self.close()))
+            bar.append(btn_open)
+        btn_close = Gtk.Button(label="Close")
+        btn_close.connect("clicked", lambda *_: self.close())
+        bar.append(btn_close)
+        root.append(bar)
 
 
 class DiskUsageDialog(Gtk.Window):

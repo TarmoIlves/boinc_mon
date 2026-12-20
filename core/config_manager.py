@@ -16,6 +16,11 @@ DEFAULT_CONFIG = {
     "minimize_to_tray": False,
     "notify_notices": True,
     "notify_task_errors": True,
+    "check_updates": True,
+    "last_update_check": 0,
+    "latest_known_version": "",
+    "latest_known_url": "",
+    "dismissed_update_version": "",
     "theme": {
         "preset": "Xed Cobalt",
         "bg_hex": "#001b33",

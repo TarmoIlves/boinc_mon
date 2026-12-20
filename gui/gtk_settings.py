@@ -112,6 +112,15 @@ class SettingsDialog(Gtk.Window):
         self.chk_notify_errs.set_active(bool(cfg.get("notify_task_errors", True)))
         right_box.append(self.chk_notify_errs)
 
+        right_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        lbl_upd = Gtk.Label(label="UPDATES", xalign=0)
+        lbl_upd.add_css_class("section-title")
+        right_box.append(lbl_upd)
+
+        self.chk_check_updates = Gtk.CheckButton(label="Check for updates on startup (once every 24h)")
+        self.chk_check_updates.set_active(bool(cfg.get("check_updates", True)))
+        right_box.append(self.chk_check_updates)
+
         gen_cols.append(left_grid)
         gen_cols.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         gen_cols.append(right_box)
@@ -263,6 +272,7 @@ class SettingsDialog(Gtk.Window):
         self.cfg["minimize_to_tray"] = self.chk_min_tray.get_active()
         self.cfg["notify_notices"] = self.chk_notify_notices.get_active()
         self.cfg["notify_task_errors"] = self.chk_notify_errs.get_active()
+        self.cfg["check_updates"] = self.chk_check_updates.get_active()
         self.cfg["theme"]["preset"] = self.preset_names[self.dd_preset.get_selected()]
         self.cfg["theme"]["bg_hex"] = self._rgba_to_hex(self.btn_bg.get_rgba())
         self.cfg["theme"]["accent_hex"] = self._rgba_to_hex(self.btn_acc.get_rgba())

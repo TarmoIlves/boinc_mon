@@ -156,7 +156,7 @@ def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes)
     return " ".join(parts)
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -216,6 +216,16 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         help_line = tab_hints.get(active_tab, tab_hints[0])
         hitboxes.append((3, 3, 3, 8, "HELP"))
         rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
+    if isinstance(update_info, dict) and update_info.get("update_available"):
+        lat_v = update_info.get("latest_version", "")
+        cur_v = update_info.get("current_version", "")
+        upd_txt = truncate(
+            f"⬆ Update v{lat_v} available (current v{cur_v}) — press V for details/dismiss",
+            target_w,
+        )
+        upd_row_num = len(rows) + 2
+        hitboxes.append((upd_row_num, upd_row_num, 3, target_w + 2, "UPDATE_INFO"))
+        rows.append(f"{BOLD}{accent}{upd_txt}{RESET}")
     rows.append(None)
 
     if error:

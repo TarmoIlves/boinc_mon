@@ -3,6 +3,7 @@ import getpass
 import shutil
 import sys
 import termios
+import threading
 import time
 import tty
 from cli.terminal_box import compute_scroll_window, read_input
@@ -19,9 +20,10 @@ from cli.terminal_props import (
     show_notices,
     show_statistics,
     show_task_properties,
+    show_update_screen,
 )
 from cli.terminal_views import TABS, build_dashboard
-from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info, update_check
 from core.prefixes import get_official_boinc_projects
 
 MODE_CYCLE = ["auto", "always", "never"]
@@ -343,6 +345,14 @@ def main():
     prompted_ssh_hosts = set()
     cached_notices = {}
     last_notice_poll = {}
+    update_state = {"result": None, "saved_patch": False}
+
+    init_cfg = config_manager.load_config()
+    if init_cfg.get("check_updates", True):
+        def _bg_update_check(cfg_snap):
+            update_state["result"] = update_check.check_for_update(cfg_snap, force=False)
+
+        threading.Thread(target=_bg_update_check, args=(dict(init_cfg),), daemon=True).start()
 
     sys_info.get_cpu_usage()
     time.sleep(0.15)
@@ -357,6 +367,12 @@ def main():
 
         while True:
             cfg = config_manager.load_config()
+            upd_res = update_state["result"]
+            if upd_res and upd_res.get("config_changed") and not update_state["saved_patch"]:
+                update_state["saved_patch"] = True
+                if upd_res.get("cache_patch"):
+                    cfg.update(upd_res["cache_patch"])
+                    config_manager.save_config(cfg)
             hosts = cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
             host_idx = host_idx % len(hosts)
 
@@ -441,6 +457,7 @@ def main():
                     task_sort=ts_mode,
                     task_sort_desc=ts_desc,
                     unread_notices=unread_notices,
+                    update_info=update_state["result"],
                 )
             )
             sys.stdout.flush()
@@ -623,6 +640,14 @@ def main():
                 notice = f"Theme: {_cycle_theme(cfg)}"
             elif action == "HELP":
                 notice = _cooked_input(fd, old_settings, show_help_screen)
+            elif action == "UPDATE_INFO":
+                upd_new, notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: show_update_screen(cfg, update_state["result"]),
+                )
+                update_state["result"] = upd_new
+                update_state["saved_patch"] = True
             elif action == "CYCLE_LOG_FILTER":
                 log_filter_idx = (log_filter_idx + 1) % len(boinc_rpc.LOG_FILTER_MODES)
                 lf_mode = boinc_rpc.LOG_FILTER_MODES[log_filter_idx]
