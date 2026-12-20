@@ -176,8 +176,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
         self.projects_panel = ProjectsPanel(
             self._on_project_action,
-            self._on_attach_project,
+            self._on_action_done,
             lambda: self.cfg,
+            get_active_host=lambda: self._active_host()[0],
+            data_dir=self.data_dir,
         )
         main_box.append(self.projects_panel)
 

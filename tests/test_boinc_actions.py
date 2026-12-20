@@ -102,6 +102,101 @@ class TestBoincActions(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("unauthorized", msg)
 
+    def test_boinc_passwd_hash_and_lookup_account_polling(self):
+        import hashlib
+
+        expected = hashlib.md5(b"MyPass123user@example.com").hexdigest()
+        self.assertEqual(boinc_actions.boinc_passwd_hash("  USER@Example.COM ", "MyPass123"), expected)
+        self.assertNotEqual(boinc_actions.boinc_passwd_hash("user@example.com", "mypass123"), expected)
+
+        in_prog = "<boinc_gui_rpc_reply><account_out><error_num>-204</error_num></account_out></boinc_gui_rpc_reply>"
+        found = "<boinc_gui_rpc_reply><account_out><error_num>0</error_num><authenticator>abc123authkey</authenticator></account_out></boinc_gui_rpc_reply>"
+        with patch("core.boinc_actions._rpc_call", side_effect=[OK_REPLY, in_prog, found]) as mock_rpc, \
+             patch("core.boinc_actions.time.sleep"):
+            ok, auth = boinc_actions.lookup_account(
+                "https://einstein.example/", "User@Example.com", "MyPass123", host="h1", poll_interval=0.05
+            )
+        self.assertTrue(ok)
+        self.assertEqual(auth, "abc123authkey")
+        self.assertIn("<lookup_account>", mock_rpc.call_args_list[0][0][2])
+        self.assertIn(f"<passwd_hash>{expected}</passwd_hash>", mock_rpc.call_args_list[0][0][2])
+        self.assertEqual(mock_rpc.call_args_list[1][0][2], "<lookup_account_poll/>")
+        self.assertEqual(mock_rpc.call_args_list[2][0][2], "<lookup_account_poll/>")
+
+        bad_pw = "<boinc_gui_rpc_reply><account_out><error_num>-206</error_num></account_out></boinc_gui_rpc_reply>"
+        with patch("core.boinc_actions._rpc_call", side_effect=[OK_REPLY, bad_pw]):
+            ok2, msg2 = boinc_actions.lookup_account("https://einstein.example/", "u@e.com", "wrong")
+        self.assertFalse(ok2)
+        self.assertEqual(msg2, "Invalid password")
+
+    def test_create_account_and_attach_with_credentials(self):
+        created = "<boinc_gui_rpc_reply><account_out><authenticator>newkey999</authenticator></account_out></boinc_gui_rpc_reply>"
+        with patch("core.boinc_actions._rpc_call", side_effect=[OK_REPLY, created, OK_REPLY]) as mock_rpc:
+            ok, msg, key = boinc_actions.attach_with_credentials(
+                "https://proj.example/",
+                "alice@example.com",
+                "secret",
+                create=True,
+                user_name="",
+                project_name="Proj&One",
+                host="h1",
+            )
+        self.assertTrue(ok)
+        self.assertEqual(msg, "OK")
+        self.assertEqual(key, "newkey999")
+        create_xml = mock_rpc.call_args_list[0][0][2]
+        self.assertIn("<create_account>", create_xml)
+        self.assertIn("<user_name>alice</user_name>", create_xml)
+        self.assertEqual(mock_rpc.call_args_list[1][0][2], "<create_account_poll/>")
+        attach_xml = mock_rpc.call_args_list[2][0][2]
+        self.assertIn("<project_attach>", attach_xml)
+        self.assertIn("<authenticator>newkey999</authenticator>", attach_xml)
+        self.assertIn("<project_name>Proj&amp;One</project_name>", attach_xml)
+
+        # Failed lookup must not call project_attach
+        err_out = "<boinc_gui_rpc_reply><account_out><error_num>-136</error_num><error_msg>No such email</error_msg></account_out></boinc_gui_rpc_reply>"
+        with patch("core.boinc_actions._rpc_call", side_effect=[OK_REPLY, err_out]) as mock_rpc2:
+            ok2, msg2, key2 = boinc_actions.attach_with_credentials("https://proj.example/", "none@example.com", "pw")
+        self.assertFalse(ok2)
+        self.assertEqual(msg2, "No such email")
+        self.assertEqual(key2, "")
+        self.assertEqual(mock_rpc2.call_count, 2)
+
+    def test_tui_prompt_attach_email_password(self):
+        import io
+        from contextlib import redirect_stdout
+        import boinc_watch
+
+        cfg = {"saved_projects": []}
+        directory = [{"name": "Einstein@Home", "url": "https://einsteinathome.org/", "area": "Physics"}]
+        # Pick dir #1 -> mode 1 (Sign In) -> email -> save key 'y'
+        inputs = ["1", "1", "user@example.com", "y"]
+        with redirect_stdout(io.StringIO()), \
+             patch("boinc_watch.get_official_boinc_projects", return_value=directory), \
+             patch("boinc_watch.getpass.getpass", return_value="pw123"), \
+             patch("boinc_watch.config_manager.save_config") as mock_save, \
+             patch("core.boinc_actions.attach_with_credentials", return_value=(True, "OK", "key_from_rpc")) as mock_att, \
+             patch("builtins.input", side_effect=inputs):
+            res = boinc_watch._prompt_attach(cfg, None, "h1", "rpcpass")
+
+        self.assertEqual(res, "Attached Einstein@Home")
+        mock_att.assert_called_once()
+        self.assertTrue(mock_save.called)
+        self.assertEqual(cfg["last_attach_email"], "user@example.com")
+        self.assertEqual(cfg["saved_projects"][0]["key"], "key_from_rpc")
+
+        # Second attach pressing Enter on email reuses saved last_attach_email
+        inputs_reuse = ["1", "1", "", "n"]
+        with redirect_stdout(io.StringIO()), \
+             patch("boinc_watch.get_official_boinc_projects", return_value=directory), \
+             patch("boinc_watch.getpass.getpass", return_value="pw123"), \
+             patch("boinc_watch.config_manager.save_config"), \
+             patch("core.boinc_actions.attach_with_credentials", return_value=(True, "OK", "key2")) as mock_att2, \
+             patch("builtins.input", side_effect=inputs_reuse):
+            res2 = boinc_watch._prompt_attach(cfg, None, "h1", "rpcpass")
+        self.assertEqual(res2, "Attached Einstein@Home")
+        self.assertEqual(mock_att2.call_args[0][1], "user@example.com")
+
 
 if __name__ == "__main__":
     unittest.main()

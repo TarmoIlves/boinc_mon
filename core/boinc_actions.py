@@ -1,8 +1,22 @@
+import hashlib
 import socket
+import time
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
 from core import boinc_rpc
 from core.boinc_prefs import _rpc_call
+
+_ERR_IN_PROGRESS = -204
+_ACCOUNT_ERR_MESSAGES = {
+    -136: "Account not found (check email address)",
+    -137: "An account with this email already exists",
+    -184: "Project server unreachable or invalid URL",
+    -189: "Invalid project URL",
+    -205: "Invalid email address",
+    -206: "Invalid password",
+    -207: "Email address is not unique on this project",
+    -208: "Account creation is disabled on this project",
+}
 
 _PROJECT_RPC_MAP = {
     "update": "project_update",
@@ -143,18 +157,190 @@ def read_cc_config(cwd=None, host=None, passwd=None):
     return _exec_rpc("<read_cc_config/>", cwd=cwd, host=host, passwd=passwd)
 
 
-def attach_project(project_url, account_key, cwd=None, host=None, passwd=None):
+def attach_project(project_url, account_key, cwd=None, host=None, passwd=None, project_name=""):
     """Attach a BOINC project using its master URL and 32-char account key."""
     url = (project_url or "").strip()
     key = (account_key or "").strip()
     if not url or not key:
         return False, "Project URL and Account Key are required"
+    pname = xml_escape((project_name or "").strip())
     payload = (
         f"<project_attach>\n"
         f"<project_url>{xml_escape(url)}</project_url>\n"
         f"<authenticator>{xml_escape(key)}</authenticator>\n"
-        f"<project_name></project_name>\n"
+        f"<project_name>{pname}</project_name>\n"
         f"</project_attach>"
     )
     return _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
+
+
+def boinc_passwd_hash(email, password):
+    """Compute BOINC account RPC MD5 password hash: md5(password + email.lower())."""
+    raw = (password or "") + (email or "").strip().lower()
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+
+def _parse_account_out(reply):
+    if "<account_out" not in reply:
+        err = _extract_rpc_error(reply)
+        return -1, err or "Unexpected BOINC RPC reply", ""
+    try:
+        start = reply.index("<account_out")
+        end = reply.index("</account_out>") + len("</account_out>")
+        root = ET.fromstring(reply[start:end])
+    except (ValueError, ET.ParseError):
+        return -1, "Malformed <account_out> XML reply", ""
+
+    err_num_raw = (root.findtext("error_num") or "0").strip()
+    try:
+        err_num = int(float(err_num_raw))
+    except ValueError:
+        err_num = -1
+    err_msg = (root.findtext("error_msg") or "").strip()
+    auth = (root.findtext("authenticator") or "").strip()
+    return err_num, err_msg, auth
+
+
+def _poll_account_rpc(poll_tag, cwd=None, host=None, passwd=None, max_wait_sec=20.0, poll_interval=0.35):
+    deadline = time.monotonic() + max(1.0, float(max_wait_sec))
+    timeout = getattr(boinc_rpc, "_default_timeout", 4.0)
+    while True:
+        try:
+            reply = _rpc_call({"host": host, "passwd": passwd}, cwd, f"<{poll_tag}/>", timeout=timeout)
+        except (socket.timeout, TimeoutError):
+            return False, f"Timeout connecting to {host or 'localhost'}"
+        except (PermissionError, OSError) as e:
+            return False, str(e)
+
+        err_num, err_msg, auth = _parse_account_out(reply)
+        if err_num == _ERR_IN_PROGRESS:
+            if time.monotonic() >= deadline:
+                return False, "Timed out waiting for project server response"
+            time.sleep(max(0.05, float(poll_interval)))
+            continue
+        if err_num == 0 and auth:
+            return True, auth
+        friendly = err_msg or _ACCOUNT_ERR_MESSAGES.get(err_num) or f"Project account error ({err_num})"
+        return False, friendly
+
+
+def lookup_account(project_url, email, password, cwd=None, host=None, passwd=None, max_wait_sec=20.0, poll_interval=0.35):
+    """Sign in to an existing BOINC project account via <lookup_account> RPC and return authenticator."""
+    url = (project_url or "").strip()
+    addr = (email or "").strip()
+    if not url or not addr or not password:
+        return False, "Project URL, email, and password are required"
+    phash = boinc_passwd_hash(addr, password)
+    payload = (
+        f"<lookup_account>\n"
+        f"<url>{xml_escape(url)}</url>\n"
+        f"<email_addr>{xml_escape(addr)}</email_addr>\n"
+        f"<passwd_hash>{phash}</passwd_hash>\n"
+        f"<ldap_auth>0</ldap_auth>\n"
+        f"</lookup_account>"
+    )
+    ok, msg = _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
+    if not ok:
+        return False, msg
+    return _poll_account_rpc(
+        "lookup_account_poll",
+        cwd=cwd,
+        host=host,
+        passwd=passwd,
+        max_wait_sec=max_wait_sec,
+        poll_interval=poll_interval,
+    )
+
+
+def create_account(
+    project_url,
+    email,
+    password,
+    user_name="",
+    team_name="",
+    cwd=None,
+    host=None,
+    passwd=None,
+    max_wait_sec=20.0,
+    poll_interval=0.35,
+):
+    """Create a new BOINC project account via <create_account> RPC and return authenticator."""
+    url = (project_url or "").strip()
+    addr = (email or "").strip()
+    if not url or not addr or not password:
+        return False, "Project URL, email, and password are required"
+    uname = (user_name or "").strip() or addr.split("@")[0]
+    tname = (team_name or "").strip()
+    phash = boinc_passwd_hash(addr, password)
+    payload = (
+        f"<create_account>\n"
+        f"<url>{xml_escape(url)}</url>\n"
+        f"<email_addr>{xml_escape(addr)}</email_addr>\n"
+        f"<passwd_hash>{phash}</passwd_hash>\n"
+        f"<user_name>{xml_escape(uname)}</user_name>\n"
+        f"<team_name>{xml_escape(tname)}</team_name>\n"
+        f"</create_account>"
+    )
+    ok, msg = _exec_rpc(payload, cwd=cwd, host=host, passwd=passwd)
+    if not ok:
+        return False, msg
+    return _poll_account_rpc(
+        "create_account_poll",
+        cwd=cwd,
+        host=host,
+        passwd=passwd,
+        max_wait_sec=max_wait_sec,
+        poll_interval=poll_interval,
+    )
+
+
+def attach_with_credentials(
+    project_url,
+    email,
+    password,
+    create=False,
+    user_name="",
+    project_name="",
+    cwd=None,
+    host=None,
+    passwd=None,
+    max_wait_sec=20.0,
+    poll_interval=0.35,
+):
+    """Look up or create a BOINC project account and attach the host using the returned authenticator."""
+    if create:
+        ok, res = create_account(
+            project_url,
+            email,
+            password,
+            user_name=user_name,
+            cwd=cwd,
+            host=host,
+            passwd=passwd,
+            max_wait_sec=max_wait_sec,
+            poll_interval=poll_interval,
+        )
+    else:
+        ok, res = lookup_account(
+            project_url,
+            email,
+            password,
+            cwd=cwd,
+            host=host,
+            passwd=passwd,
+            max_wait_sec=max_wait_sec,
+            poll_interval=poll_interval,
+        )
+    if not ok:
+        return False, res, ""
+    auth_key = res
+    att_ok, att_msg = attach_project(
+        project_url,
+        auth_key,
+        cwd=cwd,
+        host=host,
+        passwd=passwd,
+        project_name=project_name,
+    )
+    return att_ok, att_msg, auth_key
 

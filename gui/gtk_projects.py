@@ -2,26 +2,36 @@ import threading
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
-from core import config_manager
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+from core import boinc_actions, config_manager
 from core.prefixes import get_official_boinc_projects
 from gui.gtk_props import ProjectPropertiesDialog
 from gui.gtk_theme import clear_box, get_project_hex
 
 class AttachProjectDialog(Gtk.Window):
-    def __init__(self, parent, cfg, on_attach):
-        super().__init__(title="Attach BOINC Project", transient_for=parent, modal=True)
-        self.set_default_size(560, 340)
+    def __init__(self, parent, cfg, active_host, data_dir, on_done):
+        host_name = (active_host or {}).get("name", "Host")
+        super().__init__(title=f"Attach BOINC Project — {host_name}", transient_for=parent, modal=True)
+        self.set_default_size(580, 460)
         self.set_titlebar(Gtk.HeaderBar())
         self.cfg = cfg
-        self.on_attach = on_attach
+        self.active_host = active_host or {}
+        self.data_dir = data_dir
+        self.on_done = on_done
         self.directory = []
+        self._busy = False
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if (kv == Gdk.KEY_Escape and not self._busy) else False,
+        )
+        self.add_controller(key_ctrl)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        root.set_margin_top(16)
-        root.set_margin_bottom(16)
-        root.set_margin_start(16)
-        root.set_margin_end(16)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(16)
         self.set_child(root)
 
         grid = Gtk.Grid(column_spacing=12, row_spacing=10)
@@ -49,13 +59,52 @@ class AttachProjectDialog(Gtk.Window):
         self.e_url = Gtk.Entry(placeholder_text="https://example.org", hexpand=True)
         grid.attach(self.e_url, 1, 2, 2, 1)
 
-        grid.attach(Gtk.Label(label="Account Key:", xalign=0), 0, 3, 1, 1)
-        self.e_key = Gtk.Entry(placeholder_text="32-character weak or strong account key", hexpand=True)
-        grid.attach(self.e_key, 1, 3, 2, 1)
+        grid.attach(Gtk.Label(label="Authentication:", xalign=0), 0, 3, 1, 1)
+        self.dd_auth_mode = Gtk.DropDown.new_from_strings([
+            "Sign In (Email & Password)",
+            "Create New Account (Email & Password)",
+            "Account Key (32-char Authenticator)",
+        ])
+        self.dd_auth_mode.set_hexpand(True)
+        self.dd_auth_mode.connect("notify::selected", lambda *_: self._sync_auth_fields())
+        grid.attach(self.dd_auth_mode, 1, 3, 2, 1)
 
-        self.chk_save = Gtk.CheckButton(label="Remember this project URL & key in config.json")
+        self.lbl_email = Gtk.Label(label="Email Address:", xalign=0)
+        self.e_email = Gtk.Entry(
+            text=str(cfg.get("last_attach_email") or ""),
+            placeholder_text="you@example.com",
+            hexpand=True,
+        )
+        grid.attach(self.lbl_email, 0, 4, 1, 1)
+        grid.attach(self.e_email, 1, 4, 2, 1)
+
+        self.lbl_pass = Gtk.Label(label="Password:", xalign=0)
+        self.pass_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.e_pass = Gtk.Entry(placeholder_text="Project account password", visibility=False, hexpand=True)
+        chk_show = Gtk.CheckButton(label="Show")
+        chk_show.connect("toggled", lambda b: self.e_pass.set_visibility(b.get_active()))
+        self.pass_row.append(self.e_pass)
+        self.pass_row.append(chk_show)
+        grid.attach(self.lbl_pass, 0, 5, 1, 1)
+        grid.attach(self.pass_row, 1, 5, 2, 1)
+
+        self.lbl_user = Gtk.Label(label="Username:", xalign=0)
+        self.e_user = Gtk.Entry(placeholder_text="Optional display name (defaults to email prefix)", hexpand=True)
+        grid.attach(self.lbl_user, 0, 6, 1, 1)
+        grid.attach(self.e_user, 1, 6, 2, 1)
+
+        self.lbl_key = Gtk.Label(label="Account Key:", xalign=0)
+        self.e_key = Gtk.Entry(placeholder_text="32-character weak or strong account key", hexpand=True)
+        grid.attach(self.lbl_key, 0, 7, 1, 1)
+        grid.attach(self.e_key, 1, 7, 2, 1)
+
+        self.chk_save = Gtk.CheckButton(label="Remember project URL & account key in config.json")
         self.chk_save.set_active(True)
-        grid.attach(self.chk_save, 1, 4, 2, 1)
+        grid.attach(self.chk_save, 1, 8, 2, 1)
+
+        self.lbl_status = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_status.add_css_class("muted")
+        root.append(self.lbl_status)
 
         btn_bar = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL,
@@ -64,16 +113,38 @@ class AttachProjectDialog(Gtk.Window):
             vexpand=True,
             valign=Gtk.Align.END,
         )
-        btn_cancel = Gtk.Button(label="Cancel")
-        btn_cancel.connect("clicked", lambda *_: self.close())
-        btn_ok = Gtk.Button(label="Attach Project")
-        btn_ok.add_css_class("suggested-action")
-        btn_ok.connect("clicked", self._submit)
-        btn_bar.append(btn_cancel)
-        btn_bar.append(btn_ok)
+        self.btn_cancel = Gtk.Button(label="Cancel")
+        self.btn_cancel.connect("clicked", lambda *_: self.close())
+        self.btn_ok = Gtk.Button(label="Attach Project")
+        self.btn_ok.add_css_class("suggested-action")
+        self.btn_ok.connect("clicked", self._submit)
+        self.e_pass.connect("activate", self._submit)
+        self.e_key.connect("activate", self._submit)
+        btn_bar.append(self.btn_cancel)
+        btn_bar.append(self.btn_ok)
         root.append(btn_bar)
 
+        self._sync_auth_fields()
         self._load_directory(force=False)
+
+    def _sync_auth_fields(self):
+        mode = self.dd_auth_mode.get_selected()
+        use_creds = mode in (0, 1)
+        is_create = mode == 1
+        use_key = mode == 2
+
+        for w in (self.lbl_email, self.e_email, self.lbl_pass, self.pass_row):
+            w.set_visible(use_creds)
+        for w in (self.lbl_user, self.e_user):
+            w.set_visible(is_create)
+        for w in (self.lbl_key, self.e_key):
+            w.set_visible(use_key)
+
+    def _set_status(self, text, css_cls="muted"):
+        for c in ("muted", "status-err", "status-ok", "status-warn"):
+            self.lbl_status.remove_css_class(c)
+        self.lbl_status.add_css_class(css_cls)
+        self.lbl_status.set_text(text)
 
     def _load_directory(self, force=False):
         def worker():
@@ -99,32 +170,106 @@ class AttachProjectDialog(Gtk.Window):
             item = self.saved[idx - 1]
             self.e_url.set_text(item.get("url", ""))
             self.e_key.set_text(item.get("key", ""))
+            self.dd_auth_mode.set_selected(2)
+            self._sync_auth_fields()
 
     def _on_dir_selected(self, *_):
         idx = self.dd_dir.get_selected()
         if idx > 0 and (idx - 1) < len(self.directory):
             self.e_url.set_text(self.directory[idx - 1]["url"])
 
+    def _resolve_proj_name(self, url):
+        dir_idx = self.dd_dir.get_selected()
+        if dir_idx > 0 and (dir_idx - 1) < len(self.directory):
+            return self.directory[dir_idx - 1]["name"]
+        saved_idx = self.dd_saved.get_selected()
+        if saved_idx > 0 and (saved_idx - 1) < len(self.saved):
+            return self.saved[saved_idx - 1].get("name") or url
+        return url
+
     def _submit(self, *_):
+        if self._busy:
+            return
         url = self.e_url.get_text().strip()
-        key = self.e_key.get_text().strip()
-        if not url or not key:
+        if not url:
+            self._set_status("Please select a project or enter a Project URL.", "status-err")
             return
 
-        if self.chk_save.get_active():
-            dir_idx = self.dd_dir.get_selected()
-            proj_name = (
-                self.directory[dir_idx - 1]["name"]
-                if (dir_idx > 0 and (dir_idx - 1) < len(self.directory))
-                else url
+        mode = self.dd_auth_mode.get_selected()
+        proj_name = self._resolve_proj_name(url)
+        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+
+        if mode == 2:
+            key = self.e_key.get_text().strip()
+            if not key:
+                self._set_status("Please enter your 32-character Account Key.", "status-err")
+                return
+            self._set_busy(True, "Attaching project...")
+
+            def worker_key():
+                ok, msg = boinc_actions.attach_project(
+                    url, key, cwd=self.data_dir, host=h_addr, passwd=h_pass, project_name=proj_name
+                )
+                GLib.idle_add(self._on_finished, ok, msg, url, proj_name, key, "")
+
+            threading.Thread(target=worker_key, daemon=True).start()
+            return
+
+        email = self.e_email.get_text().strip()
+        pw = self.e_pass.get_text()
+        uname = self.e_user.get_text().strip()
+        if not email or not pw:
+            self._set_status("Please enter both email address and password.", "status-err")
+            return
+
+        is_create = mode == 1
+        self._set_busy(True, "Creating project account & attaching..." if is_create else "Signing in to project server...")
+
+        def worker_creds():
+            ok, msg, auth_key = boinc_actions.attach_with_credentials(
+                url,
+                email,
+                pw,
+                create=is_create,
+                user_name=uname,
+                project_name=proj_name,
+                cwd=self.data_dir,
+                host=h_addr,
+                passwd=h_pass,
             )
+            GLib.idle_add(self._on_finished, ok, msg, url, proj_name, auth_key, email)
+
+        threading.Thread(target=worker_creds, daemon=True).start()
+
+    def _set_busy(self, busy, status_msg=""):
+        self._busy = busy
+        self.btn_ok.set_sensitive(not busy)
+        self.btn_cancel.set_sensitive(not busy)
+        if status_msg:
+            self._set_status(status_msg, "muted")
+
+    def _on_finished(self, ok, msg, url, proj_name, auth_key, used_email=""):
+        self._set_busy(False)
+        if not ok:
+            self._set_status(f"Attach failed: {msg}", "status-err")
+            return False
+
+        cfg_changed = False
+        if used_email and self.cfg.get("last_attach_email") != used_email:
+            self.cfg["last_attach_email"] = used_email
+            cfg_changed = True
+        if self.chk_save.get_active() and auth_key:
             saved = [s for s in self.cfg.get("saved_projects", []) if s.get("url") != url]
-            saved.append({"name": proj_name, "url": url, "key": key})
+            saved.append({"name": proj_name, "url": url, "key": auth_key})
             self.cfg["saved_projects"] = saved
+            cfg_changed = True
+        if cfg_changed:
             config_manager.save_config(self.cfg)
 
-        self.on_attach(url, key)
+        if self.on_done is not None:
+            self.on_done(True, f"Attached {proj_name}")
         self.close()
+        return False
 class DetachConfirmDialog(Gtk.Window):
     def __init__(self, parent, proj, on_confirm):
         super().__init__(title="Confirm Project Detach", transient_for=parent, modal=True)
@@ -200,12 +345,14 @@ class ResetConfirmDialog(Gtk.Window):
         box.append(btn_bar)
 
 class ProjectsPanel(Gtk.Box):
-    def __init__(self, on_project_action, on_attach_project, get_cfg):
+    def __init__(self, on_project_action, on_attach_done, get_cfg, get_active_host=None, data_dir=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.add_css_class("card-box")
         self.on_project_action = on_project_action
-        self.on_attach_project = on_attach_project
+        self.on_attach_done = on_attach_done
         self.get_cfg = get_cfg
+        self.get_active_host = get_active_host
+        self.data_dir = data_dir
         self._widgets = {}
         self._grid = None
 
@@ -224,7 +371,8 @@ class ProjectsPanel(Gtk.Box):
 
     def _open_attach_dialog(self, *_):
         root = self.get_root()
-        AttachProjectDialog(root, self.get_cfg(), self.on_attach_project).present()
+        active_host = self.get_active_host() if self.get_active_host is not None else {"name": "Localhost", "host": None, "passwd": None}
+        AttachProjectDialog(root, self.get_cfg(), active_host, self.data_dir, self.on_attach_done).present()
 
     def _confirm_detach(self, proj):
         root = self.get_root()

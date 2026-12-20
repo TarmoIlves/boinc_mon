@@ -29,7 +29,7 @@ HELP_SECTIONS = (
         (
             ("P  or  Click Project Row", "Project Properties & controls (Update, Suspend/Resume, NNT, Reset)"),
             ("U", "Update all attached projects on the active host"),
-            ("a  /  d", "Attach project (a) / Detach project (d lowercase)"),
+            ("a  /  d", "Attach project (Email+Pass / Create / Key) (a) / Detach project (d)"),
             ("D  (or ☰ → Disk Usage)", "Show BOINC & per-project disk usage breakdown"),
             ("G  (or ☰ → Credit Stats)", "View per-project credit statistics & daily graphs"),
             ("c  /  g  /  n  (or Click)", "Cycle CPU / GPU / Network mode (g, n lowercase): Auto, Always, Never"),

@@ -62,7 +62,7 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
     if saved:
         print(f"{BOLD}{WHITE}Saved Project Keys:{RESET}")
         for idx, s in enumerate(saved, 1):
-            print(f"  {CYAN}[{idx}]{RESET} {s['name']} ({GRAY}{s['url']}{RESET})")
+            print(f"  {CYAN}[s{idx}]{RESET} {s['name']} ({GRAY}{s['url']}{RESET})")
         print()
 
     directory = get_official_boinc_projects()
@@ -76,7 +76,9 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
             print()
         print()
 
-    choice = input(f"{WHITE}Enter saved #[1-{len(saved)}], directory #[1-{len(directory)}], or full URL (blank to cancel): {RESET}").strip()
+    saved_hint = f"s1-s{len(saved)}, " if saved else ""
+    dir_hint = f"1-{len(directory)}, " if directory else ""
+    choice = input(f"{WHITE}Enter {saved_hint}{dir_hint}or full URL (blank to cancel): {RESET}").strip()
     if not choice:
         return "Cancelled"
 
@@ -84,15 +86,22 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
     key = ""
     proj_name = ""
 
-    if choice.isdigit():
-        num = int(choice)
+    low = choice.lower()
+    if low.startswith("s") and low[1:].isdigit():
+        num = int(low[1:])
         if 1 <= num <= len(saved):
             url = saved[num - 1]["url"]
             key = saved[num - 1]["key"]
             proj_name = saved[num - 1]["name"]
-        elif 1 <= num <= len(directory):
+    elif choice.isdigit():
+        num = int(choice)
+        if 1 <= num <= len(directory):
             url = directory[num - 1]["url"]
             proj_name = directory[num - 1]["name"]
+        elif 1 <= num <= len(saved):
+            url = saved[num - 1]["url"]
+            key = saved[num - 1]["key"]
+            proj_name = saved[num - 1]["name"]
     else:
         url = choice
         proj_name = choice
@@ -100,19 +109,81 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
     if not url:
         return "Invalid selection"
 
-    if not key:
-        key = input(f"{WHITE}Account Key for {CYAN}{proj_name}{WHITE}: {RESET}").strip()
-        if not key:
-            return "Cancelled"
-        save_ans = input(f"{WHITE}Save key to config.json for future hosts? [Y/n]: {RESET}").strip().lower()
+    def _maybe_save_key(auth_key):
+        if not auth_key:
+            return
+        save_ans = input(f"{WHITE}Save account key to config.json for future hosts? [Y/n]: {RESET}").strip().lower()
         if save_ans in ("", "y", "yes"):
             updated = [s for s in saved if s.get("url") != url]
-            updated.append({"name": proj_name, "url": url, "key": key})
+            updated.append({"name": proj_name, "url": url, "key": auth_key})
             cfg["saved_projects"] = updated
             config_manager.save_config(cfg)
 
-    ok, msg = boinc_actions.attach_project(url, key, cwd=data_dir, host=h_addr, passwd=h_pass)
-    return f"Attached {proj_name}" if ok else f"Err: {msg}"
+    if key:
+        ok, msg = boinc_actions.attach_project(
+            url, key, cwd=data_dir, host=h_addr, passwd=h_pass, project_name=proj_name
+        )
+        return f"Attached {proj_name}" if ok else f"Err: {msg}"
+
+    print(f"\n{BOLD}{WHITE}Authentication for {CYAN}{proj_name}{RESET}:")
+    print(f"  {CYAN}[1]{RESET} Sign In (Email & Password)")
+    print(f"  {CYAN}[2]{RESET} Create New Account (Email & Password)")
+    print(f"  {CYAN}[3]{RESET} Account Key (32-char Authenticator)")
+    mode = input(f"\n{WHITE}Choose [1/2/3] (default 1, q to cancel): {RESET}").strip().lower()
+    if mode == "q":
+        return "Cancelled"
+
+    if mode == "3":
+        key = input(f"{WHITE}Account Key for {CYAN}{proj_name}{WHITE}: {RESET}").strip()
+        if not key:
+            return "Cancelled"
+        ok, msg = boinc_actions.attach_project(
+            url, key, cwd=data_dir, host=h_addr, passwd=h_pass, project_name=proj_name
+        )
+        if ok:
+            _maybe_save_key(key)
+            return f"Attached {proj_name}"
+        return f"Err: {msg}"
+
+    if mode not in ("", "1", "2"):
+        return "Invalid selection"
+
+    is_create = mode == "2"
+    last_email = str(cfg.get("last_attach_email") or "").strip()
+    if last_email:
+        email_in = input(f"{WHITE}Email address [{CYAN}{last_email}{WHITE}]: {RESET}").strip()
+        email = email_in or last_email
+    else:
+        email = input(f"{WHITE}Email address: {RESET}").strip()
+    if not email:
+        return "Cancelled"
+    pw = getpass.getpass("Password: ")
+    if not pw:
+        return "Cancelled"
+    uname = input(f"{WHITE}Username (blank = email prefix): {RESET}").strip() if is_create else ""
+
+    print(f"\n{GRAY}{'Creating account & attaching' if is_create else 'Signing in to project server'}...{RESET}")
+    ok, msg, auth_key = boinc_actions.attach_with_credentials(
+        url,
+        email,
+        pw,
+        create=is_create,
+        user_name=uname,
+        project_name=proj_name,
+        cwd=data_dir,
+        host=h_addr,
+        passwd=h_pass,
+    )
+    if not ok:
+        print(f"  {RED}Attach failed: {msg}{RESET}")
+        input(f"\n{CYAN}Press Enter to return...{RESET}")
+        return f"Err: {msg}"
+
+    if cfg.get("last_attach_email") != email:
+        cfg["last_attach_email"] = email
+        config_manager.save_config(cfg)
+    _maybe_save_key(auth_key)
+    return f"Attached {proj_name}"
 
 def _prompt_abort_task(task, data_dir, h_addr, h_pass):
     print(f"{BOLD}{RED}✕ ABORT WORKUNIT{RESET}\n")

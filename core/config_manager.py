@@ -28,6 +28,7 @@ DEFAULT_CONFIG = {
         }
     ],
     "saved_projects": [],
+    "last_attach_email": "",
     "custom_prefixes": {},
 }
 
