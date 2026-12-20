@@ -138,6 +138,51 @@ class AbortTransferConfirmDialog(Gtk.Window):
         box.append(btn_bar)
 
 
+class ShutdownClientConfirmDialog(Gtk.Window):
+    def __init__(self, parent, host_name, on_confirm):
+        super().__init__(title="Shut Down Connected Client", transient_for=parent, modal=True, default_width=460)
+        self.set_titlebar(Gtk.HeaderBar())
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(16)
+        self.set_child(box)
+
+        lbl = Gtk.Label(
+            label=(
+                f"Shut down the BOINC client daemon on '{host_name}'?\n"
+                f"All running tasks will checkpoint/exit and the host will appear offline "
+                f"until BOINC is restarted (or automatically respawned by systemd)."
+            ),
+            xalign=0,
+            wrap=True,
+        )
+        box.append(lbl)
+
+        btn_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=8,
+            halign=Gtk.Align.END,
+            vexpand=True,
+            valign=Gtk.Align.END,
+        )
+        btn_no = Gtk.Button(label="Cancel")
+        btn_no.connect("clicked", lambda *_: self.close())
+        btn_yes = Gtk.Button(label="⏻ Shut Down Client")
+        btn_yes.add_css_class("status-err")
+        btn_yes.connect("clicked", lambda *_: (on_confirm(), self.close()))
+        btn_bar.append(btn_no)
+        btn_bar.append(btn_yes)
+        box.append(btn_bar)
+
+
 class HelpDialog(Gtk.Window):
     def __init__(self, parent):
         super().__init__(title="Help & Shortcuts", transient_for=parent, modal=True)

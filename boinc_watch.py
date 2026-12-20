@@ -203,6 +203,20 @@ def _prompt_abort_transfer(ft, data_dir, h_addr, h_pass):
     ok, msg = boinc_actions.abort_transfer(ft["project_url"], ft["name"], cwd=data_dir, host=h_addr, passwd=h_pass)
     return f"Aborted {ft['name'][:28]}" if ok else f"Err: {msg}"
 
+
+def _prompt_shutdown_client(active_host, data_dir):
+    host_label = active_host.get("name") or active_host.get("host") or "Localhost"
+    print(f"{BOLD}{RED}⏻ SHUT DOWN CONNECTED BOINC CLIENT{RESET}\n")
+    print(f"  {WHITE}Target host: {BOLD}{CYAN}{host_label}{RESET}")
+    print(f"  {GRAY}Running tasks will checkpoint/exit and the host will disconnect until BOINC restarts.{RESET}\n")
+    confirm = input(f"{YELLOW}Shut down BOINC daemon on '{host_label}'? [y/N]: {RESET}").strip().lower()
+    if confirm not in ("y", "yes"):
+        return "Cancelled"
+    ok, msg = boinc_actions.quit_client(
+        cwd=data_dir, host=active_host.get("host"), passwd=active_host.get("passwd")
+    )
+    return f"Shutting down BOINC on {host_label}" if ok else f"Err: {msg}"
+
 def _prompt_detach(projects, data_dir, h_addr, h_pass):
     if not projects:
         return "No projects to detach"
@@ -592,6 +606,8 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: prompt_computing_prefs(active, data_dir))
             elif action == "PROXY_SETTINGS" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: prompt_proxy_settings(active, data_dir))
+            elif action == "SHUTDOWN_CLIENT" and not err:
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_shutdown_client(active, data_dir))
             elif action == "FLEET_BULK":
                 notice = _cooked_input(
                     fd,

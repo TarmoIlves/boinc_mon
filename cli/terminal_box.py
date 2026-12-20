@@ -195,5 +195,7 @@ def read_input(timeout):
         return "READ_CC_CFG"
     if data in (b"y", b"Y"):
         return "PROXY_SETTINGS"
+    if data == b"W":
+        return "SHUTDOWN_CLIENT"
     return None
 

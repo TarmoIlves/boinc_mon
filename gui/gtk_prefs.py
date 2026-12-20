@@ -4,7 +4,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
-from core import boinc_prefs, boinc_proxy
+from core import boinc_actions, boinc_prefs, boinc_proxy
 
 class ComputingPrefsDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_done):
@@ -126,7 +126,11 @@ class ComputingPrefsDialog(Gtk.Window):
         nb.append_page(sched_box, Gtk.Label(label="Daily Schedules"))
 
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.btn_clear = Gtk.Button(label="Clear Overrides (Use Web Prefs)")
+        self.btn_reload = Gtk.Button(label="↻ Reload Disk Prefs")
+        self.btn_reload.set_tooltip_text("Ask BOINC daemon to re-read global_prefs_override.xml without overwriting")
+        self.btn_reload.connect("clicked", self._reload_only)
+        self.btn_clear = Gtk.Button(label="Clear Overrides")
+        self.btn_clear.set_tooltip_text("Remove local override file and use web preferences")
         self.btn_clear.connect("clicked", lambda *_: self._submit(clear=True))
         spacer = Gtk.Box(hexpand=True)
         btn_cancel = Gtk.Button(label="Cancel")
@@ -135,7 +139,7 @@ class ComputingPrefsDialog(Gtk.Window):
         self.btn_save.add_css_class("suggested-action")
         self.btn_save.connect("clicked", lambda *_: self._submit(clear=False))
 
-        for w in (self.btn_clear, spacer, btn_cancel, self.btn_save):
+        for w in (self.btn_reload, self.btn_clear, spacer, btn_cancel, self.btn_save):
             bar.append(w)
         root.append(bar)
 
@@ -232,10 +236,23 @@ class ComputingPrefsDialog(Gtk.Window):
 
         self.btn_save.set_sensitive(False)
         self.btn_clear.set_sensitive(False)
+        self.btn_reload.set_sensitive(False)
 
         def worker():
             ok, msg = boinc_prefs.save_computing_prefs(vals, self.active_host, cwd=self.data_dir, clear=clear)
             GLib.idle_add(self._on_saved, ok, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _reload_only(self, *_):
+        self.btn_save.set_sensitive(False)
+        self.btn_clear.set_sensitive(False)
+        self.btn_reload.set_sensitive(False)
+        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+
+        def worker():
+            ok, msg = boinc_actions.reload_prefs(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+            GLib.idle_add(self._on_saved, ok, "Reloaded local computing preferences" if ok else msg)
 
         threading.Thread(target=worker, daemon=True).start()
 

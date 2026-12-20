@@ -15,6 +15,7 @@ from gui.gtk_props import (
     HelpDialog,
     HostPropertiesDialog,
     NoticesDialog,
+    ShutdownClientConfirmDialog,
     StatisticsDialog,
     TaskPropertiesDialog,
 )
@@ -145,6 +146,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._mi_notices = add_menu_btn("🔔 Project Notices", self._open_notices)
         add_menu_btn("ℹ Host Info & Specs", self._open_host_info)
         add_menu_btn("⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
+        add_menu_btn("⏻ Shut Down Connected Client", self._confirm_shutdown_client)
         menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         add_menu_btn("⚙ App Preferences", self._open_settings)
         add_menu_btn("? Help & Shortcuts (? / F1)", self._open_help)
@@ -354,6 +356,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_host_info(self, *_):
         active, _ = self._active_host()
         HostPropertiesDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _confirm_shutdown_client(self, *_):
+        active, _ = self._active_host()
+        host_name = active.get("name") or active.get("host") or "Localhost"
+        ShutdownClientConfirmDialog(
+            self,
+            host_name,
+            lambda: self._run_action(boinc_actions.quit_client),
+        ).present()
 
     def _open_disk_usage(self, *_):
         active, _ = self._active_host()

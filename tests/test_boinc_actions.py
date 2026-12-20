@@ -61,6 +61,12 @@ class TestBoincActions(unittest.TestCase):
             self.assertTrue(boinc_actions.read_cc_config(host="h1")[0])
             self.assertEqual(mock_rpc.call_args[0][2], "<read_cc_config/>")
 
+            self.assertTrue(boinc_actions.reload_prefs(host="h1")[0])
+            self.assertEqual(mock_rpc.call_args[0][2], "<read_global_prefs_override/>")
+
+            self.assertTrue(boinc_actions.quit_client(host="h1")[0])
+            self.assertEqual(mock_rpc.call_args[0][2], "<quit/>")
+
             self.assertTrue(boinc_actions.attach_project("https://p.example/", "key123", host="h1")[0])
             a_payload = mock_rpc.call_args[0][2]
             self.assertIn("<project_attach>", a_payload)
@@ -196,6 +202,34 @@ class TestBoincActions(unittest.TestCase):
             res2 = boinc_watch._prompt_attach(cfg, None, "h1", "rpcpass")
         self.assertEqual(res2, "Attached Einstein@Home")
         self.assertEqual(mock_att2.call_args[0][1], "user@example.com")
+
+    def test_tui_shutdown_client_confirm_and_reload_prefs(self):
+        import io
+        from contextlib import redirect_stdout
+        import boinc_watch
+        from cli import terminal_prefs
+        from core import boinc_prefs
+
+        with redirect_stdout(io.StringIO()), \
+             patch("builtins.input", return_value="n"), \
+             patch("core.boinc_actions.quit_client") as mock_quit:
+            self.assertEqual(boinc_watch._prompt_shutdown_client({"name": "Rig01", "host": "h1"}, None), "Cancelled")
+            mock_quit.assert_not_called()
+
+        with redirect_stdout(io.StringIO()), \
+             patch("builtins.input", return_value="y"), \
+             patch("core.boinc_actions.quit_client", return_value=(True, "OK")) as mock_quit2:
+            res = boinc_watch._prompt_shutdown_client({"name": "Rig01", "host": "h1", "passwd": "pw"}, None)
+        self.assertEqual(res, "Shutting down BOINC on Rig01")
+        mock_quit2.assert_called_once_with(cwd=None, host="h1", passwd="pw")
+
+        with redirect_stdout(io.StringIO()), \
+             patch("core.boinc_prefs.load_computing_prefs", return_value=(boinc_prefs.default_prefs(), True, None)), \
+             patch("core.boinc_actions.reload_prefs", return_value=(True, "OK")) as mock_rel, \
+             patch("builtins.input", return_value="r"):
+            res_rel = terminal_prefs.prompt_computing_prefs({"name": "Local", "host": None}, None)
+        self.assertEqual(res_rel, "Reloaded local computing preferences")
+        mock_rel.assert_called_once_with(cwd=None, host=None, passwd=None)
 
 
 if __name__ == "__main__":

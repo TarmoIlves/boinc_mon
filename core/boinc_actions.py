@@ -157,6 +157,16 @@ def read_cc_config(cwd=None, host=None, passwd=None):
     return _exec_rpc("<read_cc_config/>", cwd=cwd, host=host, passwd=passwd)
 
 
+def reload_prefs(cwd=None, host=None, passwd=None):
+    """Tell BOINC daemon to re-read global_prefs_override.xml from disk."""
+    return _exec_rpc("<read_global_prefs_override/>", cwd=cwd, host=host, passwd=passwd)
+
+
+def quit_client(cwd=None, host=None, passwd=None):
+    """Gracefully shut down the connected BOINC client daemon via <quit/> RPC."""
+    return _exec_rpc("<quit/>", cwd=cwd, host=host, passwd=passwd)
+
+
 def attach_project(project_url, account_key, cwd=None, host=None, passwd=None, project_name=""):
     """Attach a BOINC project using its master URL and 32-char account key."""
     url = (project_url or "").strip()

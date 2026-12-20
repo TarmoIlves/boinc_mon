@@ -119,13 +119,19 @@ def prompt_computing_prefs(active_host, data_dir):
         print(
             f"  {BOLD}{GREEN}[w]{RESET} Save & Apply   "
             f"{BOLD}{YELLOW}[d]{RESET} Day Overrides{day_tag}   "
+            f"{BOLD}{CYAN}[r]{RESET} Reload Disk Prefs   "
             f"{BOLD}{RED}[c]{RESET} Clear Overrides   "
             f"{BOLD}{GRAY}[q]{RESET} Cancel"
         )
-        choice = input(f"\n{WHITE}Select #[1-{len(FIELDS)}] to edit, or action [w/d/c/q]: {RESET}").strip().lower()
+        choice = input(f"\n{WHITE}Select #[1-{len(FIELDS)}] to edit, or action [w/d/r/c/q]: {RESET}").strip().lower()
 
         if choice in ("q", "quit", "exit") or (not choice and not dirty):
             return "Cancelled"
+        elif choice == "r":
+            ok, msg = boinc_actions.reload_prefs(
+                cwd=data_dir, host=active_host.get("host"), passwd=active_host.get("passwd")
+            )
+            return "Reloaded local computing preferences" if ok else f"Err: {msg}"
         elif choice == "d":
             if _prompt_day_overrides(prefs, host_label):
                 dirty = True
