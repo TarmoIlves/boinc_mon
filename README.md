@@ -18,20 +18,20 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
 - **Multi-Host Management & Fleet Overview**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys) or monitor all configured nodes at once in the **Fleet** tab (live task counts, CPU/GPU/Net modes, combined RAC, temps, GPU power, host alert indicators, and fleet-wide bulk actions across online hosts: Update Projects, Retry Transfers, and Set CPU/GPU/Net mode).
 - **Remote OS Hardware Telemetry (SSH)**: Monitors CPU load, RAM usage, CPU/GPU temperatures, VRAM, and GPU power draw on remote Linux and macOS hosts via `ControlMaster` SSH multiplexing. Supports SSH keys, passphrase-protected keys, and standard SSH passwords (`SSH_ASKPASS`).
 - **Full Project & Task Control**:
-  - Attach projects from the official BOINC directory or saved account keys, detach, update, suspend/resume, toggle *No New Tasks*, and **Reset Project** (with confirmation in both GTK 4 and TUI).
-  - Suspend, resume, or abort individual tasks and file transfers (with confirmation dialog in both GTK 4 and TUI); retry deferred file transfers; filter *All Tasks* by state; sort *Running* and *All Tasks* via clickable `▲`/`▼` column headers; scroll long lists smoothly in the TUI.
+  - Attach projects from the official BOINC directory or custom URLs via **Sign In (Email & Password)**, **Create New Account**, or **32-char Account Key** (automatically remembering your last email and saved project keys), plus detach, update, suspend/resume, toggle *No New Tasks*, and **Reset Project** (with confirmation in both GTK 4 and TUI).
+  - Suspend, resume, or abort individual or **multi-selected batches** of tasks and file transfers (with confirmation dialog in both GTK 4 and TUI); retry deferred file transfers; filter *All Tasks* by state and free-text/project search; view `<resources>` (CPU/GPU allocation); sort *Running* and *All Tasks* via clickable `▲`/`▼` column headers; scroll long lists smoothly in the TUI.
   - Visual alerts for approaching/overdue task deadlines (`<= 12h` / `<= 3h`), error tasks, and high-temperature fleet nodes.
-  - Inspect detailed **Host**, **Project**, and **Task Properties** (checkpoint CPU time, slot directory, scheduler backoff timers, Whetstone/Dhrystone benchmarks).
+  - Inspect detailed **Host**, **Project**, and **Task Properties** (resources, checkpoint CPU time, slot directory, scheduler backoff timers, Whetstone/Dhrystone benchmarks).
 - **Disk Usage, Notices & Credit Statistics**:
   - **Disk Usage Breakdown** (`<get_disk_usage/>`): partition, BOINC overhead, and per-project storage bars in both GTK 4 (`☰ → Disk Usage`) and TUI (`D`).
   - **Project Notices** (`<get_notices/>`): HTML-cleaned scheduler, project, and client notices with live unread badge (`🔔 N` / `✉ N New`) in GTK 4 and TUI (`N`).
   - **Credit Statistics & Graphs** (`<get_statistics/>`): per-project daily Host/User Total & RAC charts rendered natively via Cairo (`Gtk.DrawingArea`, incl. multi-project overlay) in GTK 4 and responsive multi-row Unicode charts in TUI (`G`).
 - **Event Log Severity, Text Search & Export**: Color-coded `[ERR]`, `[WRN]`, and `[OK ]` badges, `All` / `Warn+Err` / `Error` filtering, live free-text search (`M` / Search box), clipboard copy (GTK 4), and filtered/full export to file (`e` / `💾 Save`) inside a resizable paned log layout.
 - **Live Preferences, `cc_config.xml` & Proxy RPC Editors**:
-  - Edit and apply `global_prefs_override.xml` (CPU/RAM/disk limits, `leave_apps_in_memory`, bandwidth & daily transfer caps, work buffer, daily & day-of-week computing/network schedules) via BOINC GUI RPC.
+  - Edit and reload `global_prefs_override.xml` (CPU/RAM/swap/disk limits, idle time, task switch & checkpoint intervals, `leave_apps_in_memory`, bandwidth & daily transfer caps, work buffer, daily & day-of-week computing/network schedules) via BOINC GUI RPC.
   - Edit `cc_config.xml` (curated options, custom `<options>`, **Exclusive Applications** `<exclusive_app>` / `<exclusive_gpu_app>`, log flags, and raw XML) via GUI RPC.
   - Configure **HTTP & SOCKS (v4/v5) Proxy Settings** and `no_proxy` exclusions (`<get_proxy_settings/>` / `<set_proxy_settings>`) via GUI RPC (`☰ → Proxy Settings` / `y`).
-- **Activity Controls, Snooze, Help & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`), **Snooze CPU or GPU for 1 hour** with live countdown and cancel (`z` / `Z` / `💤`), run CPU benchmarks, open the built-in Help & Shortcuts menu (`?` / `F1`), and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
+- **Activity Controls, System Tray, Notifications & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`), **Snooze CPU or GPU for 1 hour** with live countdown and cancel (`z` / `Z` / `💤`), run CPU benchmarks, gracefully shut down the connected BOINC client (`<quit/>` with confirmation), minimize to a native DBus **System Tray** with quick menu & desktop alerts for new Notices and failed tasks (GTK 4), open the built-in Help & Shortcuts menu (`?` / `F1`), and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
 
 ## Requirements
 
@@ -81,7 +81,8 @@ cd boinc_mon
 | `◀` / `▶` or `h` / `l` or Click | Switch active host |
 | `1` / `2` / `3` / `4` or `Tab` or Click | Switch tab (*Running*, *All Tasks*, *Transfers*, *Fleet*) |
 | `↑` / `↓` / `j` / `k` / `PgUp` / `PgDn` / Wheel | Select or scroll task, file transfer, or fleet host row |
-| `/` (or Click Filter) | Filter *All Tasks*: *All*, *Running*, *Queued*, *Suspended*, *Ready*, *Error* |
+| `/` / `\` (or Click) | Filter *All Tasks* by state (`/`) or search by app/task/project/resource (`\`) |
+| `+` / `Insert` / `*` / `r` | Mark/unmark tasks (`+`), select/clear all (`*`), batch resume (`r`), batch pause (`Space`), batch abort (`x`) |
 | `o` / `O` (or Click Column Header) | Cycle sort column (`o`), flip `▲`/`▼` (`O`), or click column header |
 | `Space` | Suspend / Resume selected task, Retry selected transfer, or Jump to fleet host |
 | `x` / `Delete` | Abort selected task or file transfer (with confirmation) |
@@ -92,7 +93,7 @@ cd boinc_mon
 | `m` / `M` / `e` (or Click Log bar) | Cycle Event Log severity (`m`), text search (`M`), or export log to file (`e`) |
 | `a` / `d` / `U` / `P` (or Click project) | Attach / Detach (`d`) / Update all / Project properties (*Update*, *Suspend/Resume*, *NNT*, *Reset*) |
 | `D` / `G` / `N` | Disk Usage Breakdown (`D`) / Credit Statistics & Graphs (`G`) / Project Notices (`N`) |
-| `p` / `R` / `y` / `i` / `b` | Computing Prefs (`p`) / `cc_config.xml` & Exclusive Apps (`R`) / Proxy Settings (`y`) / Host Info (`i`) / Benchmarks (`b`) |
+| `p` / `R` / `y` / `i` / `b` / `W` | Computing Prefs (`p`) / `cc_config.xml` (`R`) / Proxy (`y`) / Host Info (`i`) / Benchmarks (`b`) / Shut down BOINC (`W`) |
 | `s` / `t` / `q` | Enter SSH password or passphrase / Cycle theme / Quit |
 
 ## Configuration & Permissions

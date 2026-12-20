@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "boinc-mon"
-version = "1.4.0"
+version = "1.4.1"
 description = "Zero-dependency GTK 4 desktop and interactive Terminal monitor for local and remote BOINC clients"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -40,3 +40,6 @@ boinc-gtk = "boinc_gtk:main"
 py-modules = ["boinc_watch", "boinc_gtk"]
 packages = ["core", "cli", "gui"]
 include-package-data = true
+
+[tool.setuptools.package-data]
+gui = ["icons/hicolor/scalable/apps/*.svg"]
