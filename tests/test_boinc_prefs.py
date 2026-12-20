@@ -32,6 +32,85 @@ class TestBoincPrefs(unittest.TestCase):
         self.assertEqual(parsed["max_kbps_down"], 512.0)
         self.assertEqual(parsed["max_kbps_up"], 128.5)
 
+    def test_extended_prefs_schedule_and_day_overrides_roundtrip(self):
+        self.assertEqual(boinc_prefs.fmt_hour(0.0), "00:00")
+        self.assertEqual(boinc_prefs.fmt_hour(22.5), "22:30")
+        self.assertEqual(boinc_prefs.fmt_hour(24.0), "24:00")
+        self.assertAlmostEqual(boinc_prefs.parse_hour("22:30"), 22.5)
+        self.assertAlmostEqual(boinc_prefs.parse_hour("7.25"), 7.25)
+        with self.assertRaises(ValueError):
+            boinc_prefs.parse_hour("25:00")
+        with self.assertRaises(ValueError):
+            boinc_prefs.parse_hour("12:60")
+
+        custom = boinc_prefs.default_prefs()
+        custom.update({
+            "leave_apps_in_memory": True,
+            "daily_xfer_limit_mb": 2048.0,
+            "daily_xfer_period_days": 30,
+            "start_hour": 22.0,
+            "end_hour": 7.5,
+            "net_start_hour": 1.0,
+            "net_end_hour": 6.0,
+            "day_prefs": {
+                0: {"start_hour": 0.0, "end_hour": 24.0, "net_start_hour": 0.0, "net_end_hour": 0.0},
+                6: {"start_hour": 20.0, "end_hour": 8.0, "net_start_hour": 2.0, "net_end_hour": 5.0},
+                # Equal start/end on both should be omitted
+                3: {"start_hour": 0.0, "end_hour": 0.0, "net_start_hour": 0.0, "net_end_hour": 0.0},
+            },
+        })
+        xml_text = boinc_prefs.build_prefs_xml(custom)
+        self.assertIn("<leave_apps_in_memory>1</leave_apps_in_memory>", xml_text)
+        self.assertIn("<daily_xfer_limit_mb>2048.00</daily_xfer_limit_mb>", xml_text)
+        self.assertIn("<daily_xfer_period_days>30</daily_xfer_period_days>", xml_text)
+        self.assertIn("<start_hour>22.00</start_hour>", xml_text)
+        self.assertIn("<end_hour>7.50</end_hour>", xml_text)
+        self.assertIn("<day_of_week>0</day_of_week>", xml_text)
+        self.assertIn("<day_of_week>6</day_of_week>", xml_text)
+        self.assertNotIn("<day_of_week>3</day_of_week>", xml_text)
+
+        parsed, has_ov = boinc_prefs.parse_prefs_xml(xml_text)
+        self.assertTrue(has_ov)
+        self.assertTrue(parsed["leave_apps_in_memory"])
+        self.assertEqual(parsed["daily_xfer_limit_mb"], 2048.0)
+        self.assertEqual(parsed["daily_xfer_period_days"], 30)
+        self.assertEqual(parsed["start_hour"], 22.0)
+        self.assertEqual(parsed["end_hour"], 7.5)
+        self.assertEqual(parsed["net_start_hour"], 1.0)
+        self.assertEqual(parsed["net_end_hour"], 6.0)
+        self.assertEqual(sorted(parsed["day_prefs"].keys()), [0, 6])
+        self.assertEqual(parsed["day_prefs"][6]["start_hour"], 20.0)
+        self.assertEqual(parsed["day_prefs"][6]["net_end_hour"], 5.0)
+        # Ensure DEFAULT_PREFS was never mutated
+        self.assertEqual(boinc_prefs.DEFAULT_PREFS["day_prefs"], {})
+
+    def test_tui_computing_prefs_extended_and_day_overrides(self):
+        import io
+        from contextlib import redirect_stdout
+        from cli import terminal_prefs
+
+        saved_holder = {}
+
+        def fake_save(vals, host_cfg=None, cwd=None, clear=False):
+            saved_holder["vals"] = vals
+            return True, "Computing preferences applied"
+
+        # Toggle #7 (leave_apps_in_memory), set #18 (start_hour)=22:30, open day overrides [d] -> day 1 (Sun) 21:00..06:00, return, save [w]
+        inputs = ["7", "18", "22:30", "d", "1", "21:00", "06:00", "", "", "", "w"]
+        with redirect_stdout(io.StringIO()), \
+             patch("core.boinc_prefs.load_computing_prefs", return_value=(boinc_prefs.default_prefs(), False, None)), \
+             patch("core.boinc_prefs.save_computing_prefs", side_effect=fake_save), \
+             patch("builtins.input", side_effect=inputs):
+            msg = terminal_prefs.prompt_computing_prefs({"name": "Local", "host": None}, None)
+
+        self.assertEqual(msg, "Computing preferences applied")
+        vals = saved_holder["vals"]
+        self.assertTrue(vals["leave_apps_in_memory"])
+        self.assertAlmostEqual(vals["start_hour"], 22.5)
+        self.assertIn(0, vals["day_prefs"])
+        self.assertEqual(vals["day_prefs"][0]["start_hour"], 21.0)
+        self.assertEqual(vals["day_prefs"][0]["end_hour"], 6.0)
+
     def test_load_computing_prefs_no_override_108(self):
         with patch("core.boinc_prefs._rpc_call", return_value="<boinc_gui_rpc_reply><error>-108</error></boinc_gui_rpc_reply>"):
             prefs, has_ov, err = boinc_prefs.load_computing_prefs({"host": "h1"})

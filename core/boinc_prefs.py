@@ -1,4 +1,5 @@
 import atexit
+import copy
 import hashlib
 import os
 import socket
@@ -7,10 +8,13 @@ import time
 import xml.etree.ElementTree as ET
 from core.boinc_rpc import DATA_DIRS, find_local_passwd
 
+DAY_NAMES = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+
 DEFAULT_PREFS = {
     "run_on_batteries": False,
     "run_if_user_active": True,
     "run_gpu_if_user_active": True,
+    "leave_apps_in_memory": False,
     "suspend_cpu_usage": 25.0,
     "max_ncpus_pct": 100.0,
     "cpu_usage_limit": 100.0,
@@ -22,12 +26,65 @@ DEFAULT_PREFS = {
     "work_buf_additional_days": 0.5,
     "max_kbps_down": 0.0,
     "max_kbps_up": 0.0,
+    "daily_xfer_limit_mb": 0.0,
+    "daily_xfer_period_days": 0,
+    "start_hour": 0.0,
+    "end_hour": 0.0,
+    "net_start_hour": 0.0,
+    "net_end_hour": 0.0,
+    "day_prefs": {},
 }
 
-BOOL_KEYS = {"run_on_batteries", "run_if_user_active", "run_gpu_if_user_active"}
+BOOL_KEYS = {
+    "run_on_batteries",
+    "run_if_user_active",
+    "run_gpu_if_user_active",
+    "leave_apps_in_memory",
+}
+INT_KEYS = {"daily_xfer_period_days"}
+HOUR_KEYS = {"start_hour", "end_hour", "net_start_hour", "net_end_hour"}
+
+
+def default_prefs():
+    return copy.deepcopy(DEFAULT_PREFS)
+
+
+def fmt_hour(val):
+    """Format a BOINC fractional hour (0.0..24.0) as HH:MM."""
+    try:
+        h = max(0.0, min(24.0, float(val)))
+    except (ValueError, TypeError):
+        h = 0.0
+    total_mins = int(round(h * 60.0))
+    if total_mins >= 24 * 60:
+        return "24:00"
+    hh, mm = divmod(total_mins, 60)
+    return f"{hh:02d}:{mm:02d}"
+
+
+def parse_hour(raw, default=0.0):
+    """Parse HH:MM or decimal hour string into clamped float [0.0, 24.0]."""
+    txt = str(raw if raw is not None else "").strip()
+    if not txt:
+        return max(0.0, min(24.0, float(default)))
+    if ":" in txt:
+        parts = txt.split(":", 1)
+        try:
+            hh = int(parts[0].strip())
+            mm = int(parts[1].strip())
+        except ValueError:
+            raise ValueError(f"Invalid time '{txt}'")
+        if hh < 0 or hh > 24 or mm < 0 or mm >= 60 or (hh == 24 and mm > 0):
+            raise ValueError(f"Time out of range '{txt}'")
+        return round(hh + mm / 60.0, 4)
+    val = float(txt)
+    if val < 0.0 or val > 24.0:
+        raise ValueError(f"Hour out of range '{txt}'")
+    return round(val, 4)
+
 
 def parse_prefs_xml(xml_text):
-    prefs = dict(DEFAULT_PREFS)
+    prefs = default_prefs()
     if not xml_text or "<global_preferences" not in xml_text:
         return prefs, False
     try:
@@ -40,12 +97,47 @@ def parse_prefs_xml(xml_text):
     has_override = False
     for child in root:
         tag = child.tag.strip()
+        if tag == "day_prefs":
+            dow_raw = (child.findtext("day_of_week") or "").strip()
+            try:
+                dow = int(float(dow_raw))
+            except ValueError:
+                continue
+            if 0 <= dow <= 6:
+                entry = {
+                    "start_hour": 0.0,
+                    "end_hour": 0.0,
+                    "net_start_hour": 0.0,
+                    "net_end_hour": 0.0,
+                }
+                for hk in HOUR_KEYS:
+                    hv = (child.findtext(hk) or "").strip()
+                    if hv:
+                        try:
+                            entry[hk] = max(0.0, min(24.0, float(hv)))
+                        except ValueError:
+                            pass
+                if entry["start_hour"] != entry["end_hour"] or entry["net_start_hour"] != entry["net_end_hour"]:
+                    prefs["day_prefs"][dow] = entry
+                    has_override = True
+            continue
+
         val = (child.text or "").strip()
         if not val:
             continue
         has_override = True
         if tag in BOOL_KEYS:
             prefs[tag] = val in ("1", "true", "True", "yes")
+        elif tag in INT_KEYS:
+            try:
+                prefs[tag] = max(0, int(round(float(val))))
+            except ValueError:
+                pass
+        elif tag in HOUR_KEYS:
+            try:
+                prefs[tag] = max(0.0, min(24.0, float(val)))
+            except ValueError:
+                pass
         elif tag == "max_bytes_sec_down":
             try:
                 prefs["max_kbps_down"] = round(float(val) / 1024.0, 1)
@@ -56,25 +148,33 @@ def parse_prefs_xml(xml_text):
                 prefs["max_kbps_up"] = round(float(val) / 1024.0, 1)
             except ValueError:
                 pass
-        elif tag in prefs:
+        elif tag in prefs and tag != "day_prefs":
             try:
                 prefs[tag] = float(val)
             except ValueError:
                 pass
     return prefs, has_override
 
+
 def build_prefs_xml(prefs):
     lines = ["<global_preferences>"]
     for k in (
         "run_on_batteries", "run_if_user_active", "run_gpu_if_user_active",
+        "leave_apps_in_memory",
         "suspend_cpu_usage", "max_ncpus_pct", "cpu_usage_limit",
         "ram_max_used_busy_pct", "ram_max_used_idle_pct",
         "disk_min_free_gb", "disk_max_used_pct",
         "work_buf_min_days", "work_buf_additional_days",
+        "daily_xfer_limit_mb", "daily_xfer_period_days",
+        "start_hour", "end_hour", "net_start_hour", "net_end_hour",
     ):
         v = prefs.get(k, DEFAULT_PREFS[k])
         if k in BOOL_KEYS:
             lines.append(f"   <{k}>{1 if v else 0}</{k}>")
+        elif k in INT_KEYS:
+            lines.append(f"   <{k}>{max(0, int(round(float(v))))}</{k}>")
+        elif k in HOUR_KEYS:
+            lines.append(f"   <{k}>{max(0.0, min(24.0, float(v))):.2f}</{k}>")
         else:
             lines.append(f"   <{k}>{float(v):.2f}</{k}>")
 
@@ -82,6 +182,28 @@ def build_prefs_xml(prefs):
     up_bps = max(0.0, float(prefs.get("max_kbps_up", 0.0))) * 1024.0
     lines.append(f"   <max_bytes_sec_down>{down_bps:.1f}</max_bytes_sec_down>")
     lines.append(f"   <max_bytes_sec_up>{up_bps:.1f}</max_bytes_sec_up>")
+
+    day_prefs = prefs.get("day_prefs") or {}
+    for dow in range(7):
+        entry = day_prefs.get(dow)
+        if not isinstance(entry, dict):
+            continue
+        sh = max(0.0, min(24.0, float(entry.get("start_hour", 0.0))))
+        eh = max(0.0, min(24.0, float(entry.get("end_hour", 0.0))))
+        nsh = max(0.0, min(24.0, float(entry.get("net_start_hour", 0.0))))
+        neh = max(0.0, min(24.0, float(entry.get("net_end_hour", 0.0))))
+        if sh == eh and nsh == neh:
+            continue
+        lines.append("   <day_prefs>")
+        lines.append(f"      <day_of_week>{dow}</day_of_week>")
+        if sh != eh:
+            lines.append(f"      <start_hour>{sh:.2f}</start_hour>")
+            lines.append(f"      <end_hour>{eh:.2f}</end_hour>")
+        if nsh != neh:
+            lines.append(f"      <net_start_hour>{nsh:.2f}</net_start_hour>")
+            lines.append(f"      <net_end_hour>{neh:.2f}</net_end_hour>")
+        lines.append("   </day_prefs>")
+
     lines.append("</global_preferences>\n")
     return "\n".join(lines)
 
@@ -215,11 +337,11 @@ def load_computing_prefs(host_cfg=None, cwd=None):
         reply = _rpc_call(host_cfg, cwd, "<get_global_prefs_override/>")
         if "<error>" in reply and "<global_preferences" not in reply:
             # BOINC returns <error>-108</error> when no override file exists yet
-            return dict(DEFAULT_PREFS), False, None
+            return default_prefs(), False, None
         prefs, has_ov = parse_prefs_xml(reply)
         return prefs, has_ov, None
     except Exception as e:
-        return dict(DEFAULT_PREFS), False, str(e)
+        return default_prefs(), False, str(e)
 
 def save_computing_prefs(prefs, host_cfg=None, cwd=None, clear=False):
     """Set or clear global_prefs_override.xml via BOINC GUI RPC and reload immediately."""

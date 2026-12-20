@@ -2,18 +2,28 @@ import threading
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
 from core import boinc_prefs
 
 class ComputingPrefsDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_done):
         title = f"Computing Preferences — {active_host.get('name', 'Host')}"
-        super().__init__(title=title, transient_for=parent, modal=True, default_width=560, default_height=460)
+        super().__init__(title=title, transient_for=parent, modal=True, default_width=640, default_height=520)
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir
         self.on_done = on_done
         self._widgets = {}
+        self._hour_widgets = {}
+        self._day_widgets = {}
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
@@ -35,6 +45,7 @@ class ComputingPrefsDialog(Gtk.Window):
         self._add_check(g_cpu, 3, "Compute while on batteries", "run_on_batteries")
         self._add_check(g_cpu, 4, "Compute while computer is in use", "run_if_user_active")
         self._add_check(g_cpu, 5, "Use GPU while computer is in use", "run_gpu_if_user_active")
+        self._add_check(g_cpu, 6, "Leave non-GPU tasks in memory while suspended", "leave_apps_in_memory")
         nb.append_page(g_cpu, Gtk.Label(label="Computing"))
 
         # Tab 2: Memory & Disk
@@ -51,7 +62,61 @@ class ComputingPrefsDialog(Gtk.Window):
         self._add_spin(g_net, 1, "Max upload rate KB/s (0=unlimited):", "max_kbps_up", 0.0, 1000000.0, 50.0, 0)
         self._add_spin(g_net, 2, "Store at least days of work:", "work_buf_min_days", 0.0, 10.0, 0.1, 2)
         self._add_spin(g_net, 3, "Store up to additional days of work:", "work_buf_additional_days", 0.0, 10.0, 0.1, 2)
+        self._add_spin(g_net, 4, "Daily transfer limit MB (0=unlimited):", "daily_xfer_limit_mb", 0.0, 1000000.0, 50.0, 0)
+        self._add_spin(g_net, 5, "Daily transfer period (days, 0=off):", "daily_xfer_period_days", 0.0, 365.0, 1.0, 0)
         nb.append_page(g_net, Gtk.Label(label="Network & Buffer"))
+
+        # Tab 4: Daily Schedules
+        sched_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(sched_box, f"set_margin_{m}")(14)
+
+        lbl_hint = Gtk.Label(
+            label="Format: HH:MM (e.g. 22:00 to 07:00). Equal start & end = no restriction (24h).",
+            xalign=0,
+            wrap=True,
+        )
+        lbl_hint.add_css_class("muted")
+        sched_box.append(lbl_hint)
+
+        g_def = Gtk.Grid(column_spacing=10, row_spacing=8)
+        self._add_hour_pair(g_def, 0, "Compute every day between:", "start_hour", "end_hour")
+        self._add_hour_pair(g_def, 1, "Network every day between:", "net_start_hour", "net_end_hour")
+        sched_box.append(g_def)
+
+        sched_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        lbl_dow = Gtk.Label(label="DAY-OF-WEEK OVERRIDES", xalign=0)
+        lbl_dow.add_css_class("section-title")
+        sched_box.append(lbl_dow)
+
+        g_days = Gtk.Grid(column_spacing=8, row_spacing=6)
+        for col, title_txt in enumerate(("Day", "Compute Start", "Compute End", "Net Start", "Net End")):
+            lh = Gtk.Label(label=title_txt, xalign=0)
+            lh.add_css_class("muted")
+            g_days.attach(lh, col, 0, 1, 1)
+
+        for dow, d_name in enumerate(boinc_prefs.DAY_NAMES):
+            chk = Gtk.CheckButton(label=d_name)
+            entries = {}
+            for col_i, hk in enumerate(("start_hour", "end_hour", "net_start_hour", "net_end_hour"), 1):
+                ent = Gtk.Entry(text="00:00", width_chars=6, max_width_chars=6, sensitive=False)
+                g_days.attach(ent, col_i, dow + 1, 1, 1)
+                entries[hk] = ent
+
+            def _bind_toggle(chk_btn, ent_map):
+                chk_btn.connect(
+                    "toggled",
+                    lambda b: [e.set_sensitive(b.get_active()) for e in ent_map.values()],
+                )
+
+            _bind_toggle(chk, entries)
+            g_days.attach(chk, 0, dow + 1, 1, 1)
+            self._day_widgets[dow] = (chk, entries)
+
+        sc_days = Gtk.ScrolledWindow(vexpand=True)
+        sc_days.set_child(g_days)
+        sched_box.append(sc_days)
+        nb.append_page(sched_box, Gtk.Label(label="Daily Schedules"))
 
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.btn_clear = Gtk.Button(label="Clear Overrides (Use Web Prefs)")
@@ -88,6 +153,16 @@ class ComputingPrefsDialog(Gtk.Window):
         grid.attach(chk, 0, row, 2, 1)
         self._widgets[key] = chk
 
+    def _add_hour_pair(self, grid, row, label, start_key, end_key):
+        grid.attach(Gtk.Label(label=label, xalign=0, hexpand=True), 0, row, 1, 1)
+        e_start = Gtk.Entry(text="00:00", width_chars=6, max_width_chars=6)
+        e_end = Gtk.Entry(text="00:00", width_chars=6, max_width_chars=6)
+        grid.attach(e_start, 1, row, 1, 1)
+        grid.attach(Gtk.Label(label="and"), 2, row, 1, 1)
+        grid.attach(e_end, 3, row, 1, 1)
+        self._hour_widgets[start_key] = e_start
+        self._hour_widgets[end_key] = e_end
+
     def _load_async(self):
         def worker():
             prefs, has_ov, err = boinc_prefs.load_computing_prefs(self.active_host, cwd=self.data_dir)
@@ -110,14 +185,46 @@ class ComputingPrefsDialog(Gtk.Window):
                 w.set_active(bool(prefs.get(k)))
             else:
                 w.set_value(float(prefs.get(k, 0.0)))
+
+        for hk, ent in self._hour_widgets.items():
+            ent.set_text(boinc_prefs.fmt_hour(prefs.get(hk, 0.0)))
+
+        day_prefs = prefs.get("day_prefs") or {}
+        for dow, (chk, entries) in self._day_widgets.items():
+            d_entry = day_prefs.get(dow)
+            active = isinstance(d_entry, dict)
+            chk.set_active(active)
+            for hk, ent in entries.items():
+                ent.set_sensitive(active)
+                ent.set_text(boinc_prefs.fmt_hour(d_entry.get(hk, 0.0)) if active else "00:00")
         return False
 
     def _submit(self, clear=False):
-        self.btn_save.set_sensitive(False)
-        self.btn_clear.set_sensitive(False)
         vals = {}
         for k, w in self._widgets.items():
             vals[k] = w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_value()
+
+        if not clear:
+            try:
+                for hk, ent in self._hour_widgets.items():
+                    vals[hk] = boinc_prefs.parse_hour(ent.get_text())
+                day_prefs = {}
+                for dow, (chk, entries) in self._day_widgets.items():
+                    if chk.get_active():
+                        day_prefs[dow] = {
+                            hk: boinc_prefs.parse_hour(ent.get_text())
+                            for hk, ent in entries.items()
+                        }
+                vals["day_prefs"] = day_prefs
+            except ValueError as e:
+                self.lbl_status.remove_css_class("status-ok")
+                self.lbl_status.remove_css_class("muted")
+                self.lbl_status.add_css_class("status-err")
+                self.lbl_status.set_text(f"Schedule format error: {e} (use HH:MM, e.g. 22:00)")
+                return
+
+        self.btn_save.set_sensitive(False)
+        self.btn_clear.set_sensitive(False)
 
         def worker():
             ok, msg = boinc_prefs.save_computing_prefs(vals, self.active_host, cwd=self.data_dir, clear=clear)

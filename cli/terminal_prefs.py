@@ -8,15 +8,76 @@ FIELDS = [
     ("run_on_batteries", "Compute while on batteries", "bool", 0, 1),
     ("run_if_user_active", "Compute while computer is in use", "bool", 0, 1),
     ("run_gpu_if_user_active", "Use GPU while computer is in use", "bool", 0, 1),
+    ("leave_apps_in_memory", "Leave non-GPU tasks in memory when paused", "bool", 0, 1),
     ("ram_max_used_busy_pct", "RAM max % when in use", "float", 5.0, 100.0),
     ("ram_max_used_idle_pct", "RAM max % when idle", "float", 5.0, 100.0),
     ("disk_min_free_gb", "Disk min free (GB)", "float", 0.1, 1000.0),
     ("disk_max_used_pct", "Disk max % of total", "float", 5.0, 100.0),
     ("max_kbps_down", "Max download KB/s (0=unlimited)", "float", 0.0, 1000000.0),
     ("max_kbps_up", "Max upload KB/s (0=unlimited)", "float", 0.0, 1000000.0),
+    ("daily_xfer_limit_mb", "Daily transfer limit MB (0=unlimited)", "float", 0.0, 1000000.0),
+    ("daily_xfer_period_days", "Daily transfer period days (0=off)", "int", 0, 365),
     ("work_buf_min_days", "Store at least days of work", "float", 0.0, 10.0),
     ("work_buf_additional_days", "Store additional days of work", "float", 0.0, 10.0),
+    ("start_hour", "Compute schedule start (HH:MM, =end off)", "hour", 0.0, 24.0),
+    ("end_hour", "Compute schedule end (HH:MM, =start off)", "hour", 0.0, 24.0),
+    ("net_start_hour", "Network schedule start (HH:MM, =end off)", "hour", 0.0, 24.0),
+    ("net_end_hour", "Network schedule end (HH:MM, =start off)", "hour", 0.0, 24.0),
 ]
+
+
+def _prompt_day_overrides(prefs, host_label):
+    day_prefs = prefs.setdefault("day_prefs", {})
+    changed = False
+    while True:
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}🗓 DAY-OF-WEEK SCHEDULE OVERRIDES — {host_label}{RESET}")
+        print(f"{GRAY}Format: HH:MM (e.g. 22:00). Equal start & end = unrestricted (24h).{RESET}\n")
+
+        for dow, d_name in enumerate(boinc_prefs.DAY_NAMES):
+            ent = day_prefs.get(dow)
+            if isinstance(ent, dict):
+                cs, ce = boinc_prefs.fmt_hour(ent.get("start_hour", 0.0)), boinc_prefs.fmt_hour(ent.get("end_hour", 0.0))
+                ns, ne = boinc_prefs.fmt_hour(ent.get("net_start_hour", 0.0)), boinc_prefs.fmt_hour(ent.get("net_end_hour", 0.0))
+                c_disp = f"{CYAN}{cs}-{ce}{RESET}" if cs != ce else f"{GRAY}24h{RESET}"
+                n_disp = f"{YELLOW}{ns}-{ne}{RESET}" if ns != ne else f"{GRAY}24h{RESET}"
+                summary = f"Compute: {c_disp}   Net: {n_disp}"
+            else:
+                summary = f"{GRAY}(uses daily default){RESET}"
+            print(f"  {CYAN}[{dow + 1}]{RESET} {BOLD}{WHITE}{d_name:<4}{RESET}  {summary}")
+
+        choice = input(f"\n{WHITE}Select day [1-7] to edit/clear, or {CYAN}[Enter]{WHITE} to return: {RESET}").strip().lower()
+        if not choice or choice == "q":
+            return changed
+        if choice.isdigit() and 1 <= int(choice) <= 7:
+            dow = int(choice) - 1
+            d_name = boinc_prefs.DAY_NAMES[dow]
+            cur = day_prefs.get(dow) or {"start_hour": 0.0, "end_hour": 0.0, "net_start_hour": 0.0, "net_end_hour": 0.0}
+            print(f"\n{BOLD}{WHITE}Edit {d_name} override{RESET} {GRAY}(type 'clear' to remove override, blank keeps current){RESET}")
+            raw_cs = input(f"  Compute start [{boinc_prefs.fmt_hour(cur['start_hour'])}]: ").strip()
+            if raw_cs.lower() == "clear":
+                if dow in day_prefs:
+                    del day_prefs[dow]
+                    changed = True
+                continue
+            raw_ce = input(f"  Compute end   [{boinc_prefs.fmt_hour(cur['end_hour'])}]: ").strip()
+            raw_ns = input(f"  Network start [{boinc_prefs.fmt_hour(cur['net_start_hour'])}]: ").strip()
+            raw_ne = input(f"  Network end   [{boinc_prefs.fmt_hour(cur['net_end_hour'])}]: ").strip()
+            try:
+                new_ent = {
+                    "start_hour": boinc_prefs.parse_hour(raw_cs, cur["start_hour"]) if raw_cs else cur["start_hour"],
+                    "end_hour": boinc_prefs.parse_hour(raw_ce, cur["end_hour"]) if raw_ce else cur["end_hour"],
+                    "net_start_hour": boinc_prefs.parse_hour(raw_ns, cur["net_start_hour"]) if raw_ns else cur["net_start_hour"],
+                    "net_end_hour": boinc_prefs.parse_hour(raw_ne, cur["net_end_hour"]) if raw_ne else cur["net_end_hour"],
+                }
+                if new_ent["start_hour"] == new_ent["end_hour"] and new_ent["net_start_hour"] == new_ent["net_end_hour"]:
+                    day_prefs.pop(dow, None)
+                else:
+                    day_prefs[dow] = new_ent
+                changed = True
+            except ValueError:
+                pass
+
 
 def prompt_computing_prefs(active_host, data_dir):
     host_label = active_host.get("name") or active_host.get("host") or "Localhost"
@@ -38,20 +99,30 @@ def prompt_computing_prefs(active_host, data_dir):
             val = prefs.get(key)
             if ftype == "bool":
                 disp = f"{GREEN}Yes{RESET}" if val else f"{RED}No{RESET}"
+            elif ftype == "int":
+                disp = f"{CYAN}{int(round(float(val or 0)))}{RESET}"
+            elif ftype == "hour":
+                disp = f"{CYAN}{boinc_prefs.fmt_hour(val)}{RESET}"
             else:
                 disp = f"{CYAN}{float(val):g}{RESET}"
-            print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{label:<42}{RESET} {disp}")
+            print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{label:<44}{RESET} {disp}")
 
+        day_cnt = len(prefs.get("day_prefs") or {})
+        day_tag = f" ({day_cnt} active)" if day_cnt else ""
         print()
         print(
             f"  {BOLD}{GREEN}[w]{RESET} Save & Apply   "
+            f"{BOLD}{YELLOW}[d]{RESET} Day Overrides{day_tag}   "
             f"{BOLD}{RED}[c]{RESET} Clear Overrides   "
             f"{BOLD}{GRAY}[q]{RESET} Cancel"
         )
-        choice = input(f"\n{WHITE}Select #[1-{len(FIELDS)}] to edit, or action [w/c/q]: {RESET}").strip().lower()
+        choice = input(f"\n{WHITE}Select #[1-{len(FIELDS)}] to edit, or action [w/d/c/q]: {RESET}").strip().lower()
 
         if choice in ("q", "quit", "exit") or (not choice and not dirty):
             return "Cancelled"
+        elif choice == "d":
+            if _prompt_day_overrides(prefs, host_label):
+                dirty = True
         elif choice == "w":
             ok, msg = boinc_prefs.save_computing_prefs(prefs, active_host, cwd=data_dir, clear=False)
             return msg if ok else f"Err: {msg}"
@@ -67,6 +138,20 @@ def prompt_computing_prefs(active_host, data_dir):
                 if ftype == "bool":
                     prefs[key] = not bool(prefs.get(key))
                     dirty = True
+                elif ftype == "hour":
+                    raw = input(f"{WHITE}New time for {CYAN}{label}{WHITE} (HH:MM or 0..24): {RESET}").strip()
+                    try:
+                        prefs[key] = boinc_prefs.parse_hour(raw)
+                        dirty = True
+                    except ValueError:
+                        pass
+                elif ftype == "int":
+                    raw = input(f"{WHITE}New integer for {CYAN}{label}{WHITE} [{lo}..{hi}]: {RESET}").strip()
+                    try:
+                        prefs[key] = max(int(lo), min(int(hi), int(raw)))
+                        dirty = True
+                    except ValueError:
+                        pass
                 else:
                     raw = input(f"{WHITE}New value for {CYAN}{label}{WHITE} [{lo}..{hi}]: {RESET}").strip()
                     try:
