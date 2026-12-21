@@ -6,7 +6,16 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
-ICONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
+def _resolve_icons_dir():
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        cand = os.path.join(base, "gui", "icons")
+        if os.path.isdir(cand):
+            return cand
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
+
+
+ICONS_DIR = _resolve_icons_dir()
 ICON_SVG_PATH = os.path.join(ICONS_DIR, "hicolor", "scalable", "apps", "boinc-mon.svg")
 _ICON_NAME = "boinc-mon"
 
@@ -169,26 +178,27 @@ def send_desktop_notification(app, title, body, notif_id="boinc-mon"):
     """Send a native desktop notification via freedesktop DBus (with Gio.Notification fallback)."""
     title_s = str(title or "BOINC Monitor")
     body_s = str(body or "")
-    notif_icon = ICON_SVG_PATH if os.path.isfile(ICON_SVG_PATH) else _ICON_NAME
-    try:
-        conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        conn.call_sync(
-            "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-            "Notify",
-            GLib.Variant(
-                "(susssasa{sv}i)",
-                ("BOINC Monitor", 0, notif_icon, title_s, body_s, [], {}, 6000),
-            ),
-            None,
-            Gio.DBusCallFlags.NONE,
-            1500,
-            None,
-        )
-        return True
-    except Exception:
-        pass
+    if sys.platform != "win32":
+        notif_icon = ICON_SVG_PATH if os.path.isfile(ICON_SVG_PATH) else _ICON_NAME
+        try:
+            conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            conn.call_sync(
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                GLib.Variant(
+                    "(susssasa{sv}i)",
+                    ("BOINC Monitor", 0, notif_icon, title_s, body_s, [], {}, 6000),
+                ),
+                None,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                None,
+            )
+            return True
+        except Exception:
+            pass
 
     if app is not None:
         try:
@@ -227,6 +237,8 @@ class TrayManager:
         return bool(self._started and self._registered)
 
     def start(self):
+        if sys.platform == "win32":
+            return False
         if self._started:
             return self.is_active
         try:

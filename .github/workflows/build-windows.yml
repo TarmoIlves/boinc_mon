@@ -1,0 +1,85 @@
+name: Build Windows x64 (GTK 4)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - windows-dev
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 with GTK 4 & PyGObject
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-cairo
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-pyinstaller
+            mingw-w64-ucrt-x86_64-binutils
+
+      - name: Compile & run unit tests on Windows
+        run: |
+          python -W error -c 'import pathlib, py_compile; [py_compile.compile(str(f), doraise=True) for f in pathlib.Path(".").rglob("*.py") if "packaging" not in f.parts]'
+          python -W error -m unittest discover -s tests -v
+
+      - name: Verify GTK 4 & Win32 telemetry smoke test
+        run: |
+          python -c '
+          import gi
+          gi.require_version("Gtk", "4.0")
+          from gi.repository import Gtk
+          from core import sys_info
+          snap = sys_info.get_system_snapshot()
+          print("GTK:", Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version())
+          print("Win32 snapshot:", snap)
+          '
+
+      - name: Build standalone bundle with PyInstaller
+        run: |
+          pyinstaller --noconfirm --clean packaging/windows/boinc_gtk.spec
+          rm -f packaging/windows/loaders.cache
+          ls -la dist/boinc-mon
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\boinc-mon\*" -DestinationPath "dist\boinc_mon-portable-x64.zip" -Force
+          Get-Item "dist\boinc_mon-portable-x64.zip"
+
+      - name: Build Inno Setup installer (.exe)
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path pyproject.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          Write-Host "Building installer for version $ver"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc).Source }
+          & $iscc "/DAppVersion=$ver" "packaging\windows\boinc_mon.iss"
+          Get-Item "dist\boinc_mon-setup-x64.exe"
+
+      - name: Upload Windows test artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: boinc_mon-windows-x64
+          path: |
+            dist/boinc_mon-setup-x64.exe
+            dist/boinc_mon-portable-x64.zip
+          retention-days: 14

@@ -1,7 +1,21 @@
 import json
 import os
+import sys
 
-CONFIG_DIR = os.path.expanduser("~/.config/boinc-watch")
+
+def get_config_dir(platform_name=None, env=None):
+    """Return OS-appropriate config directory (AppData on Windows, ~/.config on POSIX)."""
+    plat = platform_name or sys.platform
+    environ = os.environ if env is None else env
+    if plat == "win32":
+        appdata = (environ.get("APPDATA") or "").strip()
+        if appdata:
+            return os.path.join(appdata, "boinc-mon")
+        return os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "boinc-mon")
+    return os.path.expanduser("~/.config/boinc-watch")
+
+
+CONFIG_DIR = get_config_dir()
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
 DEFAULT_CONFIG = {

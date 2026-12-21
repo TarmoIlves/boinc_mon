@@ -1,0 +1,108 @@
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from core import boinc_rpc, config_manager, ssh_telemetry, sys_info
+
+
+class TestWindowsPlatformLayer(unittest.TestCase):
+    def test_config_dir_windows_and_posix(self):
+        win_dir = config_manager.get_config_dir(
+            platform_name="win32",
+            env={"APPDATA": r"C:\Users\Alice\AppData\Roaming"},
+        )
+        self.assertTrue(win_dir.endswith("boinc-mon"))
+        self.assertIn("Alice", win_dir)
+
+        posix_dir = config_manager.get_config_dir(platform_name="linux", env={})
+        self.assertTrue(posix_dir.endswith(os.path.join(".config", "boinc-watch")))
+
+    def test_boinc_data_dirs_windows_priority_and_bom_passwd(self):
+        dirs = boinc_rpc.get_boinc_data_dirs(
+            platform_name="win32",
+            env={
+                "BOINC_DATA_DIR": r"D:\CustomBOINC",
+                "PROGRAMDATA": r"C:\ProgramData",
+            },
+            reg_datadir=r"E:\RegBOINC",
+        )
+        self.assertEqual(dirs[0], r"D:\CustomBOINC")
+        self.assertEqual(dirs[1], r"E:\RegBOINC")
+        self.assertTrue(any("ProgramData" in d and d.endswith("BOINC") for d in dirs))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = os.path.join(tmp, "gui_rpc_auth.cfg")
+            with open(cfg_file, "wb") as f:
+                f.write(b"\xef\xbb\xbfsecret_win_rpc_pass\r\n")
+            with patch.object(boinc_rpc, "get_boinc_data_dirs", return_value=[tmp]):
+                self.assertEqual(boinc_rpc.find_local_passwd(), "secret_win_rpc_pass")
+
+    def test_win_cpu_pct_calculation(self):
+        # First sample -> None
+        self.assertIsNone(sys_info._compute_win_cpu_pct(None, 100, 200, 50))
+        # kernel includes idle: d_idle=50, d_kernel=150, d_user=50 => total=200, busy=150 => 75%
+        pct = sys_info._compute_win_cpu_pct((100, 200, 50), 150, 350, 100)
+        self.assertAlmostEqual(pct, 75.0)
+        # Fully idle: d_idle=100, d_kernel=100, d_user=0 => 0%
+        self.assertAlmostEqual(sys_info._compute_win_cpu_pct((0, 0, 0), 100, 100, 0), 0.0)
+        # 100% busy: d_idle=0, d_kernel=50, d_user=150 => 100%
+        self.assertAlmostEqual(sys_info._compute_win_cpu_pct((0, 0, 0), 0, 50, 150), 100.0)
+
+    def test_windows_system_snapshot_dispatch(self):
+        with (
+            patch.object(sys_info.sys, "platform", "win32"),
+            patch.object(sys_info, "_get_windows_cpu_usage", return_value=(42.5, "N/A")),
+            patch.object(sys_info, "_get_windows_memory_usage", return_value=(50.0, 8.0, 16.0)),
+            patch.object(sys_info, "_get_windows_cpu_topology", return_value=(4, 8)),
+            patch.object(sys_info, "_get_windows_cpu_freq_ghz", return_value=2.4),
+            patch.object(sys_info, "_get_windows_uptime_str", return_value="3h 15m"),
+            patch.object(sys_info, "get_nvidia_gpus", return_value=[]),
+        ):
+            snap = sys_info.get_system_snapshot({"host": None})
+        self.assertAlmostEqual(snap["cpu_pct"], 42.5)
+        self.assertEqual(snap["cpu_cores"], 4)
+        self.assertEqual(snap["cpu_threads"], 8)
+        self.assertAlmostEqual(snap["cpu_freq_ghz"], 2.4)
+        self.assertEqual(snap["uptime_str"], "3h 15m")
+        self.assertIsNone(snap["cpu_temp"])
+        self.assertEqual(snap["source"], "local")
+
+    def test_ssh_command_and_askpass_windows_vs_posix(self):
+        win_cmd = ssh_telemetry.build_ssh_command("10.0.0.5", "tarmo", 2222, timeout=4.0, platform_name="win32")
+        self.assertNotIn("ControlMaster=auto", win_cmd)
+        self.assertFalse(any("ControlPath=" in arg for arg in win_cmd))
+        self.assertEqual(win_cmd[-3:], ["tarmo@10.0.0.5", "python3", "-"])
+
+        posix_cmd = ssh_telemetry.build_ssh_command("10.0.0.5", "tarmo", 22, timeout=4.0, platform_name="linux", uid=1000)
+        self.assertIn("ControlMaster=auto", posix_cmd)
+        self.assertIn("ControlPath=/tmp/boinc_mon_1000_%C", posix_cmd)
+
+        with patch.object(ssh_telemetry.sys, "platform", "win32"):
+            ssh_telemetry._WIN_ASKPASS_PATH = None
+            ask_path = ssh_telemetry._ensure_askpass()
+            self.assertTrue(ask_path.endswith(".cmd"))
+            self.assertTrue(os.path.isfile(ask_path))
+            with open(ask_path, "r", encoding="ascii") as f:
+                content = f.read()
+            self.assertIn("BOINC_MON_SSH_SECRET", content)
+            ssh_telemetry.close_all_sockets()
+            self.assertFalse(os.path.exists(ask_path))
+
+    def test_windows_ico_asset_and_spec_exist(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        ico_path = os.path.join(root, "packaging", "windows", "boinc-mon.ico")
+        spec_path = os.path.join(root, "packaging", "windows", "boinc_gtk.spec")
+        iss_path = os.path.join(root, "packaging", "windows", "boinc_mon.iss")
+        self.assertTrue(os.path.isfile(ico_path))
+        self.assertTrue(os.path.isfile(spec_path))
+        self.assertTrue(os.path.isfile(iss_path))
+        with open(ico_path, "rb") as f:
+            hdr = f.read(6)
+        # Valid Windows ICO header: reserved=0, type=1, count>=5
+        self.assertEqual(hdr[:4], b"\x00\x00\x01\x00")
+        self.assertGreaterEqual(int.from_bytes(hdr[4:6], "little"), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

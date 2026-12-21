@@ -1,12 +1,156 @@
+import ctypes
 import glob
 import os
 import re
 import shutil
 import subprocess
+import sys
 from core.ssh_telemetry import fetch_remote_snapshot, format_uptime, is_local_host
 
 _prev_cpu_times = None
+_prev_win_cpu_times = None
 _cached_cpu_topology = None
+
+
+def _subprocess_kwargs():
+    if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+def _find_nvidia_smi():
+    exe = shutil.which("nvidia-smi")
+    if exe:
+        return exe
+    if sys.platform == "win32":
+        for cand in (
+            r"C:\Windows\System32\nvidia-smi.exe",
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        ):
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _compute_win_cpu_pct(prev_times, idle, kernel, user):
+    """Compute Windows CPU % from GetSystemTimes FILETIME deltas (kernel includes idle)."""
+    if prev_times is None:
+        return None
+    d_idle = idle - prev_times[0]
+    d_kernel = kernel - prev_times[1]
+    d_user = user - prev_times[2]
+    d_total = d_kernel + d_user
+    if d_total <= 0:
+        return None
+    busy = max(0, d_total - d_idle)
+    return max(0.0, min(100.0, (busy / d_total) * 100.0))
+
+
+def _get_windows_cpu_usage():
+    global _prev_win_cpu_times
+    try:
+        class _FILETIME(ctypes.Structure):
+            _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+        idle_ft, kern_ft, user_ft = _FILETIME(), _FILETIME(), _FILETIME()
+        ok = ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle_ft), ctypes.byref(kern_ft), ctypes.byref(user_ft)
+        )
+        if not ok:
+            return None, "N/A"
+        idle = (idle_ft.dwHighDateTime << 32) | idle_ft.dwLowDateTime
+        kernel = (kern_ft.dwHighDateTime << 32) | kern_ft.dwLowDateTime
+        user = (user_ft.dwHighDateTime << 32) | user_ft.dwLowDateTime
+        pct = _compute_win_cpu_pct(_prev_win_cpu_times, idle, kernel, user)
+        _prev_win_cpu_times = (idle, kernel, user)
+        return pct, "N/A"
+    except Exception:
+        return None, "N/A"
+
+
+def _get_windows_memory_usage():
+    try:
+        class _MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_uint32),
+                ("dwMemoryLoad", ctypes.c_uint32),
+                ("ullTotalPhys", ctypes.c_uint64),
+                ("ullAvailPhys", ctypes.c_uint64),
+                ("ullTotalPageFile", ctypes.c_uint64),
+                ("ullAvailPageFile", ctypes.c_uint64),
+                ("ullTotalVirtual", ctypes.c_uint64),
+                ("ullAvailVirtual", ctypes.c_uint64),
+                ("ullAvailExtendedVirtual", ctypes.c_uint64),
+            ]
+
+        mem = _MEMORYSTATUSEX()
+        mem.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+            return None, 0.0, 0.0
+        total_b = mem.ullTotalPhys
+        avail_b = mem.ullAvailPhys
+        used_b = max(0, total_b - avail_b)
+        if total_b > 0:
+            pct = (used_b / total_b) * 100.0
+            return pct, used_b / (1024 ** 3), total_b / (1024 ** 3)
+    except Exception:
+        pass
+    return None, 0.0, 0.0
+
+
+def _get_windows_uptime_str():
+    try:
+        fn = ctypes.windll.kernel32.GetTickCount64
+        fn.restype = ctypes.c_uint64
+        ms = fn()
+        return format_uptime(ms / 1000.0)
+    except Exception:
+        return None
+
+
+def _get_windows_cpu_freq_ghz():
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+        ) as key:
+            mhz, _ = winreg.QueryValueEx(key, "~MHz")
+            if mhz and float(mhz) > 0:
+                return float(mhz) / 1000.0
+    except Exception:
+        pass
+    return None
+
+
+def _get_windows_cpu_topology():
+    global _cached_cpu_topology
+    if _cached_cpu_topology is not None:
+        return _cached_cpu_topology
+    threads = os.cpu_count()
+    cores = None
+    try:
+        # Query RelationProcessorCore (0) via GetLogicalProcessorInformation
+        buf_len = ctypes.c_uint32(0)
+        ctypes.windll.kernel32.GetLogicalProcessorInformation(None, ctypes.byref(buf_len))
+        if buf_len.value > 0:
+            class _SLPI(ctypes.Structure):
+                _fields_ = [
+                    ("ProcessorMask", ctypes.c_size_t),
+                    ("Relationship", ctypes.c_uint32),
+                    ("Reserved", ctypes.c_uint64 * 2),
+                ]
+
+            count = buf_len.value // ctypes.sizeof(_SLPI)
+            if count > 0:
+                arr = (_SLPI * count)()
+                if ctypes.windll.kernel32.GetLogicalProcessorInformation(arr, ctypes.byref(buf_len)):
+                    found = sum(1 for item in arr if item.Relationship == 0)
+                    if found > 0:
+                        cores = found
+    except Exception:
+        pass
+    _cached_cpu_topology = (cores, threads)
+    return _cached_cpu_topology
 
 def _read_int(path):
     try:
@@ -22,6 +166,8 @@ def _parse_float(val):
         return None
 
 def get_cpu_usage():
+    if sys.platform == "win32":
+        return _get_windows_cpu_usage()
     global _prev_cpu_times
     cpu_pct = None
     try:
@@ -295,13 +441,14 @@ def get_amd_gpus():
     return gpus
 
 def get_nvidia_gpus():
-    if not shutil.which("nvidia-smi"):
+    nv_exe = _find_nvidia_smi()
+    if not nv_exe:
         return []
 
     try:
         out = subprocess.run(
             [
-                "nvidia-smi",
+                nv_exe,
                 "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed,clocks.current.graphics,name",
                 "--format=csv,noheader,nounits",
             ],
@@ -309,6 +456,7 @@ def get_nvidia_gpus():
             text=True,
             timeout=1.5,
             check=True,
+            **_subprocess_kwargs(),
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -345,6 +493,8 @@ def get_nvidia_gpus():
     return gpus
 
 def get_all_gpus():
+    if sys.platform == "win32":
+        return get_nvidia_gpus()
     return get_amd_gpus() + get_nvidia_gpus()
 
 def get_system_snapshot(host_cfg=None):
@@ -360,6 +510,26 @@ def get_system_snapshot(host_cfg=None):
 
     if not is_local_host(host):
         return fetch_remote_snapshot(host, ssh_user=ssh_user, ssh_port=ssh_port)
+
+    if sys.platform == "win32":
+        cpu_pct, load_str = _get_windows_cpu_usage()
+        mem_pct, used_gb, total_gb = _get_windows_memory_usage()
+        cpu_cores, cpu_threads = _get_windows_cpu_topology()
+        return {
+            "cpu_pct": cpu_pct,
+            "load_str": load_str,
+            "cpu_freq_ghz": _get_windows_cpu_freq_ghz(),
+            "cpu_cores": cpu_cores,
+            "cpu_threads": cpu_threads,
+            "uptime_str": _get_windows_uptime_str(),
+            "mem_pct": mem_pct,
+            "mem_used_gb": used_gb,
+            "mem_total_gb": total_gb,
+            "cpu_temp": None,
+            "gpus": get_all_gpus(),
+            "source": "local",
+            "ssh_error": None,
+        }
 
     cpu_pct, load_str = get_cpu_usage()
     mem_pct, used_gb, total_gb = get_memory_usage()

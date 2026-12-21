@@ -2,20 +2,25 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.request
 import xml.etree.ElementTree as ET
+from core import config_manager
 
 KNOWN_PREFIXES = {}
 PROJECT_URL_NAMES = {}
 
 BOINC_PROJECT_LIST_URL = "https://boinc.berkeley.edu/project_list.php"
-CACHE_PATH = os.path.expanduser("~/.config/boinc-watch/boinc_projects_cache.json")
+CACHE_PATH = os.path.join(config_manager.CONFIG_DIR, "boinc_projects_cache.json")
 LOCAL_XML_PATHS = [
     "/var/lib/boinc-client/all_projects_list.xml",
     "/var/lib/boinc/all_projects_list.xml",
     "/etc/boinc-client/all_projects_list.xml",
     os.path.expanduser("~/boinc-data/all_projects_list.xml"),
 ]
+if sys.platform == "win32":
+    _pd = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+    LOCAL_XML_PATHS.insert(0, os.path.join(_pd, "BOINC", "all_projects_list.xml"))
 
 def _parse_projects_xml(xml_text):
     root = ET.fromstring(xml_text)
@@ -42,12 +47,16 @@ def _read_local_boinc_xml():
 
 def _fetch_via_boinccmd():
     try:
+        kwargs = {}
+        if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         out = subprocess.run(
             ["boinccmd", "--get_all_projects_list"],
             capture_output=True,
             text=True,
             timeout=4.0,
             check=True,
+            **kwargs,
         ).stdout
         projects = []
         for block in re.split(r"-{5,}", out):

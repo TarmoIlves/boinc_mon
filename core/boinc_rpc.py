@@ -3,6 +3,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
@@ -385,7 +386,7 @@ def format_messages_text(messages):
 def default_log_export_path(host_label="localhost"):
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", (host_label or "localhost").strip()).strip("_") or "localhost"
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return os.path.expanduser(f"~/boinc_log_{safe}_{stamp}.txt")
+    return os.path.join(os.path.expanduser("~"), f"boinc_log_{safe}_{stamp}.txt")
 
 
 def export_messages_to_file(messages, filepath):
@@ -481,13 +482,68 @@ def set_rpc_timeout(sec):
     except (ValueError, TypeError):
         _default_timeout = 4.0
 
+def _read_windows_boinc_datadir():
+    """Read BOINC Setup DATADIR from Windows Registry, or return None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    subkeys = (
+        r"SOFTWARE\Space Sciences Laboratory, U.C. Berkeley\BOINC Setup",
+        r"SOFTWARE\WOW6432Node\Space Sciences Laboratory, U.C. Berkeley\BOINC Setup",
+    )
+    for subkey in subkeys:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey) as key:
+                val, _ = winreg.QueryValueEx(key, "DATADIR")
+                if isinstance(val, str) and val.strip():
+                    return val.strip().rstrip("\\/")
+        except OSError:
+            continue
+    return None
+
+
+def get_boinc_data_dirs(platform_name=None, env=None, reg_datadir=None):
+    """Return prioritized candidate BOINC data directories for the active platform."""
+    plat = platform_name or sys.platform
+    environ = os.environ if env is None else env
+    raw_dirs = []
+    env_dir = (environ.get("BOINC_DATA_DIR") or "").strip()
+    if env_dir:
+        raw_dirs.append(env_dir)
+
+    if plat == "win32":
+        reg_dir = reg_datadir if reg_datadir is not None else _read_windows_boinc_datadir()
+        if reg_dir:
+            raw_dirs.append(reg_dir)
+        prog_data = (environ.get("PROGRAMDATA") or r"C:\ProgramData").strip()
+        if prog_data:
+            raw_dirs.append(os.path.join(prog_data, "BOINC"))
+        raw_dirs.append(r"C:\ProgramData\BOINC")
+        all_users = (environ.get("ALLUSERSPROFILE") or "").strip()
+        if all_users:
+            raw_dirs.append(os.path.join(all_users, "Application Data", "BOINC"))
+        raw_dirs.append(os.path.join(os.path.expanduser("~"), "boinc-data"))
+    else:
+        raw_dirs.extend(DATA_DIRS)
+
+    seen = set()
+    ordered = []
+    for d in raw_dirs:
+        norm = os.path.normcase(os.path.normpath(d))
+        if d and norm not in seen:
+            seen.add(norm)
+            ordered.append(d)
+    return ordered
+
+
 def find_local_passwd():
-    env_dir = os.environ.get("BOINC_DATA_DIR")
-    dirs = ([env_dir] if env_dir else []) + DATA_DIRS
-    for path in dirs:
+    for path in get_boinc_data_dirs():
         cfg_file = os.path.join(path, "gui_rpc_auth.cfg")
         try:
-            with open(cfg_file, "r", encoding="utf-8") as f:
+            with open(cfg_file, "r", encoding="utf-8-sig") as f:
                 return f.read().strip()
         except OSError:
             continue

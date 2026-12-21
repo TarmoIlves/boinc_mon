@@ -226,7 +226,7 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
     textview.log-view, textview.log-view text {{
         background-color: shade({bg_hex}, 0.88);
         color: #e2e8f0;
-        font-family: monospace;
+        font-family: "Consolas", "Cascadia Mono", monospace;
         font-size: 12px;
     }}
     """

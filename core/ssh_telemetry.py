@@ -6,10 +6,13 @@ import os
 import socket
 import stat
 import subprocess
+import sys
+import tempfile
 
 _SESSION_SECRETS = {}
 _PREV_REMOTE_CPU = {}
 _ACTIVE_TARGETS = set()
+_WIN_ASKPASS_PATH = None
 _LOCAL_NAMES = {"", "localhost", "127.0.0.1", "::1"}
 
 _REMOTE_PROBE = r"""
@@ -202,6 +205,19 @@ def set_session_secret(host, user, port, secret):
         _SESSION_SECRETS.pop(key, None)
 
 def _ensure_askpass():
+    global _WIN_ASKPASS_PATH
+    if sys.platform == "win32":
+        if _WIN_ASKPASS_PATH and os.path.isfile(_WIN_ASKPASS_PATH):
+            return _WIN_ASKPASS_PATH
+        path = os.path.join(tempfile.gettempdir(), f"boinc_mon_askpass_{os.getpid()}.cmd")
+        try:
+            with open(path, "w", encoding="ascii", newline="\r\n") as f:
+                f.write("@echo off\nif defined BOINC_MON_SSH_SECRET echo %BOINC_MON_SSH_SECRET%\n")
+            _WIN_ASKPASS_PATH = path
+        except OSError:
+            return path
+        return path
+
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ssh_askpass.py")
     try:
         st = os.stat(path)
@@ -210,6 +226,28 @@ def _ensure_askpass():
     except OSError:
         pass
     return path
+
+
+def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=None):
+    """Build OS-appropriate OpenSSH invocation (ControlMaster on POSIX, direct on Windows)."""
+    plat = platform_name or sys.platform
+    cmd = ["ssh"]
+    if plat != "win32":
+        eff_uid = uid if uid is not None else getattr(os, "getuid", lambda: 0)()
+        cmd.extend([
+            "-o", "ControlMaster=auto",
+            "-o", f"ControlPath=/tmp/boinc_mon_{eff_uid}_%C",
+            "-o", "ControlPersist=300",
+        ])
+    cmd.extend([
+        "-o", f"ConnectTimeout={max(2, int(timeout))}",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "NumberOfPasswordPrompts=1",
+        "-p", str(int(port or 22)),
+        f"{user}@{host}",
+        "python3", "-",
+    ])
+    return cmd
 
 def format_cores_threads(cores, threads, compact=False):
     """Format CPU physical cores and logical threads (e.g. '16C / 32T' or '16C/32T')."""
@@ -250,20 +288,21 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
     env.setdefault("DISPLAY", ":0")
 
     _ACTIVE_TARGETS.add((host.strip(), user, port))
-    cmd = [
-        "ssh", "-o", "ControlMaster=auto",
-        "-o", f"ControlPath=/tmp/boinc_mon_{os.getuid()}_%C",
-        "-o", "ControlPersist=300",
-        "-o", f"ConnectTimeout={max(2, int(timeout))}",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "NumberOfPasswordPrompts=1",
-        "-p", str(port), f"{user}@{host}", "python3", "-",
-    ]
+    cmd = build_ssh_command(host, user, port, timeout=timeout)
+    run_kwargs = {
+        "input": _REMOTE_PROBE,
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout + 2.0,
+        "env": env,
+    }
+    if sys.platform == "win32":
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    else:
+        run_kwargs["start_new_session"] = True
     try:
-        res = subprocess.run(
-            cmd, input=_REMOTE_PROBE, capture_output=True, text=True,
-            timeout=timeout + 2.0, start_new_session=True, env=env,
-        )
+        res = subprocess.run(cmd, **run_kwargs)
     except subprocess.TimeoutExpired:
         return _error_snapshot("SSH connection timed out")
     except OSError as e:
@@ -304,8 +343,20 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
 
 def close_all_sockets():
     """Gracefully stop ControlMaster SSH mux processes and wipe session secrets."""
+    global _WIN_ASKPASS_PATH
     _SESSION_SECRETS.clear()
-    ctrl_pat = f"/tmp/boinc_mon_{os.getuid()}_%C"
+    if sys.platform == "win32":
+        _ACTIVE_TARGETS.clear()
+        if _WIN_ASKPASS_PATH:
+            try:
+                os.remove(_WIN_ASKPASS_PATH)
+            except OSError:
+                pass
+            _WIN_ASKPASS_PATH = None
+        return
+
+    uid = getattr(os, "getuid", lambda: 0)()
+    ctrl_pat = f"/tmp/boinc_mon_{uid}_%C"
     for host, user, port in list(_ACTIVE_TARGETS):
         try:
             subprocess.run(
@@ -316,7 +367,7 @@ def close_all_sockets():
         except Exception:
             pass
     _ACTIVE_TARGETS.clear()
-    for sock in glob.glob(f"/tmp/boinc_mon_{os.getuid()}_*"):
+    for sock in glob.glob(f"/tmp/boinc_mon_{uid}_*"):
         try:
             os.remove(sock)
         except OSError:
