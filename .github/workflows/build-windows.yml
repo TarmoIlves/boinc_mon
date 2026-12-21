@@ -59,6 +59,16 @@ jobs:
           rm -f packaging/windows/loaders.cache
           ls -la dist/boinc-mon
 
+      - name: Clean-PATH smoke test of frozen boinc-mon.exe
+        shell: pwsh
+        run: |
+          $oldPath = $env:PATH
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $proc = Start-Process -FilePath ".\dist\boinc-mon\boinc-mon.exe" -ArgumentList "--smoke-test", "--smoke-test-out", "dist\smoke.log" -Wait -PassThru
+          $env:PATH = $oldPath
+          if (Test-Path "dist\smoke.log") { Get-Content "dist\smoke.log" } else { Write-Host "No smoke.log produced!" }
+          if ($proc.ExitCode -ne 0) { throw "Frozen boinc-mon.exe smoke test failed with exit code $($proc.ExitCode)" }
+
       - name: Package portable ZIP
         shell: pwsh
         run: |

@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import traceback
 
 
 def _configure_windows_runtime():
@@ -19,6 +20,13 @@ def _configure_windows_runtime():
 
     base_dir = getattr(sys, "_MEIPASS", None)
     if base_dir and os.path.isdir(base_dir):
+        add_dll = getattr(os, "add_dll_directory", None)
+        if callable(add_dll):
+            try:
+                add_dll(base_dir)
+            except OSError:
+                pass
+
         typelibs = os.path.join(base_dir, "lib", "girepository-1.0")
         if os.path.isdir(typelibs):
             existing_gi = os.environ.get("GI_TYPELIB_PATH", "")
@@ -37,7 +45,6 @@ def _configure_windows_runtime():
         loaders_dir = os.path.join(base_dir, "lib", "gdk-pixbuf-2.0", "2.10.0", "loaders")
         if os.path.isdir(loaders_dir):
             os.environ.setdefault("GDK_PIXBUF_MODULEDIR", loaders_dir)
-            add_dll = getattr(os, "add_dll_directory", None)
             if callable(add_dll):
                 try:
                     add_dll(loaders_dir)
@@ -66,28 +73,107 @@ def _configure_windows_runtime():
             os.environ.setdefault("FONTCONFIG_PATH", font_cfg)
 
 
+def _report_startup_error(err_text, out_file=None):
+    """Write startup crash log and show a native Windows alert instead of exiting silently."""
+    log_path = out_file
+    if not log_path:
+        try:
+            from core import config_manager
+            os.makedirs(config_manager.CONFIG_DIR, exist_ok=True)
+            log_path = os.path.join(config_manager.CONFIG_DIR, "crash.log")
+        except Exception:
+            log_path = os.path.join(tempfile.gettempdir(), "boinc_mon_crash.log")
+    try:
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write(err_text)
+    except OSError:
+        pass
+    if sys.platform == "win32" and not out_file:
+        try:
+            import ctypes
+            msg = f"BOINC Monitor failed to start.\n\nDetails saved to:\n{log_path}\n\n{err_text[-900:]}"
+            ctypes.windll.user32.MessageBoxW(0, msg, "BOINC Monitor Startup Error", 0x10)
+        except Exception:
+            pass
+    elif sys.stderr is not None:
+        sys.stderr.write(err_text + "\n")
+
+
 _configure_windows_runtime()
 
-import gi
 
-gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
-from gui.gtk_window import BoincMonitorWindow
+def _create_app():
+    import gi
 
-class BoincMonitorApp(Gtk.Application):
-    def __init__(self):
-        super().__init__(application_id="org.boinc.terminal.monitor")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+    from gui.gtk_window import BoincMonitorWindow
 
-    def do_activate(self):
-        wins = self.get_windows()
-        win = wins[0] if wins else BoincMonitorWindow(self)
-        win.set_visible(True)
-        win.present()
+    class BoincMonitorApp(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id="org.boinc.terminal.monitor")
+
+        def do_activate(self):
+            wins = self.get_windows()
+            win = wins[0] if wins else BoincMonitorWindow(self)
+            win.set_visible(True)
+            win.present()
+
+    return BoincMonitorApp()
+
+
+def _run_smoke_test(out_file=None):
+    lines = []
+    try:
+        import gi
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Gdk", "4.0")
+        from gi.repository import Gdk, Gtk
+        from core import sys_info
+        from gui.gtk_theme import build_css
+        from gui.gtk_tray import ICON_SVG_PATH, ICONS_DIR
+        from gui.gtk_window import BoincMonitorWindow
+
+        Gtk.init()
+        lines.append(f"GTK={Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}")
+        lines.append(f"GSK_RENDERER={os.environ.get('GSK_RENDERER', '')}")
+        lines.append(f"ICONS_DIR={ICONS_DIR} exists={os.path.isdir(ICONS_DIR)}")
+        lines.append(f"ICON_SVG={ICON_SVG_PATH} exists={os.path.isfile(ICON_SVG_PATH)}")
+        p = Gtk.CssProvider()
+        p.load_from_data(build_css().encode("utf-8"))
+        snap = sys_info.get_system_snapshot()
+        lines.append(f"SNAPSHOT_OK cores={snap.get('cpu_cores')} threads={snap.get('cpu_threads')} mem={snap.get('mem_total_gb'):.1f}GB")
+        lines.append(f"WINDOW_CLASS={BoincMonitorWindow.__name__}")
+        display = Gdk.Display.get_default()
+        lines.append(f"DISPLAY={display is not None}")
+        report = "\n".join(lines) + "\n"
+        if out_file:
+            with open(out_file, "w", encoding="utf-8") as f:
+                f.write(report)
+        elif sys.stdout is not None:
+            sys.stdout.write(report)
+        return 0
+    except Exception:
+        _report_startup_error(traceback.format_exc(), out_file=out_file)
+        return 1
+
 
 def main():
-    app = BoincMonitorApp()
-    return app.run(None)
+    if "--smoke-test" in sys.argv:
+        out_file = None
+        if "--smoke-test-out" in sys.argv:
+            idx = sys.argv.index("--smoke-test-out")
+            if idx + 1 < len(sys.argv):
+                out_file = sys.argv[idx + 1]
+        return _run_smoke_test(out_file=out_file)
+
+    try:
+        app = _create_app()
+        return app.run(None)
+    except Exception:
+        _report_startup_error(traceback.format_exc())
+        return 1
+
 
 if __name__ == "__main__":
-    main()
-
+    sys.exit(main())

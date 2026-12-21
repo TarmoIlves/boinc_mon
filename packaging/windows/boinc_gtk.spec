@@ -4,10 +4,12 @@
 import glob
 import os
 import re
+import subprocess
 import sys
 
 ROOT_DIR = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 MINGW_PREFIX = os.path.abspath(os.environ.get("MINGW_PREFIX") or sys.prefix)
+BIN_DIR = os.path.join(MINGW_PREFIX, "bin")
 
 datas = [
     (os.path.join(ROOT_DIR, "gui", "icons"), os.path.join("gui", "icons")),
@@ -70,8 +72,10 @@ if os.path.isdir(fonts_dir):
 # 5. GdkPixbuf loaders (SVG, PNG, ICO) + portable relative loaders.cache
 pixbuf_base = os.path.join(MINGW_PREFIX, "lib", "gdk-pixbuf-2.0", "2.10.0")
 loaders_dir = os.path.join(pixbuf_base, "loaders")
+loader_dlls = []
 if os.path.isdir(loaders_dir):
     for dll in glob.glob(os.path.join(loaders_dir, "*.dll")):
+        loader_dlls.append(dll)
         binaries.append((dll, os.path.join("lib", "gdk-pixbuf-2.0", "2.10.0", "loaders")))
 
 src_cache = os.path.join(pixbuf_base, "loaders.cache")
@@ -79,7 +83,6 @@ if os.path.isfile(src_cache):
     portable_cache = os.path.join(SPECPATH, "loaders.cache")
     with open(src_cache, "r", encoding="utf-8", errors="ignore") as f:
         raw_cache = f.read()
-    # Rewrite absolute MSYS2 loader paths to portable relative paths
     fixed_cache = re.sub(
         r'"[^"]*?(lib[/\\]gdk-pixbuf-2\.0[/\\]2\.10\.0[/\\]loaders[/\\][^"]+)"',
         lambda m: '"' + m.group(1).replace("\\", "/") + '"',
@@ -89,9 +92,35 @@ if os.path.isfile(src_cache):
         f.write(fixed_cache)
     datas.append((portable_cache, os.path.join("lib", "gdk-pixbuf-2.0", "2.10.0")))
 
-# 6. Core GTK 4 / RSVG / Cairo / GLib shared DLLs that may be loaded dynamically
-bin_dir = os.path.join(MINGW_PREFIX, "bin")
-extra_dll_globs = [
+# 6. GLib Windows spawn helpers
+for helper_pat in ("gspawn-win64-helper*.exe", "gdbus.exe"):
+    for exe_p in glob.glob(os.path.join(BIN_DIR, helper_pat)):
+        binaries.append((exe_p, "."))
+
+# 7. Recursively collect ALL transitive MSYS2 DLL dependencies via objdump
+_DLL_NAME_RE = re.compile(r"DLL Name:\s+(\S+\.dll)", re.IGNORECASE)
+
+
+def _objdump_deps(pe_path):
+    try:
+        out = subprocess.check_output(
+            ["objdump", "-p", pe_path],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        return _DLL_NAME_RE.findall(out)
+    except Exception:
+        return []
+
+
+# Index available MSYS2 DLLs (case-insensitive)
+available_bin_dlls = {}
+if os.path.isdir(BIN_DIR):
+    for entry in os.listdir(BIN_DIR):
+        if entry.lower().endswith(".dll"):
+            available_bin_dlls[entry.lower()] = os.path.join(BIN_DIR, entry)
+
+seed_globs = [
     "libgtk-4-*.dll",
     "libgdk_pixbuf-*.dll",
     "librsvg-*.dll",
@@ -116,13 +145,31 @@ extra_dll_globs = [
     "libpcre2-*.dll",
     "zlib1.dll",
 ]
-seen_bins = set()
-for pat in extra_dll_globs:
-    for dll in glob.glob(os.path.join(bin_dir, pat)):
-        bn = os.path.basename(dll).lower()
-        if bn not in seen_bins:
-            seen_bins.add(bn)
-            binaries.append((dll, "."))
+
+queue = list(loader_dlls)
+collected_dlls = {}
+for pat in seed_globs:
+    for dll in glob.glob(os.path.join(BIN_DIR, pat)):
+        low = os.path.basename(dll).lower()
+        if low not in collected_dlls:
+            collected_dlls[low] = dll
+            queue.append(dll)
+
+visited = set()
+while queue:
+    cur = queue.pop()
+    if cur in visited:
+        continue
+    visited.add(cur)
+    for dep in _objdump_deps(cur):
+        low = dep.lower()
+        if low in available_bin_dlls and low not in collected_dlls:
+            dep_path = available_bin_dlls[low]
+            collected_dlls[low] = dep_path
+            queue.append(dep_path)
+
+for dll_path in sorted(collected_dlls.values()):
+    binaries.append((dll_path, "."))
 
 hiddenimports = [
     "gi",
