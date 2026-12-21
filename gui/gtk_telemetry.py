@@ -369,14 +369,26 @@ class EventLogPanel(Gtk.Box):
         self._last_sig = msg_sig
 
         buf = self.view.get_buffer()
-        buf.set_text("")
+        buf.set_text("", 0)
         tag_table = buf.get_tag_table()
 
         def get_tag(tag_name, color_hex, bold=False):
             tag = tag_table.lookup(tag_name)
             if tag is None:
-                tag = buf.create_tag(tag_name, foreground=color_hex, weight=700 if bold else 400)
+                tag = Gtk.TextTag(name=tag_name, foreground=color_hex, weight=700 if bold else 400)
+                tag_table.add(tag)
             return tag
+
+        def insert_tagged(it_pos, text, tag=None):
+            if not text:
+                return
+            start_off = it_pos.get_offset()
+            buf.insert(it_pos, text, -1)
+            if tag is not None:
+                start_it = buf.get_iter_at_offset(start_off)
+                if isinstance(start_it, tuple):
+                    start_it = start_it[-1]
+                buf.apply_tag(tag, start_it, it_pos)
 
         t_time = get_tag("log_time", "#8fa6bf")
         t_sep = get_tag("log_sep", "#64748b")
@@ -390,7 +402,7 @@ class EventLogPanel(Gtk.Box):
         if not shown and self._all_messages:
             lbl = LOG_FILTER_LABELS.get(self._filter_mode, self._filter_mode)
             q_hint = f" & '{self._search_query}'" if self._search_query else ""
-            buf.insert_with_tags(
+            insert_tagged(
                 it,
                 f"No messages matching '{lbl}'{q_hint} ({len(self._all_messages)} in buffer).",
                 t_time,
@@ -399,17 +411,17 @@ class EventLogPanel(Gtk.Box):
 
         for idx, m in enumerate(shown):
             if idx > 0:
-                buf.insert(it, "\n")
+                buf.insert(it, "\n", -1)
             proj = m["project"]
             proj_hex = get_project_hex(proj)
             t_proj = get_tag(f"proj_{proj_hex}", proj_hex, bold=True)
             sev = resolve_message_severity(m)
             body_tag = sev_tags[sev]
             badge = severity_badge(sev)
-            buf.insert_with_tags(it, f"{m['time']} ", t_time)
-            buf.insert_with_tags(it, f"{proj[:20]:<20}", t_proj)
-            buf.insert_with_tags(it, " │ ", t_sep)
-            buf.insert_with_tags(it, f"{badge} {m['body']}", body_tag)
+            insert_tagged(it, f"{m['time']} ", t_time)
+            insert_tagged(it, f"{proj[:20]:<20}", t_proj)
+            insert_tagged(it, " │ ", t_sep)
+            insert_tagged(it, f"{badge} {m['body']}", body_tag)
 
         GLib.idle_add(self._scroll_to_bottom)
 

@@ -131,12 +131,17 @@ def _run_smoke_test(out_file=None):
         gi.require_version("Gdk", "4.0")
         from gi.repository import Gdk, GLib, Gtk
         from core import sys_info
+        from gui.gtk_props import StatisticsDialog
         from gui.gtk_theme import build_css, load_css_provider
         from gui.gtk_tray import ICON_SVG_PATH, ICONS_DIR
         from gui.gtk_window import BoincMonitorWindow
+        import cairo
+        import gi._gi_cairo  # noqa: F401
+        import gi.overrides.Gtk  # noqa: F401
 
         Gtk.init()
         lines.append(f"GTK={Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}")
+        lines.append(f"CAIRO={cairo.cairo_version_string()}")
         lines.append(f"GSK_RENDERER={os.environ.get('GSK_RENDERER', '')}")
         lines.append(f"ICONS_DIR={ICONS_DIR} exists={os.path.isdir(ICONS_DIR)}")
         lines.append(f"ICON_SVG={ICON_SVG_PATH} exists={os.path.isfile(ICON_SVG_PATH)}")
@@ -148,6 +153,8 @@ def _run_smoke_test(out_file=None):
         lines.append(f"DISPLAY={display is not None}")
 
         if display is not None:
+            draw_calls = []
+
             class _SmokeApp(Gtk.Application):
                 def __init__(self):
                     super().__init__(application_id="org.boinc.terminal.monitor.smoke")
@@ -157,9 +164,54 @@ def _run_smoke_test(out_file=None):
                         win = BoincMonitorWindow(self)
                         win.present()
                         lines.append(f"WINDOW_OPENED={win.get_title()}")
+
+                        sample_msgs = [
+                            {"seq": 1, "time": "12:00:01", "project": "BOINC", "priority": "1", "severity": "ok", "body": "Starting BOINC client"},
+                            {"seq": 2, "time": "12:00:02", "project": "PrimeGrid", "priority": "4", "severity": "warn", "body": "Deferring communication"},
+                            {"seq": 3, "time": "12:00:03", "project": "PrimeGrid", "priority": "2", "severity": "error", "body": "Computation error"},
+                        ]
+                        win.log_panel.update(sample_msgs, host_name="SmokeHost")
+                        lbuf = win.log_panel.view.get_buffer()
+                        ltxt = lbuf.get_text(lbuf.get_start_iter(), lbuf.get_end_iter(), False)
+                        if "Starting BOINC client" not in ltxt or "[ERR]" not in ltxt:
+                            errors.append(f"EventLogPanel buffer text missing expected entries: {ltxt!r}")
+                        else:
+                            lines.append(f"EVENT_LOG_OK chars={len(ltxt)} count={win.log_panel.lbl_count.get_text()}")
+
+                        sample_stats = [{
+                            "name": "PrimeGrid",
+                            "url": "https://www.primegrid.com/",
+                            "days": [
+                                {"day_ts": 1700000000.0, "user_total": 1000.0, "user_rac": 50.0, "host_total": 500.0, "host_rac": 25.0},
+                                {"day_ts": 1700086400.0, "user_total": 2500.0, "user_rac": 120.0, "host_total": 1200.0, "host_rac": 60.0},
+                            ],
+                            "latest": {"day_ts": 1700086400.0, "user_total": 2500.0, "user_rac": 120.0, "host_total": 1200.0, "host_rac": 60.0},
+                        }]
+                        dlg = StatisticsDialog(win, {"name": "SmokeHost"}, None, [])
+                        orig_draw = dlg._draw_chart
+
+                        def _traced_draw(area, cr, w, h):
+                            try:
+                                orig_draw(area, cr, w, h)
+                                draw_calls.append((w, h, type(cr).__name__))
+                            except Exception:
+                                errors.append(traceback.format_exc())
+
+                        dlg.drawing_area.set_draw_func(_traced_draw)
+                        dlg._on_loaded(sample_stats, None)
+                        dlg.present()
                     except Exception:
                         errors.append(traceback.format_exc())
-                    GLib.timeout_add(300, lambda: (self.quit(), False)[1])
+
+                    def _finish():
+                        if not draw_calls:
+                            errors.append("StatisticsDialog DrawingArea draw_func never fired (Cairo foreign struct missing?)")
+                        else:
+                            lines.append(f"STATS_DRAW_OK calls={len(draw_calls)} sample={draw_calls[0]}")
+                        self.quit()
+                        return False
+
+                    GLib.timeout_add(600, _finish)
 
             _SmokeApp().run(None)
 

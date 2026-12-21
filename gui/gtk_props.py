@@ -6,6 +6,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
+try:
+    import cairo  # noqa: F401
+    import gi._gi_cairo  # noqa: F401
+except ImportError:
+    pass
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
 from core.version import APP_VERSION, get_about_info
@@ -336,7 +341,7 @@ class UpdateDialog(Gtk.Window):
                 sc.set_max_content_height(240)
                 tv = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
                 tv.add_css_class("log-view")
-                tv.get_buffer().set_text(notes[:4000])
+                tv.get_buffer().set_text(notes[:4000], -1)
                 sc.set_child(tv)
                 root.append(sc)
         else:

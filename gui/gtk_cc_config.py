@@ -128,7 +128,7 @@ class CcConfigDialog(Gtk.Window):
         self.xml_view = Gtk.TextView(monospace=True)
         self.xml_view.add_css_class("log-view")
         self.xml_buf = self.xml_view.get_buffer()
-        self.xml_buf.set_text(self._base_xml)
+        self.xml_buf.set_text(self._base_xml, -1)
         sc_xml.set_child(self.xml_view)
         self.nb.append_page(sc_xml, Gtk.Label(label="Raw XML"))
 
@@ -330,7 +330,7 @@ class CcConfigDialog(Gtk.Window):
         if page_num == self._raw_xml_page_idx:
             merged = self._collect_form_xml()
             self._base_xml = merged
-            self.xml_buf.set_text(merged)
+            self.xml_buf.set_text(merged, -1)
         elif self._prev_page == self._raw_xml_page_idx:
             s, e = self.xml_buf.get_bounds()
             raw_txt = self.xml_buf.get_text(s, e, False)
@@ -359,7 +359,7 @@ class CcConfigDialog(Gtk.Window):
 
         self._syncing_tabs = True
         self._apply_xml_to_form(xml_str)
-        self.xml_buf.set_text(xml_str)
+        self.xml_buf.set_text(xml_str, -1)
         self._syncing_tabs = False
         return False
 

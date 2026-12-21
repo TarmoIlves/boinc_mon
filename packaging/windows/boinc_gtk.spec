@@ -2,6 +2,7 @@
 """PyInstaller spec for standalone Windows x64 GTK 4 BOINC Monitor (MSYS2 UCRT64)."""
 
 import glob
+import importlib.util
 import os
 import re
 import subprocess
@@ -147,6 +148,14 @@ seed_globs = [
 ]
 
 queue = list(loader_dlls)
+for ext_mod in ("gi._gi", "gi._gi_cairo", "cairo._cairo"):
+    try:
+        spec = importlib.util.find_spec(ext_mod)
+    except (ImportError, ValueError):
+        spec = None
+    if spec and spec.origin and os.path.isfile(spec.origin):
+        queue.append(spec.origin)
+
 collected_dlls = {}
 for pat in seed_globs:
     for dll in glob.glob(os.path.join(BIN_DIR, pat)):
@@ -171,17 +180,41 @@ while queue:
 for dll_path in sorted(collected_dlls.values()):
     binaries.append((dll_path, "."))
 
-hiddenimports = [
+_candidate_hiddenimports = [
     "gi",
+    "gi._gi",
+    "gi._gi_cairo",
+    "gi.overrides",
+    "gi.overrides.GLib",
+    "gi.overrides.GObject",
+    "gi.overrides.Gio",
+    "gi.overrides.Gdk",
+    "gi.overrides.Gtk",
+    "gi.overrides.Pango",
+    "gi.overrides.GdkPixbuf",
+    "gi.overrides.keysyms",
     "gi.repository.Gtk",
     "gi.repository.Gdk",
     "gi.repository.Gio",
     "gi.repository.GLib",
     "gi.repository.GObject",
     "gi.repository.Pango",
+    "gi.repository.PangoCairo",
     "gi.repository.GdkPixbuf",
+    "gi.repository.cairo",
     "cairo",
+    "cairo._cairo",
 ]
+hiddenimports = []
+for _mod in _candidate_hiddenimports:
+    if _mod.startswith("gi.repository."):
+        hiddenimports.append(_mod)
+    else:
+        try:
+            if importlib.util.find_spec(_mod) is not None:
+                hiddenimports.append(_mod)
+        except (ImportError, ValueError):
+            pass
 
 a = Analysis(
     [os.path.join(ROOT_DIR, "boinc_gtk.py")],
