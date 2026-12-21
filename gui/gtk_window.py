@@ -514,7 +514,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _apply_theme(self):
         th = resolve_theme(self.cfg)
-        load_css_provider(self.css_provider, build_css(th["bg_hex"], th["accent_hex"]))
+        css = build_css(
+            th["bg_hex"],
+            th["accent_hex"],
+            ui_font_scale=self.cfg.get("ui_font_scale", 100),
+            log_font_size=self.cfg.get("log_font_size", 12),
+        )
+        load_css_provider(self.css_provider, css)
 
     def _restart_timer(self):
         if self._timer_id is not None:

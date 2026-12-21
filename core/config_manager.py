@@ -26,6 +26,8 @@ DEFAULT_CONFIG = {
     "window_width": 1320,
     "window_height": 800,
     "window_maximized": False,
+    "ui_font_scale": 100,
+    "log_font_size": 12,
     "tray_enabled": True,
     "minimize_to_tray": False,
     "notify_notices": True,

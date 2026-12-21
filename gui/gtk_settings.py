@@ -5,7 +5,16 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk
 from core import config_manager
-from gui.gtk_theme import PRESET_THEMES
+from gui.gtk_theme import (
+    DEFAULT_LOG_FONT_SIZE,
+    DEFAULT_UI_FONT_SCALE,
+    MAX_LOG_FONT_SIZE,
+    MAX_UI_FONT_SCALE,
+    MIN_LOG_FONT_SIZE,
+    MIN_UI_FONT_SCALE,
+    PRESET_THEMES,
+    clamp_font_settings,
+)
 
 class SettingsDialog(Gtk.Window):
     def __init__(self, parent, cfg, on_saved):
@@ -80,6 +89,22 @@ class SettingsDialog(Gtk.Window):
         self._set_btn_hex(self.btn_acc, cfg.get("theme", {}).get("accent_hex", "#00d7ff"))
         self.btn_acc.connect("notify::rgba", self._on_color_picked)
         left_grid.attach(self.btn_acc, 1, 6, 1, 1)
+
+        ui_scale, log_pt = clamp_font_settings(
+            cfg.get("ui_font_scale", DEFAULT_UI_FONT_SCALE),
+            cfg.get("log_font_size", DEFAULT_LOG_FONT_SIZE),
+        )
+        left_grid.attach(Gtk.Label(label="UI Font Scale (%):", xalign=0), 0, 7, 1, 1)
+        self.spin_ui_scale = Gtk.SpinButton.new_with_range(MIN_UI_FONT_SCALE, MAX_UI_FONT_SCALE, 5)
+        self.spin_ui_scale.set_value(ui_scale)
+        self.spin_ui_scale.set_tooltip_text("Scale overall UI font size (80% – 200%, helpful on 4K / HiDPI displays)")
+        left_grid.attach(self.spin_ui_scale, 1, 7, 1, 1)
+
+        left_grid.attach(Gtk.Label(label="Event Log Font Size (pt):", xalign=0), 0, 8, 1, 1)
+        self.spin_log_font = Gtk.SpinButton.new_with_range(MIN_LOG_FONT_SIZE, MAX_LOG_FONT_SIZE, 1)
+        self.spin_log_font.set_value(log_pt)
+        self.spin_log_font.set_tooltip_text("Monospace font size in pt for Event Log and Raw XML views (8 – 24 pt)")
+        left_grid.attach(self.spin_log_font, 1, 8, 1, 1)
 
         right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True)
         lbl_win = Gtk.Label(label="WINDOW & SYSTEM TRAY", xalign=0)
@@ -292,6 +317,9 @@ class SettingsDialog(Gtk.Window):
         self.cfg["refresh_seconds"] = int(self.spin_refresh.get_value())
         self.cfg["rpc_timeout_seconds"] = round(float(self.spin_timeout.get_value()), 1)
         self.cfg["message_count"] = int(self.spin_msgs.get_value())
+        ui_scale, log_pt = clamp_font_settings(self.spin_ui_scale.get_value(), self.spin_log_font.get_value())
+        self.cfg["ui_font_scale"] = ui_scale
+        self.cfg["log_font_size"] = log_pt
         self.cfg["remember_window_size"] = self.chk_win_size.get_active()
         self.cfg["tray_enabled"] = self.chk_tray.get_active()
         self.cfg["minimize_to_tray"] = self.chk_min_tray.get_active()

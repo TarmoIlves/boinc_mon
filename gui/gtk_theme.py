@@ -18,8 +18,37 @@ def load_css_provider(provider, css_text):
     except TypeError:
         provider.load_from_data(css_text.encode("utf-8"))
 
-def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
+MIN_UI_FONT_SCALE = 80
+MAX_UI_FONT_SCALE = 200
+DEFAULT_UI_FONT_SCALE = 100
+
+MIN_LOG_FONT_SIZE = 8
+MAX_LOG_FONT_SIZE = 24
+DEFAULT_LOG_FONT_SIZE = 12
+
+
+def clamp_font_settings(ui_font_scale=DEFAULT_UI_FONT_SCALE, log_font_size=DEFAULT_LOG_FONT_SIZE):
+    """Clamp UI font scale (%) and Event Log font size (pt) to safe GTK 4 CSS ranges."""
+    try:
+        scale = int(round(float(ui_font_scale)))
+    except (TypeError, ValueError):
+        scale = DEFAULT_UI_FONT_SCALE
+    scale = max(MIN_UI_FONT_SCALE, min(MAX_UI_FONT_SCALE, scale))
+
+    try:
+        log_pt = int(round(float(log_font_size)))
+    except (TypeError, ValueError):
+        log_pt = DEFAULT_LOG_FONT_SIZE
+    log_pt = max(MIN_LOG_FONT_SIZE, min(MAX_LOG_FONT_SIZE, log_pt))
+    return scale, log_pt
+
+
+def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_FONT_SCALE, log_font_size=DEFAULT_LOG_FONT_SIZE):
+    scale, log_pt = clamp_font_settings(ui_font_scale, log_font_size)
     return f"""
+    window, dialog {{
+        font-size: {scale}%;
+    }}
     window, dialog, .background {{
         background-color: {bg_hex};
         color: #f0f4f8;
@@ -136,7 +165,7 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
     .section-title {{
         color: {accent_hex};
         font-weight: bold;
-        font-size: 13px;
+        font-size: 1.05em;
     }}
     .muted {{
         color: #8fa6bf;
@@ -183,7 +212,7 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
     .menu-section-title {{
         color: {accent_hex};
         font-weight: bold;
-        font-size: 11px;
+        font-size: 0.88em;
         letter-spacing: 0.5px;
         padding: 4px 10px 2px 10px;
     }}
@@ -238,7 +267,7 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
         background-color: shade({bg_hex}, 0.88);
         color: #e2e8f0;
         font-family: "Consolas", "Cascadia Mono", monospace;
-        font-size: 12px;
+        font-size: {log_pt}pt;
     }}
     """
 

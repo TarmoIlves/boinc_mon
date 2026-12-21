@@ -798,6 +798,21 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertNotIn("4.35GHz", narrow_lines[0])
         self.assertNotIn("2490MHz", narrow_lines[1])
 
+    def test_gtk_theme_font_scale_and_log_font_size(self):
+        from gui import gtk_theme
+
+        self.assertEqual(config_manager.DEFAULT_CONFIG["ui_font_scale"], 100)
+        self.assertEqual(config_manager.DEFAULT_CONFIG["log_font_size"], 12)
+        self.assertEqual(gtk_theme.clamp_font_settings(50, 4), (80, 8))
+        self.assertEqual(gtk_theme.clamp_font_settings(300, 99), (200, 24))
+        self.assertEqual(gtk_theme.clamp_font_settings("bad", None), (100, 12))
+
+        css = gtk_theme.build_css("#001b33", "#00d7ff", ui_font_scale=130, log_font_size=14)
+        self.assertIn("font-size: 130%;", css)
+        self.assertIn("font-size: 14pt;", css)
+        self.assertIn("font-size: 1.05em;", css)
+        self.assertNotIn("font-size: 12px", css)
+
 
 if __name__ == "__main__":
     unittest.main()
