@@ -21,7 +21,3 @@ Thumbs.db
 # Never commit personal config or secrets
 config.json
 gui_rpc_auth.cfg
-
-# Local-only notes & AI instructions
-AGENTS.md
-PLAN.md
