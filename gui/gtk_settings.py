@@ -9,7 +9,7 @@ from gui.gtk_theme import PRESET_THEMES
 class SettingsDialog(Gtk.Window):
     def __init__(self, parent, cfg, on_saved):
         super().__init__(title="BOINC Monitor Preferences", transient_for=parent, modal=True)
-        self.set_default_size(860, 520)
+        self.set_default_size(860, 540)
         self.set_titlebar(Gtk.HeaderBar())
         self.cfg = cfg
         self.on_saved = on_saved
@@ -80,7 +80,7 @@ class SettingsDialog(Gtk.Window):
         self.btn_acc.connect("notify::rgba", self._on_color_picked)
         left_grid.attach(self.btn_acc, 1, 6, 1, 1)
 
-        right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True)
+        right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True)
         lbl_win = Gtk.Label(label="WINDOW & SYSTEM TRAY", xalign=0)
         lbl_win.add_css_class("section-title")
         right_box.append(lbl_win)
@@ -104,13 +104,36 @@ class SettingsDialog(Gtk.Window):
         lbl_notif.add_css_class("section-title")
         right_box.append(lbl_notif)
 
-        self.chk_notify_notices = Gtk.CheckButton(label="Desktop alerts for new Project Notices")
+        self.chk_notify_notices = Gtk.CheckButton(label="Alerts for new Project Notices")
         self.chk_notify_notices.set_active(bool(cfg.get("notify_notices", True)))
         right_box.append(self.chk_notify_notices)
 
-        self.chk_notify_errs = Gtk.CheckButton(label="Desktop alerts for newly failed tasks")
+        self.chk_notify_errs = Gtk.CheckButton(label="Alerts for newly failed tasks")
         self.chk_notify_errs.set_active(bool(cfg.get("notify_task_errors", True)))
         right_box.append(self.chk_notify_errs)
+
+        self.chk_notify_offline = Gtk.CheckButton(label="Alerts when a BOINC host goes offline")
+        self.chk_notify_offline.set_active(bool(cfg.get("notify_host_offline", True)))
+        right_box.append(self.chk_notify_offline)
+
+        self.chk_notify_temp = Gtk.CheckButton(label="Alerts for high CPU / GPU temperature")
+        self.chk_notify_temp.set_active(bool(cfg.get("notify_high_temp", True)))
+        right_box.append(self.chk_notify_temp)
+
+        temp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        temp_row.set_margin_start(24)
+        temp_row.append(Gtk.Label(label="CPU ≥"))
+        self.spin_temp_cpu = Gtk.SpinButton.new_with_range(50, 110, 1)
+        self.spin_temp_cpu.set_value(int(cfg.get("temp_alert_cpu_c", 85)))
+        temp_row.append(self.spin_temp_cpu)
+        temp_row.append(Gtk.Label(label="°C   GPU ≥"))
+        self.spin_temp_gpu = Gtk.SpinButton.new_with_range(50, 115, 1)
+        self.spin_temp_gpu.set_value(int(cfg.get("temp_alert_gpu_c", 90)))
+        temp_row.append(self.spin_temp_gpu)
+        temp_row.append(Gtk.Label(label="°C"))
+        temp_row.set_sensitive(self.chk_notify_temp.get_active())
+        self.chk_notify_temp.connect("toggled", lambda b: temp_row.set_sensitive(b.get_active()))
+        right_box.append(temp_row)
 
         right_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         lbl_upd = Gtk.Label(label="UPDATES", xalign=0)
@@ -272,6 +295,10 @@ class SettingsDialog(Gtk.Window):
         self.cfg["minimize_to_tray"] = self.chk_min_tray.get_active()
         self.cfg["notify_notices"] = self.chk_notify_notices.get_active()
         self.cfg["notify_task_errors"] = self.chk_notify_errs.get_active()
+        self.cfg["notify_host_offline"] = self.chk_notify_offline.get_active()
+        self.cfg["notify_high_temp"] = self.chk_notify_temp.get_active()
+        self.cfg["temp_alert_cpu_c"] = int(self.spin_temp_cpu.get_value())
+        self.cfg["temp_alert_gpu_c"] = int(self.spin_temp_gpu.get_value())
         self.cfg["check_updates"] = self.chk_check_updates.get_active()
         self.cfg["theme"]["preset"] = self.preset_names[self.dd_preset.get_selected()]
         self.cfg["theme"]["bg_hex"] = self._rgba_to_hex(self.btn_bg.get_rgba())

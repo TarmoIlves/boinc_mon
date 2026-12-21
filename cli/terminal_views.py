@@ -6,12 +6,15 @@ from core.boinc_rpc import (
     filter_and_sort_tasks,
     filter_messages,
     fmt_credit,
+    fmt_credit_compact,
     fmt_snooze,
     resolve_message_severity,
     severity_badge,
+    summarize_suspend_reasons,
     task_alert_summary,
     task_deadline_alert,
 )
+from core.fleet_poller import summarize_fleet
 from cli.terminal_box import (
     compute_scroll_window,
     get_target_box_width,
@@ -216,6 +219,9 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         help_line = tab_hints.get(active_tab, tab_hints[0])
         hitboxes.append((3, 3, 3, 8, "HELP"))
         rows.append(f"{GRAY}{truncate(help_line, target_w)}{RESET}")
+        suspend_txt = summarize_suspend_reasons(cc_status)
+        if suspend_txt:
+            rows.append(f"{BOLD}{YELLOW}{truncate(f'⏸ {suspend_txt}', target_w)}{RESET}")
     if isinstance(update_info, dict) and update_info.get("update_available"):
         lat_v = update_info.get("latest_version", "")
         cur_v = update_info.get("current_version", "")
@@ -445,29 +451,36 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
             if not fleet_rows:
                 rows.append(f"{YELLOW}Polling all configured hosts...{RESET}")
             else:
-                online_cnt = sum(1 for r in fleet_rows if r["online"])
-                tot_run = sum(r["running"] for r in fleet_rows)
-                tot_que = sum(r["queued"] for r in fleet_rows)
-                tot_err = sum(r.get("errors", 0) for r in fleet_rows if r["online"])
-                tot_due = sum(r.get("deadline_alerts", 0) for r in fleet_rows if r["online"])
-                tot_hot = sum(1 for r in fleet_rows if r["online"] and r.get("max_temp") is not None and r["max_temp"] >= 85)
-                tot_rac = sum(r["rac"] for r in fleet_rows)
-                watts_list = [r["gpu_watts"] for r in fleet_rows if r["gpu_watts"] is not None]
-                pwr_tot = f"  │  {CYAN}GPU: {sum(watts_list):.1f}W{RESET}" if watts_list else ""
+                agg = summarize_fleet(fleet_rows)
+                run_split = f" ({agg['running_cpu']}C+{agg['running_gpu']}G)" if agg["running_gpu"] > 0 else ""
+                pwr_parts = []
+                if agg["total_gpu_watts"] is not None:
+                    eff = f" ({fmt_credit_compact(agg['rac_per_watt'])} RAC/W)" if agg["rac_per_watt"] is not None else ""
+                    pwr_parts.append(f"{CYAN}GPU: {agg['total_gpu_watts']:.1f}W{eff}{RESET}")
                 f_alerts = []
-                if tot_err:
-                    f_alerts.append(f"{tot_err} Err")
-                if tot_due:
-                    f_alerts.append(f"{tot_due} Due")
-                if tot_hot:
-                    f_alerts.append(f"{tot_hot} Hot")
-                f_alert_str = f"  │  {BOLD}{RED if tot_err else YELLOW}! {', '.join(f_alerts)}{RESET}" if f_alerts else ""
-                rows.append(
-                    f"{BOLD}{accent}FLEET ({online_cnt}/{len(fleet_rows)} Online):{RESET}  "
-                    f"{GREEN}{ICON_RUNNING} {tot_run} Run{RESET}  {YELLOW}{ICON_QUEUED} {tot_que} Que{RESET}  "
-                    f"{WHITE}RAC: {BOLD}{YELLOW}{fmt_credit(tot_rac)}{RESET}{pwr_tot}{f_alert_str}  "
-                    f"{GRAY}(Enter: open host){RESET}"
+                if agg["errors"]:
+                    f_alerts.append(f"{agg['errors']} Err")
+                if agg["deadline_alerts"]:
+                    f_alerts.append(f"{agg['deadline_alerts']} Due")
+                if agg["hot_hosts"]:
+                    f_alerts.append(f"{agg['hot_hosts']} Hot")
+                if f_alerts:
+                    pwr_parts.append(f"{BOLD}{RED if agg['errors'] else YELLOW}! {', '.join(f_alerts)}{RESET}")
+
+                line_a = (
+                    f"{BOLD}{accent}FLEET ({agg['online_count']}/{agg['total_hosts']} Online):{RESET}  "
+                    f"{GREEN}{ICON_RUNNING} {agg['running']} Run{run_split}{RESET}  "
+                    f"{YELLOW}{ICON_QUEUED} {agg['queued']} Que{RESET}  "
+                    f"{WHITE}RAC: {BOLD}{YELLOW}{fmt_credit(agg['total_rac'])}{RESET}"
                 )
+                extra_str = ("  │  " + "  │  ".join(pwr_parts)) if pwr_parts else ""
+                one_line = f"{line_a}{extra_str}  {GRAY}(Enter: open){RESET}"
+                if visible_width(one_line) <= target_w:
+                    rows.append(one_line)
+                else:
+                    rows.append(line_a)
+                    if pwr_parts:
+                        rows.append("  │  ".join(pwr_parts) + f"  {GRAY}(Enter: open host){RESET}")
                 act_row_num = len(rows) + 2
                 bulk_items = [
                     ("[ f: Bulk Actions ]", "FLEET_BULK", accent),

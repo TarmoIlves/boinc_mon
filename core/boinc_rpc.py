@@ -95,6 +95,91 @@ _STATE_SORT_RANK = {
 DEADLINE_WARN_SEC = 12 * 3600
 DEADLINE_CRIT_SEC = 3 * 3600
 
+# BOINC lib/common_defs.h SUSPEND_REASON_* codes
+SUSPEND_REASON_LABELS = {
+    1: "On batteries",
+    2: "Computer in use",
+    4: "User request",
+    8: "Time of day",
+    16: "Running benchmarks",
+    32: "Disk space limit",
+    64: "CPU throttle",
+    128: "No recent input",
+    256: "Initial delay",
+    512: "Exclusive app running",
+    1024: "High non-BOINC CPU load",
+    2048: "Daily transfer limit",
+    4096: "OS requested",
+    4097: "Wi-Fi not connected",
+    4098: "Battery charging",
+    4099: "Battery overheated",
+    4100: "No GUI keepalive",
+}
+
+
+def format_suspend_reason(code):
+    """Map a BOINC suspend_reason integer code to a concise human-readable label."""
+    try:
+        val = int(code)
+    except (TypeError, ValueError):
+        return ""
+    if val <= 0:
+        return ""
+    if val in SUSPEND_REASON_LABELS:
+        return SUSPEND_REASON_LABELS[val]
+    if val < 4096:
+        parts = [lbl for bit, lbl in SUSPEND_REASON_LABELS.items() if bit < 4096 and (val & bit)]
+        if parts:
+            return ", ".join(parts)
+    return f"Suspended ({val})"
+
+
+def summarize_suspend_reasons(cc_status):
+    """Build a concise banner string explaining active automatic pause reasons.
+
+    Skips redundant 'User request' (code 4) when the subsystem is explicitly set
+    to 'never' or snoozed (already indicated by the mode/snooze badges).
+    """
+    if not isinstance(cc_status, dict):
+        return ""
+
+    entries = []
+    specs = (
+        ("CPU", cc_status.get("cpu_mode"), cc_status.get("cpu_suspend_code", 0), cc_status.get("cpu_suspend_reason", ""), cc_status.get("cpu_snoozed", False)),
+        ("GPU", cc_status.get("gpu_mode"), cc_status.get("gpu_suspend_code", 0), cc_status.get("gpu_suspend_reason", ""), cc_status.get("gpu_snoozed", False)),
+        ("Net", cc_status.get("network_mode"), cc_status.get("net_suspend_code", 0), cc_status.get("net_suspend_reason", ""), False),
+    )
+    for tag, mode, code, label, snoozed in specs:
+        reason = label or format_suspend_reason(code)
+        if not reason:
+            continue
+        if snoozed:
+            continue
+        if (mode or "").lower() == "never" and int(code or 0) == 4:
+            continue
+        entries.append((tag, reason))
+
+    if not entries:
+        return ""
+
+    grouped = []
+    by_reason = {}
+    for tag, reason in entries:
+        if reason not in by_reason:
+            by_reason[reason] = [tag]
+            grouped.append(reason)
+        else:
+            by_reason[reason].append(tag)
+
+    parts = []
+    for reason in grouped:
+        tags = by_reason[reason]
+        if tags == ["CPU", "GPU", "Net"] or tags == ["CPU", "GPU"]:
+            parts.append(f"Paused: {reason}")
+        else:
+            parts.append(f"{'/'.join(tags)} paused: {reason}")
+    return " │ ".join(parts)
+
 
 def task_deadline_alert(task, now=None):
     """Return 'critical' (<=3h/overdue), 'warn' (<=12h), or None for a task's deadline."""
@@ -513,6 +598,26 @@ def get_projects(cwd=None, host=None, passwd=None):
         min_rpc = to_float(tag("min_rpc_time", "0"))
         defer_sec = max(0.0, min_rpc - now)
 
+        gui_urls = []
+        seen_urls = set()
+        gui_urls_el = p_el.find("gui_urls")
+        if gui_urls_el is not None:
+            for gu in gui_urls_el.iter("gui_url"):
+                g_name = (gu.findtext("name") or "").strip()
+                g_desc = (gu.findtext("description") or "").strip()
+                g_url = (gu.findtext("url") or "").strip()
+                if not g_url or not g_url.lower().startswith(("http://", "https://")):
+                    continue
+                key_u = (g_name or g_url, g_url)
+                if key_u in seen_urls:
+                    continue
+                seen_urls.add(key_u)
+                gui_urls.append({
+                    "name": g_name or g_url,
+                    "description": g_desc,
+                    "url": g_url,
+                })
+
         projects.append({
             "name": name or url,
             "url": url,
@@ -535,6 +640,7 @@ def get_projects(cwd=None, host=None, passwd=None):
             "backoff": fmt_seconds(defer_sec) if defer_sec > 1 else "Ready",
             "status_key": status_key,
             "status_label": status_label,
+            "gui_urls": gui_urls,
         })
     return projects
 
@@ -799,6 +905,12 @@ def get_cc_status(cwd=None, host=None, passwd=None):
         "net_delay": 0.0,
         "cpu_snoozed": False,
         "gpu_snoozed": False,
+        "cpu_suspend_code": 0,
+        "gpu_suspend_code": 0,
+        "net_suspend_code": 0,
+        "cpu_suspend_reason": "",
+        "gpu_suspend_reason": "",
+        "net_suspend_reason": "",
     }
     try:
         reply = _call_rpc(host, passwd, cwd, "<get_cc_status/>")
@@ -810,12 +922,21 @@ def get_cc_status(cwd=None, host=None, passwd=None):
         raw = (root.findtext(tag_name) or "").strip().lower()
         return _RUN_MODE_MAP.get(raw, "auto")
 
+    def reason_code(tag_name):
+        try:
+            return max(0, int(float((root.findtext(tag_name) or "0").strip())))
+        except (TypeError, ValueError):
+            return 0
+
     cpu_mode = mode("task_mode")
     gpu_mode = mode("gpu_mode")
     net_mode = mode("network_mode")
     cpu_delay = max(0.0, to_float(root.findtext("task_mode_delay"), 0.0))
     gpu_delay = max(0.0, to_float(root.findtext("gpu_mode_delay"), 0.0))
     net_delay = max(0.0, to_float(root.findtext("network_mode_delay"), 0.0))
+    cpu_sc = reason_code("task_suspend_reason")
+    gpu_sc = reason_code("gpu_suspend_reason")
+    net_sc = reason_code("network_suspend_reason")
 
     return {
         "cpu_mode": cpu_mode,
@@ -826,6 +947,12 @@ def get_cc_status(cwd=None, host=None, passwd=None):
         "net_delay": net_delay,
         "cpu_snoozed": cpu_mode == "never" and cpu_delay > 0.0,
         "gpu_snoozed": gpu_mode == "never" and gpu_delay > 0.0,
+        "cpu_suspend_code": cpu_sc,
+        "gpu_suspend_code": gpu_sc,
+        "net_suspend_code": net_sc,
+        "cpu_suspend_reason": format_suspend_reason(cpu_sc),
+        "gpu_suspend_reason": format_suspend_reason(gpu_sc),
+        "net_suspend_reason": format_suspend_reason(net_sc),
     }
 
 def get_host_info(cwd=None, host=None, passwd=None):

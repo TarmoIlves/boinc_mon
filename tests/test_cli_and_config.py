@@ -601,6 +601,143 @@ class TestCliAndConfig(unittest.TestCase):
             {"seq": 12, "project": "PrimeGrid", "title": "Challenge starts"},
         ]))
 
+    def test_tui_suspend_reason_banner_fits_min_width(self):
+        cfg = {
+            "refresh_seconds": 2,
+            "theme": {"preset": "Xed Cobalt", "bg_hex": "#001b33", "accent_hex": "#00d7ff"},
+        }
+        cc_st = {
+            "cpu_mode": "auto",
+            "gpu_mode": "auto",
+            "network_mode": "auto",
+            "cpu_suspend_code": 0,
+            "gpu_suspend_code": 2,
+            "net_suspend_code": 0,
+            "cpu_suspend_reason": "",
+            "gpu_suspend_reason": "Computer in use",
+            "net_suspend_reason": "",
+        }
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((80, 30))):
+            out = terminal_views.build_dashboard(
+                all_tasks=[],
+                projects=[],
+                transfers=[],
+                messages=[],
+                hw=None,
+                cc_status=cc_st,
+                active_host={"name": "Localhost", "host": None},
+                host_idx=0,
+                host_count=1,
+                active_tab=0,
+                cfg=cfg,
+                error=None,
+            )
+        self.assertIn("GPU paused: Computer in use", out)
+        widths = {terminal_theme.visible_width(ln) for ln in out.splitlines()}
+        self.assertEqual(len(widths), 1, f"Inconsistent TUI box widths: {widths}")
+
+    def test_tui_project_properties_renders_and_opens_gui_url(self):
+        projs = [{
+            "name": "PrimeGrid",
+            "url": "https://www.primegrid.com/",
+            "status_label": "Active",
+            "suspended": False,
+            "no_new_tasks": False,
+            "gui_urls": [
+                {"name": "Your account", "description": "Account", "url": "https://www.primegrid.com/home.php"},
+                {"name": "Team", "description": "Team page", "url": "https://www.primegrid.com/team.php"},
+            ],
+        }]
+        buf = io.StringIO()
+        with patch("builtins.input", return_value="1"), patch("webbrowser.open") as m_open, redirect_stdout(buf):
+            res = terminal_props.prompt_project_properties(projs, selected_idx=0)
+        rendered = buf.getvalue()
+        self.assertIn("Web Links:", rendered)
+        self.assertIn("Your account", rendered)
+        self.assertIn("https://www.primegrid.com/home.php", rendered)
+        m_open.assert_called_once_with("https://www.primegrid.com/home.php")
+        self.assertEqual(res, "Opened Your account")
+
+    def test_tui_fleet_aggregate_cpu_gpu_and_rac_per_watt(self):
+        cfg = {
+            "refresh_seconds": 2,
+            "theme": {"preset": "Xed Cobalt", "bg_hex": "#001b33", "accent_hex": "#00d7ff"},
+        }
+        fleet_rows = [{
+            "idx": 0, "name": "Rig1", "host": "localhost", "online": True,
+            "running": 5, "running_cpu": 3, "running_gpu": 2, "queued": 7,
+            "errors": 0, "deadline_alerts": 0, "rac": 240000.0,
+            "cpu_mode": "auto", "gpu_mode": "auto", "net_mode": "auto",
+            "cpu_pct": 80.0, "mem_pct": 40.0, "max_temp": 71.0, "gpu_watts": 200.0,
+        }]
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((80, 30))):
+            out = terminal_views.build_dashboard(
+                all_tasks=[], projects=[], transfers=[], messages=[], hw=None,
+                cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                active_host={"name": "Rig1", "host": None}, host_idx=0, host_count=1,
+                active_tab=3, cfg=cfg, error=None, fleet_rows=fleet_rows,
+            )
+        self.assertIn("5 Run (3C+2G)", out)
+        self.assertIn("200.0W", out)
+        self.assertIn("RAC/W", out)
+        widths = {terminal_theme.visible_width(ln) for ln in out.splitlines()}
+        self.assertEqual(len(widths), 1, f"Inconsistent TUI Fleet box widths: {widths}")
+
+    def test_notification_tracker_temp_hysteresis_and_host_offline(self):
+        from core.notifications import NotificationTracker
+
+        tr = NotificationTracker()
+        # Baseline offline does not alert on startup
+        self.assertIsNone(tr.check_host_online("h_down", "DownRig", False, "Timeout"))
+        self.assertIsNone(tr.check_host_online("h_down", "DownRig", False, "Timeout"))
+
+        # Online -> offline fires once; repeated offline stays silent; recovery re-arms
+        self.assertIsNone(tr.check_host_online("h1", "Rig1", True))
+        off1 = tr.check_host_online("h1", "Rig1", False, "Connection refused")
+        self.assertIsNotNone(off1)
+        self.assertIn("Offline", off1[0])
+        self.assertIn("Connection refused", off1[1])
+        self.assertIsNone(tr.check_host_online("h1", "Rig1", False, "Connection refused"))
+        self.assertIsNone(tr.check_host_online("h1", "Rig1", True))
+        off2 = tr.check_host_online("h1", "Rig1", False, "Timed out")
+        self.assertIsNotNone(off2)
+
+        # Temperature alert with hysteresis & cooldown
+        hw_hot = {"cpu_temp": 86.0, "gpus": [{"vendor": "NVIDIA", "temp": 91.5}]}
+        t1 = tr.check_temperatures("h1", "Rig1", hw_hot, cpu_limit=85, gpu_limit=90, hysteresis=3, cooldown_sec=300, now=100.0)
+        self.assertIsNotNone(t1)
+        self.assertIn("CPU: 86.0°C", t1[1])
+        self.assertIn("NVIDIA: 91.5°C", t1[1])
+
+        # Still hot within cooldown -> suppressed
+        self.assertIsNone(
+            tr.check_temperatures("h1", "Rig1", hw_hot, cpu_limit=85, gpu_limit=90, hysteresis=3, cooldown_sec=300, now=150.0)
+        )
+        # Slight dip inside hysteresis band (84°C vs 85-3=82°C) -> still suppressed on bounce back
+        self.assertIsNone(
+            tr.check_temperatures("h1", "Rig1", {"cpu_temp": 84.0, "gpus": [{"vendor": "NVIDIA", "temp": 89.0}]}, cpu_limit=85, gpu_limit=90, hysteresis=3, cooldown_sec=300, now=160.0)
+        )
+        self.assertIsNone(
+            tr.check_temperatures("h1", "Rig1", hw_hot, cpu_limit=85, gpu_limit=90, hysteresis=3, cooldown_sec=300, now=170.0)
+        )
+        # Cool below hysteresis (81°C) -> re-arms CPU alert immediately on next spike
+        self.assertIsNone(
+            tr.check_temperatures("h1", "Rig1", {"cpu_temp": 81.0, "gpus": [{"vendor": "NVIDIA", "temp": 89.0}]}, cpu_limit=85, gpu_limit=90, hysteresis=3, cooldown_sec=300, now=180.0)
+        )
+        t2 = tr.check_temperatures("h1", "Rig1", {"cpu_temp": 85.5, "gpus": [{"vendor": "NVIDIA", "temp": 89.0}]}, cpu_limit=85, gpu_limit=90, hysteresis=3, cooldown_sec=300, now=190.0)
+        self.assertIsNotNone(t2)
+        self.assertIn("CPU: 85.5°C", t2[1])
+
+        # Past cooldown while continuously hot -> fires reminder
+        t3 = tr.check_temperatures("h1", "Rig1", hw_hot, cpu_limit=85, gpu_limit=90, hysteresis=3, cooldown_sec=300, now=500.0)
+        self.assertIsNotNone(t3)
+
+        # Fleet max temp helper
+        ft1 = tr.check_fleet_max_temp("h2", "Rig2", 88.0, limit=85, now=100.0)
+        self.assertIsNotNone(ft1)
+        self.assertIn("88.0°C", ft1[1])
+        self.assertIsNone(tr.check_fleet_max_temp("h2", "Rig2", 88.0, limit=85, now=120.0))
+
 
 if __name__ == "__main__":
     unittest.main()

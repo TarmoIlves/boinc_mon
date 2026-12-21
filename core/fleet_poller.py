@@ -1,6 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from core import boinc_actions, boinc_rpc, sys_info
 
+
+def _is_gpu_task(task):
+    res = (task.get("resources") or "").lower()
+    return any(tok in res for tok in ("gpu", "nvidia", "amd", "ati", "opencl", "cuda"))
+
+
 def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
     name = host_cfg.get("name") or host_cfg.get("host") or "Localhost"
     h_addr = host_cfg.get("host")
@@ -17,6 +23,8 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
             "online": False,
             "error": err or "Unreachable",
             "running": 0,
+            "running_cpu": 0,
+            "running_gpu": 0,
             "queued": 0,
             "errors": 0,
             "deadline_alerts": 0,
@@ -40,7 +48,10 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
         if isinstance(snap, dict) and not snap.get("ssh_error"):
             hw = snap
 
-    running = sum(1 for t in tasks if t["state_key"] == "running")
+    running_tasks = [t for t in tasks if t["state_key"] == "running"]
+    running = len(running_tasks)
+    running_gpu = sum(1 for t in running_tasks if _is_gpu_task(t))
+    running_cpu = running - running_gpu
     queued = sum(1 for t in tasks if t["state_key"] == "queued")
     alerts = boinc_rpc.task_alert_summary(tasks)
     total_rac = sum(p.get("rac_raw", 0.0) for p in projects)
@@ -69,6 +80,8 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
         "online": True,
         "error": None,
         "running": running,
+        "running_cpu": running_cpu,
+        "running_gpu": running_gpu,
         "queued": queued,
         "errors": alerts["error"],
         "deadline_alerts": alerts["deadline_crit"] + alerts["deadline_warn"],
@@ -94,6 +107,50 @@ def poll_fleet(hosts, data_dir=None, custom_prefixes=None):
             for idx, h in enumerate(hosts)
         ]
         return [f.result() for f in futures]
+
+
+def summarize_fleet(fleet_rows):
+    """Compute shared Fleet Overview aggregate totals (tasks, RAC, GPU power, RAC/W, alerts)."""
+    rows = list(fleet_rows or [])
+    online_rows = [r for r in rows if r.get("online")]
+    running = sum(int(r.get("running") or 0) for r in rows)
+    running_gpu = sum(int(r.get("running_gpu") or 0) for r in rows)
+    running_cpu = sum(
+        int(r["running_cpu"]) if "running_cpu" in r else max(0, int(r.get("running") or 0) - int(r.get("running_gpu") or 0))
+        for r in rows
+    )
+    queued = sum(int(r.get("queued") or 0) for r in rows)
+    errors = sum(int(r.get("errors") or 0) for r in online_rows)
+    deadline_alerts = sum(int(r.get("deadline_alerts") or 0) for r in online_rows)
+    hot_hosts = sum(
+        1 for r in online_rows
+        if r.get("max_temp") is not None and float(r["max_temp"]) >= 85.0
+    )
+    total_rac = sum(float(r.get("rac") or 0.0) for r in rows)
+
+    metered_rows = [r for r in online_rows if r.get("gpu_watts") is not None]
+    total_gpu_watts = sum(float(r["gpu_watts"]) for r in metered_rows) if metered_rows else None
+    metered_rac = sum(float(r.get("rac") or 0.0) for r in metered_rows)
+    rac_per_watt = (
+        (metered_rac / total_gpu_watts)
+        if (total_gpu_watts is not None and total_gpu_watts >= 1.0 and metered_rac > 0.0)
+        else None
+    )
+
+    return {
+        "total_hosts": len(rows),
+        "online_count": len(online_rows),
+        "running": running,
+        "running_cpu": running_cpu,
+        "running_gpu": running_gpu,
+        "queued": queued,
+        "errors": errors,
+        "deadline_alerts": deadline_alerts,
+        "hot_hosts": hot_hosts,
+        "total_rac": total_rac,
+        "total_gpu_watts": total_gpu_watts,
+        "rac_per_watt": rac_per_watt,
+    }
 
 
 VALID_BULK_ACTIONS = (

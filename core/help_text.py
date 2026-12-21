@@ -74,6 +74,7 @@ HELP_SECTIONS = (
         (
             ("Au  /  Al  /  Nv", "Fleet C/G/N modes: Au = Auto (Cyan), Al = Always (Green), Nv = Never (Red)"),
             ("Zzz MM:SS  (Yellow)", "CPU or GPU temporarily snoozed (countdown until automatic resume)"),
+            ("⏸ Paused: <reason>", "BOINC Auto mode suspend reason (Computer in use, Exclusive app, Time of day, etc.)"),
             ("! HH:MM:SS  (Yellow)", "Approaching task deadline (12 hours or less remaining)"),
             ("! HH:MM:SS  (Red)", "Critical or overdue task deadline (3 hours or less remaining)"),
             ("✕ N Err  /  ! N Due", "Active host header summary for error tasks & deadline alerts"),

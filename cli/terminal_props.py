@@ -1,4 +1,5 @@
 import shutil
+import webbrowser
 from cli.terminal_box import make_progress_bar, truncate
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
 from core import boinc_actions, boinc_rpc, config_manager, update_check
@@ -69,16 +70,38 @@ def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, s
     for k, v in rows:
         print(f"  {GRAY}{k + ':':<28}{RESET} {WHITE}{v}{RESET}")
 
+    links = list(proj.get("gui_urls") or [])
+    master_url = (proj.get("url") or "").strip()
+    if not links and master_url.lower().startswith(("http://", "https://")):
+        links = [{"name": "Project Website", "description": "", "url": master_url}]
+    links = links[:9]
+    if links:
+        print(f"\n  {BOLD}{CYAN}Web Links:{RESET}")
+        for l_idx, item in enumerate(links, 1):
+            l_name = truncate(item.get("name", "Link"), 24)
+            print(f"  {CYAN}[{l_idx}]{RESET} {WHITE}{l_name:<24}{RESET} {GRAY}{item.get('url', '')}{RESET}")
+
     sus_lbl = "Resume" if proj.get("suspended") else "Suspend"
     sus_act = "resume" if proj.get("suspended") else "suspend"
     sus_done = "Resumed" if proj.get("suspended") else "Suspended"
     nnt_lbl = "Allow Tasks" if proj.get("no_new_tasks") else "No New Tasks"
     nnt_act = "allowmorework" if proj.get("no_new_tasks") else "nomorework"
 
+    link_hint = f"  │  {CYAN}[1-{len(links)}]{WHITE} Open Link" if links else ""
     choice = input(
         f"\n{WHITE}{CYAN}[u]{WHITE} Update  │  {YELLOW}[s]{WHITE} {sus_lbl}  │  "
-        f"{YELLOW}[n]{WHITE} {nnt_lbl}  │  {RED}[r]{WHITE} Reset  │  {GRAY}[Enter]{WHITE} Return: {RESET}"
+        f"{YELLOW}[n]{WHITE} {nnt_lbl}  │  {RED}[r]{WHITE} Reset{link_hint}  │  {GRAY}[Enter]{WHITE} Return: {RESET}"
     ).strip().lower()
+
+    if choice.isdigit() and links:
+        l_num = int(choice)
+        if 1 <= l_num <= len(links):
+            target = links[l_num - 1]
+            try:
+                webbrowser.open(target["url"])
+            except Exception:
+                pass
+            return f"Opened {target.get('name', 'link')}"
 
     if choice == "r":
         confirm = input(

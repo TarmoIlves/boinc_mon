@@ -169,18 +169,32 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
         color: {accent_hex};
         font-weight: bold;
     }}
+    .menu-section-title {{
+        color: {accent_hex};
+        font-weight: bold;
+        font-size: 11px;
+        letter-spacing: 0.5px;
+        padding: 4px 10px 2px 10px;
+    }}
     button.menu-item-btn {{
         background-color: transparent;
         background-image: none;
         border: none;
         border-radius: 4px;
-        padding: 6px 10px;
-        min-height: 26px;
+        padding: 4px 10px;
+        min-height: 24px;
         color: #f0f4f8;
     }}
     button.menu-item-btn:hover {{
         background-color: alpha({accent_hex}, 0.22);
         color: {accent_hex};
+    }}
+    button.menu-item-btn.status-err {{
+        color: #f87171;
+    }}
+    button.menu-item-btn.status-err:hover {{
+        background-color: alpha(#f87171, 0.18);
+        color: #fca5a5;
     }}
     paned > separator {{
         min-height: 8px;

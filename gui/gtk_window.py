@@ -145,38 +145,61 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.btn_next.connect("clicked", lambda *_: self._switch_host(1))
 
         self._menu_popover = Gtk.Popover()
-        menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        menu_box.set_size_request(220, -1)
-        self._menu_popover.set_child(menu_box)
+        self._menu_popover.set_position(Gtk.PositionType.BOTTOM)
+        self._menu_popover.set_halign(Gtk.Align.END)
+        menu_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(menu_cols, f"set_margin_{m}")(6)
+        self._menu_popover.set_child(menu_cols)
 
-        def add_menu_btn(label, cb):
+        col_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        col_left.set_size_request(215, -1)
+        col_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        col_right.set_size_request(215, -1)
+        menu_cols.append(col_left)
+        menu_cols.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        menu_cols.append(col_right)
+
+        def add_menu_hdr(col, text):
+            lbl = Gtk.Label(label=text, xalign=0)
+            lbl.add_css_class("menu-section-title")
+            col.append(lbl)
+
+        def add_menu_btn(col, label, cb, css_class=None):
             b = Gtk.Button(label=label)
             b.add_css_class("menu-item-btn")
+            if css_class:
+                b.add_css_class(css_class)
             child = b.get_child()
             if isinstance(child, Gtk.Label):
                 child.set_xalign(0)
             b.connect("clicked", lambda w: (self._menu_popover.popdown(), cb(w)))
-            menu_box.append(b)
+            col.append(b)
             return b
 
-        self._mi_snooze_cpu = add_menu_btn("💤 Snooze CPU (1h)", self._on_snooze_cpu)
-        self._mi_snooze_gpu = add_menu_btn("💤 Snooze GPU (1h)", self._on_snooze_gpu)
-        add_menu_btn("↻ Retry Network Now", lambda b: self._run_action(boinc_actions.network_available))
-        menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        add_menu_btn("⚡ Computing Preferences", self._open_computing_prefs)
-        add_menu_btn("📄 Edit cc_config.xml", self._open_cc_config)
-        add_menu_btn("🌐 Proxy Settings", self._open_proxy_settings)
-        add_menu_btn("💾 Disk Usage Breakdown", self._open_disk_usage)
-        add_menu_btn("📈 Credit Statistics", self._open_statistics)
-        self._mi_notices = add_menu_btn("🔔 Project Notices", self._open_notices)
-        add_menu_btn("ℹ Host Info & Specs", self._open_host_info)
-        add_menu_btn("⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
-        add_menu_btn("⏻ Shut Down Connected Client", self._confirm_shutdown_client)
-        menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        add_menu_btn("⚙ App Preferences", self._open_settings)
-        add_menu_btn("⬆ Check for Updates", lambda *_: self._check_updates_async(force=True))
-        add_menu_btn("? Help & Shortcuts (? / F1)", self._open_help)
-        add_menu_btn("⚡ About BOINC Monitor", self._open_about)
+        add_menu_hdr(col_left, "ACTIVITY & CONTROL")
+        self._mi_snooze_cpu = add_menu_btn(col_left, "💤 Snooze CPU (1h)", self._on_snooze_cpu)
+        self._mi_snooze_gpu = add_menu_btn(col_left, "💤 Snooze GPU (1h)", self._on_snooze_gpu)
+        add_menu_btn(col_left, "↻ Retry Network Now", lambda b: self._run_action(boinc_actions.network_available))
+        add_menu_btn(col_left, "⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
+        add_menu_btn(col_left, "⏻ Shut Down Client", self._confirm_shutdown_client, css_class="status-err")
+        col_left.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        add_menu_hdr(col_left, "CONFIGURATION")
+        add_menu_btn(col_left, "⚡ Computing Preferences", self._open_computing_prefs)
+        add_menu_btn(col_left, "📄 Edit cc_config.xml", self._open_cc_config)
+        add_menu_btn(col_left, "🌐 Proxy Settings", self._open_proxy_settings)
+
+        add_menu_hdr(col_right, "INSPECTORS & REPORTS")
+        add_menu_btn(col_right, "💾 Disk Usage Breakdown", self._open_disk_usage)
+        add_menu_btn(col_right, "📈 Credit Statistics", self._open_statistics)
+        self._mi_notices = add_menu_btn(col_right, "🔔 Project Notices", self._open_notices)
+        add_menu_btn(col_right, "ℹ Host Info & Specs", self._open_host_info)
+        col_right.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        add_menu_hdr(col_right, "APPLICATION")
+        add_menu_btn(col_right, "⚙ App Preferences", self._open_settings)
+        add_menu_btn(col_right, "⬆ Check for Updates", lambda *_: self._check_updates_async(force=True))
+        add_menu_btn(col_right, "? Help & Shortcuts (? / F1)", self._open_help)
+        add_menu_btn(col_right, "⚡ About BOINC Monitor", self._open_about)
 
         btn_menu = Gtk.MenuButton(label="☰", popover=self._menu_popover)
         btn_menu.set_tooltip_text("Actions, Tools, Settings & Help")
@@ -854,9 +877,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.btn_prev.set_sensitive(host_count > 1)
         self.btn_next.set_sensitive(host_count > 1)
 
+        h_key = active.get("host") or "localhost"
         if err:
             self.lbl_stats.set_text(err)
             self.lbl_stats.add_css_class("status-err")
+            self.lbl_stats.set_tooltip_text(None)
+            if self.cfg.get("notify_host_offline", True):
+                off_alert = self._notif_tracker.check_host_online(h_key, active["name"], False, err)
+                if off_alert is not None:
+                    send_desktop_notification(
+                        self.get_application(), off_alert[0], off_alert[1], notif_id=f"offline-{h_key}"
+                    )
             return False
 
         self.lbl_stats.remove_css_class("status-err")
@@ -873,6 +904,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if due_cnt > 0:
             d_col = "#f87171" if alerts["deadline_crit"] > 0 else "#facc15"
             stats_parts.append(f'<span foreground="{d_col}" weight="bold">! {due_cnt} Due</span>')
+        suspend_txt = boinc_rpc.summarize_suspend_reasons(cc_status)
+        if suspend_txt:
+            esc_sus = GLib.markup_escape_text(suspend_txt)
+            stats_parts.append(f'<span foreground="#facc15" weight="bold">⏸ {esc_sus}</span>')
+            self.lbl_stats.set_tooltip_text(f"BOINC activity paused: {suspend_txt}")
+        else:
+            self.lbl_stats.set_tooltip_text(None)
         self.lbl_stats.set_markup("   ".join(stats_parts))
 
         self._last_cc_status = dict(cc_status)
@@ -882,6 +920,16 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.dd_gpu_mode.set_selected(mode_order.index(cc_status["gpu_mode"]))
         self.dd_net_mode.set_selected(mode_order.index(cc_status.get("network_mode", "auto")))
         self._syncing_modes = False
+
+        def _mode_tip(label, mode, reason):
+            m_txt = (mode or "auto").title()
+            if reason:
+                return f"{label} Mode: {m_txt} — Paused: {reason}"
+            return f"{label} Mode: {m_txt} — Active"
+
+        self.dd_cpu_mode.set_tooltip_text(_mode_tip("CPU", cc_status.get("cpu_mode"), cc_status.get("cpu_suspend_reason")))
+        self.dd_gpu_mode.set_tooltip_text(_mode_tip("GPU", cc_status.get("gpu_mode"), cc_status.get("gpu_suspend_reason")))
+        self.dd_net_mode.set_tooltip_text(_mode_tip("Network", cc_status.get("network_mode"), cc_status.get("net_suspend_reason")))
 
         if cc_status.get("cpu_snoozed"):
             rem_c = boinc_rpc.fmt_snooze(cc_status.get("cpu_delay", 0.0))
@@ -919,6 +967,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             gpu_snoozed=bool(cc_status.get("gpu_snoozed")),
         )
 
+        self._notif_tracker.check_host_online(h_key, active["name"], True)
         if self.cfg.get("notify_task_errors", True):
             err_alert = self._notif_tracker.check_tasks(h_key, active["name"], all_tasks)
             if err_alert is not None:
@@ -927,6 +976,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             notice_alert = self._notif_tracker.check_notices(h_key, active["name"], self._last_notices[h_key])
             if notice_alert is not None:
                 send_desktop_notification(self.get_application(), notice_alert[0], notice_alert[1], notif_id=f"notice-{h_key}")
+        cpu_lim = float(self.cfg.get("temp_alert_cpu_c", 85))
+        gpu_lim = float(self.cfg.get("temp_alert_gpu_c", 90))
+        if self.cfg.get("notify_high_temp", True) and isinstance(hw, dict):
+            temp_alert = self._notif_tracker.check_temperatures(
+                h_key, active["name"], hw, cpu_limit=cpu_lim, gpu_limit=gpu_lim
+            )
+            if temp_alert is not None:
+                send_desktop_notification(self.get_application(), temp_alert[0], temp_alert[1], notif_id=f"temp-{h_key}")
 
         if visible_tab == "running":
             self._last_running_tasks = list(running)
@@ -938,6 +995,26 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer, self._on_abort_transfer)
         elif visible_tab == "fleet":
             self.fleet_panel.update(fleet_rows, self.host_idx)
+            if fleet_rows:
+                fleet_temp_lim = min(cpu_lim, gpu_lim)
+                for fr in fleet_rows:
+                    fr_key = fr.get("host") or f"host-{fr.get('idx', 0)}"
+                    if self.cfg.get("notify_host_offline", True):
+                        f_off = self._notif_tracker.check_host_online(
+                            fr_key, fr.get("name") or fr_key, fr.get("online", False), fr.get("error")
+                        )
+                        if f_off is not None:
+                            send_desktop_notification(
+                                self.get_application(), f_off[0], f_off[1], notif_id=f"offline-{fr_key}"
+                            )
+                    if self.cfg.get("notify_high_temp", True) and fr.get("online") and fr.get("max_temp") is not None:
+                        f_tmp = self._notif_tracker.check_fleet_max_temp(
+                            fr_key, fr.get("name") or fr_key, fr["max_temp"], limit=fleet_temp_lim
+                        )
+                        if f_tmp is not None:
+                            send_desktop_notification(
+                                self.get_application(), f_tmp[0], f_tmp[1], notif_id=f"temp-fleet-{fr_key}"
+                            )
 
         self.telemetry_panel.update(hw, active)
         if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":

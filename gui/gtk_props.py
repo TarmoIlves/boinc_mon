@@ -1,5 +1,6 @@
 import math
 import threading
+import webbrowser
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -996,8 +997,15 @@ class StatisticsDialog(Gtk.Window):
 
 class ProjectPropertiesDialog(Gtk.Window):
     def __init__(self, parent, proj):
-        super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=500)
+        super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=540)
         self.set_titlebar(Gtk.HeaderBar())
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
@@ -1020,9 +1028,47 @@ class ProjectPropertiesDialog(Gtk.Window):
         ]
         box.append(_make_prop_grid(rows))
 
+        links = list(proj.get("gui_urls") or [])
+        master_url = (proj.get("url") or "").strip()
+        if not links and master_url.lower().startswith(("http://", "https://")):
+            links = [{"name": "Project Website", "description": "Open project home page", "url": master_url}]
+
+        if links:
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            lbl_links = Gtk.Label(label="WEB LINKS", xalign=0)
+            lbl_links.add_css_class("section-title")
+            box.append(lbl_links)
+
+            flow = Gtk.FlowBox()
+            flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            flow.set_column_spacing(6)
+            flow.set_row_spacing(6)
+            flow.set_max_children_per_line(4)
+            flow.set_homogeneous(False)
+            for item in links:
+                u = item.get("url", "")
+                if not u:
+                    continue
+                btn = Gtk.Button(label=f"🌐 {item.get('name', 'Link')}")
+                btn.add_css_class("mini-btn")
+                desc = (item.get("description") or "").strip()
+                btn.set_tooltip_text(f"{desc}\n{u}" if desc else u)
+                btn.connect("clicked", lambda _b, target=u: self._open_url(target))
+                flow.append(btn)
+            box.append(flow)
+
         btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
         btn_close.connect("clicked", lambda *_: self.close())
         box.append(btn_close)
+
+    def _open_url(self, url):
+        try:
+            Gtk.UriLauncher.new(url).launch(self, None, None)
+        except Exception:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
 
 class HostPropertiesDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_action_done):

@@ -711,6 +711,121 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertEqual(len(boinc_rpc.filter_and_sort_tasks(tasks, "all", "default", False, query="einstein")), 1)
         self.assertEqual(len(boinc_rpc.filter_and_sort_tasks(tasks, "all", "default", False, query="primegrid")), 0)
 
+    def test_get_cc_status_suspend_reasons_and_summary(self):
+        self.assertEqual(boinc_rpc.format_suspend_reason(0), "")
+        self.assertEqual(boinc_rpc.format_suspend_reason(512), "Exclusive app running")
+        self.assertEqual(boinc_rpc.format_suspend_reason(4097), "Wi-Fi not connected")
+        self.assertEqual(boinc_rpc.format_suspend_reason(1024), "High non-BOINC CPU load")
+
+        xml_reply = """<boinc_gui_rpc_reply>
+<cc_status>
+  <task_mode>2</task_mode>
+  <task_suspend_reason>512</task_suspend_reason>
+  <gpu_mode>2</gpu_mode>
+  <gpu_suspend_reason>512</gpu_suspend_reason>
+  <network_mode>2</network_mode>
+  <network_suspend_reason>8</network_suspend_reason>
+</cc_status>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", return_value=xml_reply):
+            st = boinc_rpc.get_cc_status(host="h1")
+        self.assertEqual(st["cpu_suspend_code"], 512)
+        self.assertEqual(st["cpu_suspend_reason"], "Exclusive app running")
+        self.assertEqual(st["gpu_suspend_reason"], "Exclusive app running")
+        self.assertEqual(st["net_suspend_reason"], "Time of day")
+        summary = boinc_rpc.summarize_suspend_reasons(st)
+        self.assertEqual(summary, "Paused: Exclusive app running │ Net paused: Time of day")
+
+        # Redundant 'never' + USER_REQ (4) and snoozed states should not clutter the banner
+        manual_st = {
+            "cpu_mode": "never",
+            "gpu_mode": "never",
+            "network_mode": "auto",
+            "cpu_snoozed": False,
+            "gpu_snoozed": True,
+            "cpu_suspend_code": 4,
+            "gpu_suspend_code": 4,
+            "net_suspend_code": 0,
+            "cpu_suspend_reason": "User request",
+            "gpu_suspend_reason": "User request",
+            "net_suspend_reason": "",
+        }
+        self.assertEqual(boinc_rpc.summarize_suspend_reasons(manual_st), "")
+
+    def test_get_projects_parses_gui_urls_and_ifteam(self):
+        xml_reply = """<boinc_gui_rpc_reply>
+<projects>
+  <project>
+    <project_name>PrimeGrid</project_name>
+    <master_url>https://www.primegrid.com/</master_url>
+    <user_total_credit>1000</user_total_credit>
+    <gui_urls>
+      <gui_url>
+        <name>Your account</name>
+        <description>View account</description>
+        <url>https://www.primegrid.com/home.php</url>
+      </gui_url>
+      <gui_url>
+        <name>Unsafe</name>
+        <url>file:///etc/passwd</url>
+      </gui_url>
+      <ifteam>
+        <gui_url>
+          <name>Team</name>
+          <description>View team</description>
+          <url>https://www.primegrid.com/team_display.php?teamid=42</url>
+        </gui_url>
+      </ifteam>
+    </gui_urls>
+  </project>
+</projects>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", return_value=xml_reply):
+            projs = boinc_rpc.get_projects(host="h1")
+        self.assertEqual(len(projs), 1)
+        links = projs[0]["gui_urls"]
+        self.assertEqual(len(links), 2)
+        self.assertEqual(links[0]["name"], "Your account")
+        self.assertEqual(links[0]["url"], "https://www.primegrid.com/home.php")
+        self.assertEqual(links[1]["name"], "Team")
+        self.assertIn("teamid=42", links[1]["url"])
+
+    def test_summarize_fleet_cpu_gpu_power_and_efficiency(self):
+        rows = [
+            {
+                "idx": 0, "name": "GPU-Rig", "host": "10.0.0.2", "online": True,
+                "running": 6, "running_cpu": 4, "running_gpu": 2, "queued": 10,
+                "errors": 0, "deadline_alerts": 1, "rac": 300000.0,
+                "max_temp": 86.0, "gpu_watts": 250.0,
+            },
+            {
+                "idx": 1, "name": "CPU-Node", "host": "10.0.0.3", "online": True,
+                "running": 8, "running_cpu": 8, "running_gpu": 0, "queued": 4,
+                "errors": 1, "deadline_alerts": 0, "rac": 50000.0,
+                "max_temp": 68.0, "gpu_watts": None,
+            },
+            {
+                "idx": 2, "name": "Offline", "host": "10.0.0.4", "online": False,
+                "running": 0, "running_cpu": 0, "running_gpu": 0, "queued": 0,
+                "errors": 0, "deadline_alerts": 0, "rac": 0.0,
+                "max_temp": None, "gpu_watts": None,
+            },
+        ]
+        agg = fleet_poller.summarize_fleet(rows)
+        self.assertEqual(agg["total_hosts"], 3)
+        self.assertEqual(agg["online_count"], 2)
+        self.assertEqual(agg["running"], 14)
+        self.assertEqual(agg["running_cpu"], 12)
+        self.assertEqual(agg["running_gpu"], 2)
+        self.assertEqual(agg["queued"], 14)
+        self.assertEqual(agg["errors"], 1)
+        self.assertEqual(agg["deadline_alerts"], 1)
+        self.assertEqual(agg["hot_hosts"], 1)
+        self.assertAlmostEqual(agg["total_rac"], 350000.0)
+        self.assertAlmostEqual(agg["total_gpu_watts"], 250.0)
+        # RAC/W uses only GPU-metered hosts (300000 / 250 = 1200)
+        self.assertAlmostEqual(agg["rac_per_watt"], 1200.0)
+
 
 if __name__ == "__main__":
     unittest.main()

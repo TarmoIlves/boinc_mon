@@ -2,7 +2,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
-from core.boinc_rpc import fmt_credit
+from core.boinc_rpc import fmt_credit, fmt_credit_compact
+from core.fleet_poller import summarize_fleet
 from gui.gtk_theme import clear_box
 
 class FleetPanel(Gtk.ScrolledWindow):
@@ -85,7 +86,7 @@ class FleetPanel(Gtk.ScrolledWindow):
             self._bulk_controls.clear()
             clear_box(self.container)
 
-            self._lbl_summary = Gtk.Label(xalign=0)
+            self._lbl_summary = Gtk.Label(xalign=0, wrap=True)
             self._lbl_summary.add_css_class("accent")
             self.container.append(self._lbl_summary)
 
@@ -174,26 +175,28 @@ class FleetPanel(Gtk.ScrolledWindow):
             self._grid = grid
             self.container.append(grid)
 
-        online_cnt = sum(1 for r in fleet_rows if r["online"])
-        tot_run = sum(r["running"] for r in fleet_rows)
-        tot_que = sum(r["queued"] for r in fleet_rows)
-        tot_err = sum(r.get("errors", 0) for r in fleet_rows if r["online"])
-        tot_due = sum(r.get("deadline_alerts", 0) for r in fleet_rows if r["online"])
-        tot_hot = sum(1 for r in fleet_rows if r["online"] and r.get("max_temp") is not None and r["max_temp"] >= 85)
-        tot_rac = sum(r["rac"] for r in fleet_rows)
-        watts_list = [r["gpu_watts"] for r in fleet_rows if r["gpu_watts"] is not None]
-        pwr_summary = f"  │  GPU Power: {sum(watts_list):.1f}W" if watts_list else ""
+        agg = summarize_fleet(fleet_rows)
+        run_split = (
+            f" ({agg['running_cpu']} CPU + {agg['running_gpu']} GPU)"
+            if agg["running_gpu"] > 0
+            else ""
+        )
+        pwr_summary = ""
+        if agg["total_gpu_watts"] is not None:
+            eff = f" ({fmt_credit_compact(agg['rac_per_watt'])} RAC/W)" if agg["rac_per_watt"] is not None else ""
+            pwr_summary = f"  │  GPU Power: {agg['total_gpu_watts']:.1f}W{eff}"
         alert_bits = []
-        if tot_err:
-            alert_bits.append(f"{tot_err} Err")
-        if tot_due:
-            alert_bits.append(f"{tot_due} Due")
-        if tot_hot:
-            alert_bits.append(f"{tot_hot} Hot")
+        if agg["errors"]:
+            alert_bits.append(f"{agg['errors']} Err")
+        if agg["deadline_alerts"]:
+            alert_bits.append(f"{agg['deadline_alerts']} Due")
+        if agg["hot_hosts"]:
+            alert_bits.append(f"{agg['hot_hosts']} Hot")
         alert_summary = f"  │  ! {', '.join(alert_bits)}" if alert_bits else ""
         self._lbl_summary.set_text(
-            f"FLEET TOTALS ({online_cnt}/{len(fleet_rows)} Online):  "
-            f"● {tot_run} Running  │  ◷ {tot_que} Queued  │  Combined RAC: {fmt_credit(tot_rac)}{pwr_summary}{alert_summary}"
+            f"FLEET TOTALS ({agg['online_count']}/{agg['total_hosts']} Online):  "
+            f"● {agg['running']} Running{run_split}  │  ◷ {agg['queued']} Queued  │  "
+            f"Combined RAC: {fmt_credit(agg['total_rac'])}{pwr_summary}{alert_summary}"
         )
 
         for r in fleet_rows:
@@ -222,6 +225,12 @@ class FleetPanel(Gtk.ScrolledWindow):
                     w["stat"].add_css_class("status-ok")
                     w["stat"].set_tooltip_text(None)
                 w["tasks"].set_text(f"{r['running']} / {r['queued']}")
+                r_cpu = r.get("running_cpu", r["running"])
+                r_gpu = r.get("running_gpu", 0)
+                if r_gpu > 0:
+                    w["tasks"].set_tooltip_text(f"{r_cpu} CPU + {r_gpu} GPU running, {r['queued']} queued")
+                else:
+                    w["tasks"].set_tooltip_text(f"{r['running']} CPU running, {r['queued']} queued")
                 def _fmt_m(m):
                     ml = (m or "auto").lower()
                     if ml == "always":
