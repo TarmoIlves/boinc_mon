@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup MSYS2 UCRT64 with GTK 4 & PyGObject
         uses: msys2/setup-msys2@v2
@@ -86,7 +86,7 @@ jobs:
           Get-Item "dist\boinc_mon-setup-x64.exe"
 
       - name: Upload Windows test artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: boinc_mon-windows-x64
           path: |

@@ -1,3 +1,4 @@
+import sys
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -89,7 +90,8 @@ class SettingsDialog(Gtk.Window):
         self.chk_win_size.set_active(bool(cfg.get("remember_window_size", False)))
         right_box.append(self.chk_win_size)
 
-        self.chk_tray = Gtk.CheckButton(label="Show system tray icon (StatusNotifierItem)")
+        tray_lbl = "Show system tray icon" if sys.platform == "win32" else "Show system tray icon (StatusNotifierItem)"
+        self.chk_tray = Gtk.CheckButton(label=tray_lbl)
         self.chk_tray.set_active(bool(cfg.get("tray_enabled", True)))
         right_box.append(self.chk_tray)
 

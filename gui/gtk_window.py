@@ -351,6 +351,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.set_visible(False)
         else:
             self.set_visible(True)
+            if hasattr(self, "unminimize"):
+                self.unminimize()
             self.present()
         return False
 

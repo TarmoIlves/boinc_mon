@@ -133,7 +133,7 @@ def _run_smoke_test(out_file=None):
         from core import sys_info
         from gui.gtk_props import StatisticsDialog
         from gui.gtk_theme import build_css, load_css_provider
-        from gui.gtk_tray import ICON_SVG_PATH, ICONS_DIR
+        from gui.gtk_tray import ICON_ICO_PATH, ICON_SVG_PATH, ICONS_DIR, send_desktop_notification
         from gui.gtk_window import BoincMonitorWindow
         import cairo
         import gi._gi_cairo  # noqa: F401
@@ -145,6 +145,7 @@ def _run_smoke_test(out_file=None):
         lines.append(f"GSK_RENDERER={os.environ.get('GSK_RENDERER', '')}")
         lines.append(f"ICONS_DIR={ICONS_DIR} exists={os.path.isdir(ICONS_DIR)}")
         lines.append(f"ICON_SVG={ICON_SVG_PATH} exists={os.path.isfile(ICON_SVG_PATH)}")
+        lines.append(f"ICON_ICO={ICON_ICO_PATH} exists={os.path.isfile(ICON_ICO_PATH)}")
         p = Gtk.CssProvider()
         load_css_provider(p, build_css())
         snap = sys_info.get_system_snapshot()
@@ -200,6 +201,21 @@ def _run_smoke_test(out_file=None):
                         dlg.drawing_area.set_draw_func(_traced_draw)
                         dlg._on_loaded(sample_stats, None)
                         dlg.present()
+
+                        if sys.platform == "win32":
+                            import ctypes
+                            api = win.tray._win_backend._init_win32_api()
+                            nid_sz = ctypes.sizeof(api["NOTIFYICONDATAW"])
+                            if nid_sz != 976:
+                                errors.append(f"Unexpected 64-bit NOTIFYICONDATAW size: {nid_sz} != 976")
+                            active_before = win.tray.is_active
+                            if active_before:
+                                win.tray.update_state("SmokeTest: 2 Running", cpu_snoozed=True)
+                                send_desktop_notification(self, "SmokeTest", "Tray toast verified")
+                            win.tray.stop()
+                            if win.tray.is_active:
+                                errors.append("Win32 tray still active after stop()")
+                            lines.append(f"WIN32_TRAY_OK nid_size={nid_sz} active_before={active_before} stopped_clean=True")
                     except Exception:
                         errors.append(traceback.format_exc())
 

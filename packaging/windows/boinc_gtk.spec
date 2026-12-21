@@ -14,6 +14,7 @@ BIN_DIR = os.path.join(MINGW_PREFIX, "bin")
 
 datas = [
     (os.path.join(ROOT_DIR, "gui", "icons"), os.path.join("gui", "icons")),
+    (os.path.join(SPECPATH, "boinc-mon.ico"), os.path.join("gui", "icons")),
 ]
 binaries = []
 
