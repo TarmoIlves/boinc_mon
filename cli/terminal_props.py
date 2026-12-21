@@ -3,7 +3,7 @@ from cli.terminal_box import make_progress_bar, truncate
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
 from core import boinc_actions, boinc_rpc, config_manager, update_check
 from core.help_text import HELP_SECTIONS
-from core.version import APP_VERSION, RELEASES_URL
+from core.version import APP_VERSION, RELEASES_URL, get_about_info
 
 _VBLOCKS = (" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█")
 
@@ -439,17 +439,24 @@ def show_help_screen():
 
 
 def show_update_screen(cfg, cached_info=None):
-    """Interactive TUI update & version view. Returns (latest_info_dict, status_notice)."""
+    """Interactive TUI About, Version & Updates view. Returns (latest_info_dict, status_notice)."""
     info = dict(cached_info) if isinstance(cached_info, dict) else None
+    about = get_about_info()
     notice = ""
 
     while True:
         print("\033[2J\033[H", end="")
-        print(f"{BOLD}{CYAN}⬆ BOINC MONITOR — VERSION & UPDATES{RESET}\n")
-        print(f"  {GRAY}{'Installed version:':<24}{RESET} {BOLD}{WHITE}v{APP_VERSION}{RESET}")
+        print(f"{BOLD}{CYAN}⚡ BOINC MONITOR — ABOUT & UPDATES{RESET}\n")
+        print(f"  {GRAY}{'Application:':<24}{RESET} {BOLD}{WHITE}{about['app_name']} ({about['slug']}) v{about['version']}{RESET}")
+        print(f"  {GRAY}{'Description:':<24}{RESET} {WHITE}{truncate(about['description'], 52)}{RESET}")
+        print(f"  {GRAY}{'Author / License:':<24}{RESET} {WHITE}{about['author']}  ({about['license']}){RESET}")
+        print(f"  {GRAY}{'Repository:':<24}{RESET} {CYAN}{about['repo_url']}{RESET}")
+        print(f"  {GRAY}{'Issues:':<24}{RESET} {CYAN}{about['issues_url']}{RESET}")
+        print(f"  {GRAY}{'Runtime:':<24}{RESET} {GRAY}{about['runtime_summary']}{RESET}")
+        print(f"\n{GRAY}{'─' * 72}{RESET}\n")
         auto_on = bool(cfg.get("check_updates", True))
         auto_str = f"{GREEN}ON (every 24h){RESET}" if auto_on else f"{YELLOW}OFF{RESET}"
-        print(f"  {GRAY}{'Startup check:':<24}{RESET} {auto_str}")
+        print(f"  {GRAY}{'Startup update check:':<24}{RESET} {auto_str}")
 
         if info is None:
             print(f"  {GRAY}{'Update status:':<24}{RESET} {GRAY}Not checked yet in this session{RESET}")

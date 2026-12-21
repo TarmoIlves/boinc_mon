@@ -7,7 +7,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
-from core.version import APP_VERSION
+from core.version import APP_VERSION, get_about_info
 from gui.gtk_theme import clear_box, get_project_hex
 
 
@@ -356,6 +356,79 @@ class UpdateDialog(Gtk.Window):
                 btn_open.add_css_class("suggested-action")
             btn_open.connect("clicked", lambda *_: (on_open_url(url), self.close()))
             bar.append(btn_open)
+        btn_close = Gtk.Button(label="Close")
+        btn_close.connect("clicked", lambda *_: self.close())
+        bar.append(btn_close)
+        root.append(bar)
+
+
+class AboutDialog(Gtk.Window):
+    def __init__(self, parent, on_open_url, on_check_updates=None):
+        super().__init__(title="About BOINC Monitor", transient_for=parent, modal=True, default_width=520)
+        self.set_titlebar(Gtk.HeaderBar())
+        self.set_resizable(False)
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (self.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+        )
+        self.add_controller(key_ctrl)
+
+        gtk_ver = f"GTK {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}"
+        info = get_about_info(extra_runtime=gtk_ver)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{m}")(18)
+        self.set_child(root)
+
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        icon = Gtk.Image.new_from_icon_name("boinc-mon")
+        icon.set_pixel_size(56)
+        icon.set_valign(Gtk.Align.START)
+        hero.append(icon)
+
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
+        top_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl_name = Gtk.Label(xalign=0)
+        lbl_name.set_markup(f'<span size="large" weight="bold">{info["app_name"]}</span>')
+        lbl_name.add_css_class("accent")
+        lbl_ver = Gtk.Label(label=f"v{info['version']}", xalign=0)
+        lbl_ver.add_css_class("muted")
+        top_line.append(lbl_name)
+        top_line.append(lbl_ver)
+        title_box.append(top_line)
+
+        lbl_desc = Gtk.Label(label=info["description"], xalign=0, wrap=True)
+        title_box.append(lbl_desc)
+        hero.append(title_box)
+        root.append(hero)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        card.add_css_class("card-box")
+        rows = [
+            ("Author", info["author"]),
+            ("License", info["license"]),
+            ("Repository", info["repo_url"]),
+            ("Runtime", info["runtime_summary"]),
+        ]
+        card.append(_make_prop_grid(rows))
+        root.append(card)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_repo = Gtk.Button(label="GitHub")
+        btn_repo.connect("clicked", lambda *_: on_open_url(info["repo_url"]))
+        btn_issues = Gtk.Button(label="Report Issue")
+        btn_issues.connect("clicked", lambda *_: on_open_url(info["issues_url"]))
+        bar.append(btn_repo)
+        bar.append(btn_issues)
+        if on_check_updates is not None:
+            btn_upd = Gtk.Button(label="⬆ Check for Updates")
+            btn_upd.add_css_class("suggested-action")
+            btn_upd.connect("clicked", lambda *_: (self.close(), on_check_updates()))
+            bar.append(btn_upd)
+        bar.append(Gtk.Box(hexpand=True))
         btn_close = Gtk.Button(label="Close")
         btn_close.connect("clicked", lambda *_: self.close())
         bar.append(btn_close)

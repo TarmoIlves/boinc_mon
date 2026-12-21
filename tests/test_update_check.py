@@ -6,10 +6,11 @@ import unittest
 import urllib.error
 from unittest import mock
 
+from cli.terminal_props import show_update_screen
 from cli.terminal_theme import visible_width
 from cli.terminal_views import build_dashboard
 from core import config_manager, update_check
-from core.version import APP_VERSION, RELEASES_URL
+from core.version import APP_VERSION, RELEASES_URL, get_about_info
 
 
 class _FakeResponse:
@@ -221,6 +222,30 @@ class UpdateCheckTests(unittest.TestCase):
                 update_info={"update_available": False},
             )
         self.assertNotIn("Update v1.4.2 available", out_hidden)
+
+    def test_about_info_matches_pyproject_and_tui_renders_about(self):
+        pyproject = (pathlib.Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+        about = get_about_info(extra_runtime="GTK 4.14.0")
+        self.assertEqual(about["version"], APP_VERSION)
+        self.assertIn(about["author"], pyproject)
+        self.assertIn(about["repo_url"], pyproject)
+        self.assertIn(about["issues_url"], pyproject)
+        self.assertIn("MIT", about["license"])
+        self.assertIn("GTK 4.14.0", about["runtime_summary"])
+        self.assertIn(f"Python {about['python_version']}", about["runtime_summary"])
+
+        buf = io.StringIO()
+        cfg = json.loads(json.dumps(config_manager.DEFAULT_CONFIG))
+        with mock.patch("builtins.input", return_value=""), mock.patch("sys.stdout", buf):
+            info, notice = show_update_screen(cfg, cached_info=None)
+        rendered = buf.getvalue()
+        self.assertIsNone(info)
+        self.assertEqual(notice, "")
+        self.assertIn("ABOUT & UPDATES", rendered)
+        self.assertIn(f"v{APP_VERSION}", rendered)
+        self.assertIn(about["author"], rendered)
+        self.assertIn(about["repo_url"], rendered)
+        self.assertIn(about["issues_url"], rendered)
 
 
 if __name__ == "__main__":

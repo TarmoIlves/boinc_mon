@@ -94,7 +94,7 @@ cd boinc_mon
 | `a` / `d` / `U` / `P` (or Click project) | Attach / Detach (`d`) / Update all / Project properties (*Update*, *Suspend/Resume*, *NNT*, *Reset*) |
 | `D` / `G` / `N` | Disk Usage Breakdown (`D`) / Credit Statistics & Graphs (`G`) / Project Notices (`N`) |
 | `p` / `R` / `y` / `i` / `b` / `W` | Computing Prefs (`p`) / `cc_config.xml` (`R`) / Proxy (`y`) / Host Info (`i`) / Benchmarks (`b`) / Shut down BOINC (`W`) |
-| `s` / `t` / `V` / `q` | Enter SSH password or passphrase / Cycle theme / Check for updates (`V`) / Quit |
+| `s` / `t` / `V` / `q` | Enter SSH password or passphrase / Cycle theme / About & Check for updates (`V`) / Quit |
 
 ## Configuration & Permissions
 

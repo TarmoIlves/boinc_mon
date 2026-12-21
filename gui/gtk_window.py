@@ -14,6 +14,7 @@ from gui.gtk_props import (
     AbortTaskConfirmDialog,
     AbortTasksBatchConfirmDialog,
     AbortTransferConfirmDialog,
+    AboutDialog,
     DiskUsageDialog,
     HelpDialog,
     HostPropertiesDialog,
@@ -175,6 +176,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         add_menu_btn("⚙ App Preferences", self._open_settings)
         add_menu_btn("⬆ Check for Updates", lambda *_: self._check_updates_async(force=True))
         add_menu_btn("? Help & Shortcuts (? / F1)", self._open_help)
+        add_menu_btn("⚡ About BOINC Monitor", self._open_about)
 
         btn_menu = Gtk.MenuButton(label="☰", popover=self._menu_popover)
         btn_menu.set_tooltip_text("Actions, Tools, Settings & Help")
@@ -571,6 +573,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _open_help(self, *_):
         HelpDialog(self).present()
+
+    def _open_about(self, *_):
+        AboutDialog(
+            self,
+            on_open_url=self._open_url,
+            on_check_updates=lambda: self._check_updates_async(force=True),
+        ).present()
 
     def _open_url(self, url):
         if not url:
