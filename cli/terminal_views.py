@@ -15,6 +15,7 @@ from core.boinc_rpc import (
     task_deadline_alert,
 )
 from core.fleet_poller import summarize_fleet
+from core.ssh_telemetry import format_cores_threads
 from cli.terminal_box import (
     compute_scroll_window,
     get_target_box_width,
@@ -53,7 +54,7 @@ def _pad_ansi(colored_str, target_width):
     pad = max(0, target_width - visible_width(colored_str))
     return colored_str + (" " * pad)
 
-def format_hardware_lines(hw, active_host):
+def format_hardware_lines(hw, active_host, target_w=None):
     err = hw.get("ssh_error") if isinstance(hw, dict) else "SSH telemetry disabled"
     if hw is None or err:
         reason = "Authentication required (press 's' to enter SSH password/passphrase)" if err == "auth_required" else err
@@ -63,11 +64,22 @@ def format_hardware_lines(hw, active_host):
             f"{GRAY}│{RESET}   {YELLOW}{reason}{RESET}"
         ]
 
-    COL_TAG = 10
-    COL_1 = 30
-    COL_2 = 46
-    COL_3 = 18
+    max_w = target_w if target_w is not None else get_target_box_width()
+    COL_TAG = 7
+    COL_1 = 23
+    COL_2 = 38
+    COL_3 = 13
+    COL_4 = 17
+    COL_5 = 13
+    COL_6 = 12
     SEP = f" {GRAY}│{RESET} "
+    base_w = COL_TAG + COL_1 + 3 + COL_2 + 3 + COL_3 + 3 + COL_4
+
+    gpus = hw.get("gpus", [])
+    has_col5 = hw.get("cpu_freq_ghz") is not None or any(g.get("fan_pct") is not None for g in gpus)
+    has_col6 = bool(hw.get("uptime_str")) or any(g.get("clock_mhz") is not None for g in gpus)
+    show_col5 = has_col5 and (base_w + 3 + COL_5) <= max_w
+    show_col6 = has_col6 and (base_w + (3 + COL_5 if show_col5 else 0) + 3 + COL_6) <= max_w
 
     sys_tag = _pad_ansi(f"{BOLD}{BLUE}{ICON_SYS} SYS{RESET}", COL_TAG)
     cpu_pct = hw["cpu_pct"]
@@ -94,10 +106,24 @@ def format_hardware_lines(hw, active_host):
     else:
         col3 = _pad_ansi(f"{WHITE}TEMP:{RESET} {GRAY}N/A{RESET}", COL_3)
 
-    col4 = f"{WHITE}LOAD:{RESET} {GRAY}{hw['load_str']}{RESET}"
-    lines = [f"{sys_tag}{col1}{SEP}{col2}{SEP}{col3}{SEP}{col4}"]
+    ct_str = format_cores_threads(hw.get("cpu_cores"), hw.get("cpu_threads"), compact=True)
+    if ct_str:
+        col4 = _pad_ansi(f"{WHITE}CORES:{RESET} {CYAN}{ct_str}{RESET}", COL_4)
+    else:
+        col4 = _pad_ansi(f"{WHITE}LOAD:{RESET} {GRAY}{truncate(hw['load_str'], COL_4 - 6)}{RESET}", COL_4)
 
-    for g in hw.get("gpus", []):
+    sys_line = f"{sys_tag}{col1}{SEP}{col2}{SEP}{col3}{SEP}{col4}"
+    if show_col5:
+        c_freq = hw.get("cpu_freq_ghz")
+        c5 = f"{WHITE}FREQ:{RESET} {CYAN}{c_freq:.2f}GHz{RESET}" if c_freq is not None else f"{WHITE}FREQ:{RESET} {GRAY}N/A{RESET}"
+        sys_line += f"{SEP}{_pad_ansi(c5, COL_5)}"
+    if show_col6:
+        up_str = hw.get("uptime_str")
+        c6 = f"{WHITE}UP:{RESET}  {GRAY}{up_str}{RESET}" if up_str else f"{WHITE}UP:{RESET}  {GRAY}N/A{RESET}"
+        sys_line += f"{SEP}{c6}"
+    lines = [sys_line]
+
+    for g in gpus:
         tag_col = GREEN if g["vendor"] == "NVIDIA" else MAGENTA
         gpu_tag = _pad_ansi(f"{BOLD}{tag_col}{ICON_GPU} GPU{RESET}", COL_TAG)
 
@@ -125,11 +151,20 @@ def format_hardware_lines(hw, active_host):
 
         if g["power_w"] is not None:
             cap_txt = f"{GRAY}/{g['power_cap_w']:.0f}W{RESET}" if g["power_cap_w"] else ""
-            g_col4 = f"{WHITE}PWR:{RESET}  {BOLD}{CYAN}{g['power_w']:5.1f}W{RESET}{cap_txt}"
+            g_col4 = _pad_ansi(f"{WHITE}PWR:{RESET} {BOLD}{CYAN}{g['power_w']:5.1f}W{RESET}{cap_txt}", COL_4)
         else:
-            g_col4 = f"{WHITE}PWR:{RESET}  {GRAY}N/A{RESET}"
+            g_col4 = _pad_ansi(f"{WHITE}PWR:{RESET} {GRAY}N/A{RESET}", COL_4)
 
-        lines.append(f"{gpu_tag}{g_col1}{SEP}{g_col2}{SEP}{g_col3}{SEP}{g_col4}")
+        gpu_line = f"{gpu_tag}{g_col1}{SEP}{g_col2}{SEP}{g_col3}{SEP}{g_col4}"
+        if show_col5:
+            fan = g.get("fan_pct")
+            g5 = f"{WHITE}FAN:{RESET}  {CYAN}{fan:3.0f}%{RESET}" if fan is not None else f"{WHITE}FAN:{RESET}  {GRAY}N/A{RESET}"
+            gpu_line += f"{SEP}{_pad_ansi(g5, COL_5)}"
+        if show_col6:
+            clk = g.get("clock_mhz")
+            g6 = f"{WHITE}CLK:{RESET} {GRAY}{clk:.0f}MHz{RESET}" if clk is not None else f"{WHITE}CLK:{RESET} {GRAY}N/A{RESET}"
+            gpu_line += f"{SEP}{g6}"
+        lines.append(gpu_line)
 
     return lines
 def _format_mode_badge(label, mode, delay_sec=0.0):
@@ -551,7 +586,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     rows.append(f"{sel}{h_col} {st_col} {rq_col} {m_col} {rac_col} {hw_col} {t_col} {p_col}")
 
     rows.append(None)
-    rows.extend(format_hardware_lines(hw, active_host))
+    rows.extend(format_hardware_lines(hw, active_host, target_w=target_w))
 
     if messages:
         rows.append(None)

@@ -738,6 +738,66 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertIn("88.0°C", ft1[1])
         self.assertIsNone(tr.check_fleet_max_temp("h2", "Rig2", 88.0, limit=85, now=120.0))
 
+    def test_rich_sys_and_gpu_telemetry_and_responsive_tui(self):
+        from core import ssh_telemetry, sys_info
+
+        # format_uptime & format_cores_threads edge cases
+        self.assertEqual(ssh_telemetry.format_uptime(14 * 86400 + 6 * 3600 + 120), "14d 6h")
+        self.assertEqual(ssh_telemetry.format_uptime(5 * 3600 + 22 * 60), "5h 22m")
+        self.assertEqual(ssh_telemetry.format_uptime(42 * 60), "42m")
+        self.assertIsNone(ssh_telemetry.format_uptime(None))
+        self.assertIsNone(ssh_telemetry.format_uptime(-5))
+        self.assertEqual(ssh_telemetry.format_cores_threads(16, 32), "16C / 32T")
+        self.assertEqual(ssh_telemetry.format_cores_threads(16, 32, compact=True), "16C/32T")
+        self.assertEqual(ssh_telemetry.format_cores_threads(None, 8), "8T")
+
+        # Remote probe script must compile cleanly
+        compile(ssh_telemetry._REMOTE_PROBE, "<remote_probe>", "exec")
+
+        # Mocked nvidia-smi with fan, clock, and model name
+        fake_nv = "88, 2048, 12288, 67, 185.5, 250.0, 62, 2490, NVIDIA GeForce RTX 4070\n"
+        with patch("shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
+            "subprocess.run", return_value=type("R", (), {"stdout": fake_nv})()
+        ):
+            gpus = sys_info.get_nvidia_gpus()
+        self.assertEqual(len(gpus), 1)
+        self.assertEqual(gpus[0]["name"], "NVIDIA GeForce RTX 4070")
+        self.assertAlmostEqual(gpus[0]["fan_pct"], 62.0)
+        self.assertAlmostEqual(gpus[0]["clock_mhz"], 2490.0)
+
+        hw = {
+            "cpu_pct": 75.0,
+            "load_str": "4.10, 3.90, 3.70",
+            "cpu_freq_ghz": 4.35,
+            "cpu_cores": 16,
+            "cpu_threads": 32,
+            "uptime_str": "14d 6h",
+            "mem_pct": 50.0,
+            "mem_used_gb": 16.0,
+            "mem_total_gb": 32.0,
+            "cpu_temp": 66.0,
+            "gpus": gpus,
+            "ssh_error": None,
+        }
+        wide_lines = terminal_views.format_hardware_lines(hw, {"name": "Localhost"}, target_w=145)
+        self.assertIn("16C/32T", wide_lines[0])
+        self.assertIn("4.35GHz", wide_lines[0])
+        self.assertIn("14d 6h", wide_lines[0])
+        self.assertIn("62%", wide_lines[1])
+        self.assertIn("2490MHz", wide_lines[1])
+        # Verify every │ separator aligns vertically across SYS and GPU rows
+        import re
+        ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+        sys_pipes = [i for i, ch in enumerate(ansi_re.sub("", wide_lines[0])) if ch == "│"]
+        gpu_pipes = [i for i, ch in enumerate(ansi_re.sub("", wide_lines[1])) if ch == "│"]
+        self.assertEqual(sys_pipes, gpu_pipes)
+        self.assertEqual(len(sys_pipes), 5)
+
+        narrow_lines = terminal_views.format_hardware_lines(hw, {"name": "Localhost"}, target_w=115)
+        self.assertIn("16C/32T", narrow_lines[0])
+        self.assertNotIn("4.35GHz", narrow_lines[0])
+        self.assertNotIn("2490MHz", narrow_lines[1])
+
 
 if __name__ == "__main__":
     unittest.main()

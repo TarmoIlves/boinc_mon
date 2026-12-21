@@ -2,7 +2,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk, Pango
 from core.boinc_rpc import (
     LOG_FILTER_LABELS,
     LOG_FILTER_MODES,
@@ -13,6 +13,7 @@ from core.boinc_rpc import (
     resolve_message_severity,
     severity_badge,
 )
+from core.ssh_telemetry import format_cores_threads
 from gui.gtk_theme import clear_box, get_project_hex
 
 class TelemetryPanel(Gtk.Box):
@@ -64,8 +65,11 @@ class TelemetryPanel(Gtk.Box):
             p_mem = Gtk.ProgressBar(show_text=True)
             p_mem.set_size_request(240, -1)
             lbl_temp = Gtk.Label()
-            lbl_load = Gtk.Label(xalign=0, hexpand=True)
-            for w in (p_cpu, p_mem, lbl_temp, lbl_load):
+            lbl_freq = Gtk.Label()
+            lbl_cores = Gtk.Label(xalign=0)
+            lbl_up = Gtk.Label(xalign=1, hexpand=True)
+            lbl_up.add_css_class("muted")
+            for w in (p_cpu, p_mem, lbl_temp, lbl_freq, lbl_cores, lbl_up):
                 sys_row.append(w)
             self.container.append(sys_row)
 
@@ -77,11 +81,15 @@ class TelemetryPanel(Gtk.Box):
                 p_gv = Gtk.ProgressBar(show_text=True)
                 p_gv.set_size_request(240, -1)
                 lbl_gt = Gtk.Label()
-                lbl_pwr = Gtk.Label(xalign=0, hexpand=True)
-                for w in (p_gb, p_gv, lbl_gt, lbl_pwr):
+                lbl_pwr = Gtk.Label()
+                lbl_fan = Gtk.Label()
+                lbl_clk = Gtk.Label()
+                lbl_gname = Gtk.Label(xalign=1, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+                lbl_gname.add_css_class("muted")
+                for w in (p_gb, p_gv, lbl_gt, lbl_pwr, lbl_fan, lbl_clk, lbl_gname):
                     g_row.append(w)
                 self.container.append(g_row)
-                gpu_rows.append((p_gb, p_gv, lbl_gt, lbl_pwr))
+                gpu_rows.append((p_gb, p_gv, lbl_gt, lbl_pwr, lbl_fan, lbl_clk, lbl_gname))
 
             self._widgets = {
                 "mode": "local",
@@ -89,9 +97,23 @@ class TelemetryPanel(Gtk.Box):
                 "cpu": p_cpu,
                 "mem": p_mem,
                 "temp": lbl_temp,
-                "load": lbl_load,
+                "freq": lbl_freq,
+                "cores": lbl_cores,
+                "up": lbl_up,
                 "gpus": gpu_rows,
             }
+
+        def _set_temp_style(lbl, temp_val, warn_c, crit_c):
+            for cls in ("status-ok", "status-warn", "status-err", "muted"):
+                lbl.remove_css_class(cls)
+            if temp_val is None:
+                lbl.add_css_class("muted")
+            elif temp_val >= crit_c:
+                lbl.add_css_class("status-err")
+            elif temp_val >= warn_c:
+                lbl.add_css_class("status-warn")
+            else:
+                lbl.add_css_class("status-ok")
 
         cpu_pct = hw["cpu_pct"] or 0.0
         self._widgets["cpu"].set_fraction(cpu_pct / 100.0)
@@ -101,24 +123,58 @@ class TelemetryPanel(Gtk.Box):
         self._widgets["mem"].set_fraction(mem_pct / 100.0)
         self._widgets["mem"].set_text(f"RAM {mem_pct:.1f}% ({hw['mem_used_gb']:.1f}/{hw['mem_total_gb']:.1f}GB)")
 
-        self._widgets["temp"].set_text(f"CPU Temp: {hw['cpu_temp']:.1f}°C" if hw["cpu_temp"] is not None else "CPU Temp: N/A")
-        self._widgets["load"].set_text(f"Load: {hw['load_str']}")
+        c_temp = hw.get("cpu_temp")
+        self._widgets["temp"].set_text(f"CPU Temp: {c_temp:.1f}°C" if c_temp is not None else "CPU Temp: N/A")
+        _set_temp_style(self._widgets["temp"], c_temp, 70.0, 85.0)
 
-        for g, (p_gb, p_gv, lbl_gt, lbl_pwr) in zip(hw.get("gpus", []), self._widgets["gpus"]):
+        c_freq = hw.get("cpu_freq_ghz")
+        self._widgets["freq"].set_text(f"Freq: {c_freq:.2f} GHz" if c_freq is not None else "")
+        self._widgets["freq"].set_visible(c_freq is not None)
+
+        ct_str = format_cores_threads(hw.get("cpu_cores"), hw.get("cpu_threads"))
+        self._widgets["cores"].set_text(f"Cores: {ct_str}" if ct_str else "")
+        self._widgets["cores"].set_visible(bool(ct_str))
+        load_str = hw.get("load_str")
+        self._widgets["cores"].set_tooltip_text(
+            f"Load Avg (1/5/15m): {load_str}" if load_str and load_str != "N/A" else None
+        )
+
+        up_str = hw.get("uptime_str")
+        self._widgets["up"].set_text(f"Up: {up_str}" if up_str else "")
+        self._widgets["up"].set_visible(bool(up_str))
+
+        for g, (p_gb, p_gv, lbl_gt, lbl_pwr, lbl_fan, lbl_clk, lbl_gname) in zip(hw.get("gpus", []), self._widgets["gpus"]):
             busy = g["busy"] or 0.0
             p_gb.set_fraction(busy / 100.0)
             p_gb.set_text(f"{g['vendor']} GPU {busy:.1f}%")
+            g_model = (g.get("name") or "").strip()
+            p_gb.set_tooltip_text(g_model or f"{g['vendor']} GPU")
 
             v_used, v_tot = g["vram_used_gb"] or 0.0, g["vram_total_gb"] or 0.0
             v_pct = (v_used / v_tot * 100.0) if v_tot > 0 else 0.0
             p_gv.set_fraction(v_pct / 100.0)
             p_gv.set_text(f"VRAM {v_pct:.1f}% ({v_used:.1f}/{v_tot:.1f}GB)")
 
-            lbl_gt.set_text(f"GPU Temp: {g['temp']:.1f}°C" if g["temp"] is not None else "GPU Temp: N/A")
+            g_temp = g.get("temp")
+            lbl_gt.set_text(f"GPU Temp: {g_temp:.1f}°C" if g_temp is not None else "GPU Temp: N/A")
+            _set_temp_style(lbl_gt, g_temp, 75.0, 90.0)
+
             pwr_txt = f"Power: {g['power_w']:.1f}W" if g["power_w"] is not None else "Power: N/A"
             if g.get("power_cap_w"):
                 pwr_txt += f" / {g['power_cap_w']:.0f}W"
             lbl_pwr.set_text(pwr_txt)
+
+            fan = g.get("fan_pct")
+            lbl_fan.set_text(f"Fan: {fan:.0f}%" if fan is not None else "")
+            lbl_fan.set_visible(fan is not None)
+
+            clk = g.get("clock_mhz")
+            lbl_clk.set_text(f"Clk: {clk:.0f} MHz" if clk is not None else "")
+            lbl_clk.set_visible(clk is not None)
+
+            lbl_gname.set_text(g_model)
+            lbl_gname.set_visible(bool(g_model))
+            lbl_gname.set_tooltip_text(g_model if g_model else None)
 
 class EventLogPanel(Gtk.Box):
     def __init__(self):

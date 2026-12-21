@@ -5,7 +5,7 @@ import sys
 
 APP_NAME = "BOINC Monitor"
 APP_SLUG = "boinc_mon"
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 APP_DESCRIPTION = "Zero-dependency GTK 4 desktop and interactive Terminal monitor for local and remote BOINC clients"
 APP_AUTHOR = "Tarmo Ilves"
 APP_LICENSE = "MIT License"

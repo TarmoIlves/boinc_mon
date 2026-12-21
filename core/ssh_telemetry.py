@@ -13,12 +13,13 @@ _ACTIVE_TARGETS = set()
 _LOCAL_NAMES = {"", "localhost", "127.0.0.1", "::1"}
 
 _REMOTE_PROBE = r"""
-import glob, json, os, re, shutil, subprocess, sys
+import glob, json, os, re, shutil, subprocess, sys, time
 r_int = lambda p: int(open(p).read().strip()) if os.path.isfile(p) else None
 def p_flt(v):
     try: return float(v.strip())
     except Exception: return None
 out = {"cpu_idle": None, "cpu_total": None, "cpu_pct": None, "load_str": "N/A",
+       "cpu_freq_ghz": None, "cpu_cores": None, "cpu_threads": os.cpu_count(), "uptime_sec": None,
        "mem_pct": None, "mem_used_gb": 0.0, "mem_total_gb": 0.0, "cpu_temp": None, "gpus": []}
 try:
     l1, l5, l15 = os.getloadavg()
@@ -37,12 +38,44 @@ if sys.platform == "darwin":
         tp = subprocess.check_output(["top", "-l", "1", "-n", "0"], text=True, timeout=2)
         m = re.search(r"CPU usage:\s*([\d.]+)%\s*user,\s*([\d.]+)%\s*sys", tp)
         if m: out["cpu_pct"] = float(m.group(1)) + float(m.group(2))
+        bt = subprocess.check_output(["sysctl", "-n", "kern.boottime"], text=True)
+        mb = re.search(r"sec\s*=\s*(\d+)", bt)
+        if mb: out["uptime_sec"] = max(0.0, time.time() - int(mb.group(1)))
+    except Exception: pass
+    try:
+        hz = int(subprocess.check_output(["sysctl", "-n", "hw.cpufrequency"], text=True).strip())
+        if hz > 0: out["cpu_freq_ghz"] = hz / 1e9
+    except Exception: pass
+    try:
+        pc = int(subprocess.check_output(["sysctl", "-n", "hw.physicalcpu"], text=True).strip())
+        if pc > 0: out["cpu_cores"] = pc
     except Exception: pass
 else:
+    try:
+        pairs = set()
+        for td in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/topology"):
+            try:
+                pairs.add((open(os.path.join(td, "physical_package_id")).read().strip(),
+                           open(os.path.join(td, "core_id")).read().strip()))
+            except Exception: pass
+        if pairs: out["cpu_cores"] = len(pairs)
+    except Exception: pass
     try:
         pts = [int(x) for x in open("/proc/stat").readline().split()[1:]]
         out["cpu_idle"] = pts[3] + (pts[4] if len(pts) > 4 else 0)
         out["cpu_total"] = sum(pts)
+    except Exception: pass
+    try:
+        out["uptime_sec"] = float(open("/proc/uptime").read().split()[0])
+    except Exception: pass
+    try:
+        khz = [v for fp in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq")
+               if (v := r_int(fp)) is not None and v > 0]
+        if khz:
+            out["cpu_freq_ghz"] = (sum(khz) / len(khz)) / 1_000_000.0
+        else:
+            mhz = [float(m.group(1)) for m in re.finditer(r"^cpu MHz\s*:\s*([\d.]+)", open("/proc/cpuinfo").read(), re.M)]
+            if mhz: out["cpu_freq_ghz"] = (sum(mhz) / len(mhz)) / 1000.0
     except Exception: pass
     try:
         mi = {p[0].rstrip(":"): int(p[1]) for line in open("/proc/meminfo") if len(p := line.split()) >= 2}
@@ -68,7 +101,21 @@ else:
         vp = os.path.join(dd, "vendor")
         if not os.path.isfile(vp) or open(vp).read().strip().lower() != "0x1002": continue
         vu, vt = r_int(os.path.join(dd, "mem_info_vram_used")), r_int(os.path.join(dd, "mem_info_vram_total"))
-        tc = pw = pc = None
+        tc = pw = pc = fan = clk = None
+        gname = ""
+        pnp = os.path.join(dd, "product_name")
+        if os.path.isfile(pnp):
+            try: gname = open(pnp).read().strip()
+            except Exception: pass
+        sclk_p = os.path.join(dd, "pp_dpm_sclk")
+        if os.path.isfile(sclk_p):
+            try:
+                for sl in open(sclk_p):
+                    if "*" in sl:
+                        mc = re.search(r"(\d+)\s*Mhz", sl, re.I)
+                        if mc and float(mc.group(1)) > 0: clk = float(mc.group(1))
+                        break
+            except Exception: pass
         for hw in sorted(glob.glob(os.path.join(dd, "hwmon", "hwmon*"))):
             ts = [v / 1000.0 for tf in sorted(glob.glob(os.path.join(hw, "temp*_input")))
                   if (v := r_int(tf)) is not None and 5000 < v < 130000]
@@ -77,31 +124,64 @@ else:
             if rp is not None: pw = rp / 1_000_000.0
             rc = r_int(os.path.join(hw, "power1_cap"))
             if rc is not None and rc > 0: pc = rc / 1_000_000.0
+            pwm = r_int(os.path.join(hw, "pwm1"))
+            if pwm is not None and 0 <= pwm <= 255:
+                fan = (pwm / 255.0) * 100.0
+            else:
+                fi, fm = r_int(os.path.join(hw, "fan1_input")), r_int(os.path.join(hw, "fan1_max"))
+                if fi is not None and fm and fm > 0:
+                    fan = min(100.0, (fi / fm) * 100.0)
+            if clk is None:
+                fhz = r_int(os.path.join(hw, "freq1_input"))
+                if fhz is not None and fhz > 0: clk = fhz / 1_000_000.0
             if tc is not None or pw is not None: break
         out["gpus"].append({
-            "vendor": "AMD", "busy": r_int(os.path.join(dd, "gpu_busy_percent")),
+            "vendor": "AMD", "name": gname, "busy": r_int(os.path.join(dd, "gpu_busy_percent")),
             "vram_used_gb": vu / (1024**3) if vu is not None else None,
             "vram_total_gb": vt / (1024**3) if vt is not None else None,
-            "temp": tc, "power_w": pw, "power_cap_w": pc
+            "temp": tc, "power_w": pw, "power_cap_w": pc, "fan_pct": fan, "clock_mhz": clk
         })
 if shutil.which("nvidia-smi"):
     try:
         nv = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit",
+            ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed,clocks.current.graphics,name",
              "--format=csv,noheader,nounits"], text=True, timeout=1.5)
         for ln in nv.strip().splitlines():
-            p = [x.strip() for x in ln.split(",")]
+            p = [x.strip() for x in ln.split(",", 8)]
             if len(p) >= 6:
                 mu, mt = p_flt(p[1]), p_flt(p[2])
                 out["gpus"].append({
-                    "vendor": "NVIDIA", "busy": p_flt(p[0]),
+                    "vendor": "NVIDIA", "name": p[8] if len(p) > 8 else "",
+                    "busy": p_flt(p[0]),
                     "vram_used_gb": mu / 1024.0 if mu is not None else None,
                     "vram_total_gb": mt / 1024.0 if mt is not None else None,
-                    "temp": p_flt(p[3]), "power_w": p_flt(p[4]), "power_cap_w": p_flt(p[5])
+                    "temp": p_flt(p[3]), "power_w": p_flt(p[4]), "power_cap_w": p_flt(p[5]),
+                    "fan_pct": p_flt(p[6]) if len(p) > 6 else None,
+                    "clock_mhz": p_flt(p[7]) if len(p) > 7 else None,
                 })
     except Exception: pass
 print(json.dumps(out))
 """
+
+
+def format_uptime(seconds):
+    """Format uptime in seconds into compact human-readable form (e.g. '14d 6h', '5h 22m')."""
+    if seconds is None:
+        return None
+    try:
+        total = int(float(seconds))
+    except (TypeError, ValueError):
+        return None
+    if total < 0:
+        return None
+    days, rem = divmod(total, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins = rem // 60
+    if days > 0:
+        return f"{days}d {hours}h"
+    if hours > 0:
+        return f"{hours}h {mins}m"
+    return f"{mins}m"
 
 def is_local_host(host):
     if not host:
@@ -131,10 +211,30 @@ def _ensure_askpass():
         pass
     return path
 
+def format_cores_threads(cores, threads, compact=False):
+    """Format CPU physical cores and logical threads (e.g. '16C / 32T' or '16C/32T')."""
+    try:
+        c = int(cores) if cores is not None and int(cores) > 0 else None
+    except (TypeError, ValueError):
+        c = None
+    try:
+        t = int(threads) if threads is not None and int(threads) > 0 else None
+    except (TypeError, ValueError):
+        t = None
+    if c is not None and t is not None:
+        return f"{c}C/{t}T" if compact else f"{c}C / {t}T"
+    if t is not None:
+        return f"{t}T"
+    if c is not None:
+        return f"{c}C"
+    return None
+
+
 def _error_snapshot(err_msg):
     return {
-        "cpu_pct": None, "load_str": "N/A", "mem_pct": None,
-        "mem_used_gb": 0.0, "mem_total_gb": 0.0, "cpu_temp": None,
+        "cpu_pct": None, "load_str": "N/A", "cpu_freq_ghz": None,
+        "cpu_cores": None, "cpu_threads": None, "uptime_str": None,
+        "mem_pct": None, "mem_used_gb": 0.0, "mem_total_gb": 0.0, "cpu_temp": None,
         "gpus": [], "source": "remote", "ssh_error": err_msg,
     }
 
@@ -193,6 +293,10 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
 
     return {
         "cpu_pct": cpu_pct, "load_str": data.get("load_str", "N/A"),
+        "cpu_freq_ghz": data.get("cpu_freq_ghz"),
+        "cpu_cores": data.get("cpu_cores"),
+        "cpu_threads": data.get("cpu_threads"),
+        "uptime_str": format_uptime(data.get("uptime_sec")),
         "mem_pct": data.get("mem_pct"), "mem_used_gb": data.get("mem_used_gb", 0.0),
         "mem_total_gb": data.get("mem_total_gb", 0.0), "cpu_temp": data.get("cpu_temp"),
         "gpus": data.get("gpus", []), "source": "remote", "ssh_error": None,
