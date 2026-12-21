@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
-A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS over SSH), featuring both a **GTK 4 desktop GUI** (`boinc_gtk.py`) and an interactive **Terminal UI** (`boinc_watch.py`).
+A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windows 10/11**, and **macOS (over SSH)**, featuring a native **GTK 4 desktop GUI** (`boinc_gtk.py` / standalone Windows x64 installer) and an interactive **Terminal UI** (`boinc_watch.py`).
 
 ## Screenshots
 
@@ -16,7 +16,7 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
 
 - **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core over direct persistent TCP GUI RPC (port `31416` XML, zero `boinccmd` runtime dependency).
 - **Multi-Host Management & Fleet Overview**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys) or monitor all configured nodes at once in the **Fleet** tab (live CPU vs GPU running task split, CPU/GPU/Net modes, combined RAC, total GPU power & `RAC/W` efficiency, temps, host alert indicators, and fleet-wide bulk actions across online hosts: Update Projects, Retry Transfers, and Set CPU/GPU/Net mode).
-- **Remote OS Hardware Telemetry (SSH)**: Monitors CPU load, physical cores/threads, active CPU frequency, uptime, RAM usage, color-coded CPU/GPU temperatures, VRAM, GPU power draw, fan speed, core clock, and GPU model on local and remote Linux/macOS hosts via `ControlMaster` SSH multiplexing. Supports SSH keys, passphrase-protected keys, and standard SSH passwords (`SSH_ASKPASS`).
+- **Remote OS Hardware Telemetry (SSH)**: Monitors CPU load, physical cores/threads, active CPU frequency, uptime, RAM usage, color-coded CPU/GPU temperatures, VRAM, GPU power draw, fan speed, core clock, and GPU model on local and remote Linux/macOS hosts via `ControlMaster` SSH multiplexing (and Windows OpenSSH from Windows clients). Supports SSH keys, passphrase-protected keys, and standard SSH passwords (`SSH_ASKPASS`). Local Windows hosts report CPU usage, cores/threads, frequency, uptime, RAM, and NVIDIA GPU telemetry natively via Win32 APIs and `nvidia-smi`.
 - **Full Project & Task Control**:
   - Attach projects from the official BOINC directory or custom URLs via **Sign In (Email & Password)**, **Create New Account**, or **32-char Account Key** (automatically remembering your last email and saved project keys), plus detach, update, suspend/resume, toggle *No New Tasks*, and **Reset Project** (with confirmation in both GTK 4 and TUI).
   - Suspend, resume, or abort individual or **multi-selected batches** of tasks and file transfers (with confirmation dialog in both GTK 4 and TUI); retry deferred file transfers; filter *All Tasks* by state and free-text/project search; view `<resources>` (CPU/GPU allocation); sort *Running* and *All Tasks* via clickable `▲`/`▼` column headers; scroll long lists smoothly in the TUI.
@@ -31,7 +31,7 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
   - Edit and reload `global_prefs_override.xml` (CPU/RAM/swap/disk limits, idle time, task switch & checkpoint intervals, `leave_apps_in_memory`, bandwidth & daily transfer caps, work buffer, daily & day-of-week computing/network schedules) via BOINC GUI RPC.
   - Edit `cc_config.xml` (curated options, custom `<options>`, **Exclusive Applications** `<exclusive_app>` / `<exclusive_gpu_app>`, log flags, and raw XML) via GUI RPC.
   - Configure **HTTP & SOCKS (v4/v5) Proxy Settings** and `no_proxy` exclusions (`<get_proxy_settings/>` / `<set_proxy_settings>`) via GUI RPC (`☰ → Proxy Settings` / `y`).
-- **Activity Controls, System Tray, Notifications, Updates & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`) with live **BOINC Suspend Reason** display (*Computer in use*, *Exclusive app running*, *Time of day*, *High CPU load*, etc.), **Snooze CPU or GPU for 1 hour** with live countdown and cancel (`z` / `Z` / `💤`), run CPU benchmarks, gracefully shut down the connected BOINC client (`<quit/>` with confirmation), minimize to a native DBus **System Tray** with quick menu & desktop alerts for new Notices, failed tasks, offline hosts, and configurable CPU/GPU high temperatures (GTK 4), receive non-intrusive **startup update notifications** (cached 24h, dismissible, opt-out in Settings / TUI `V`), access all tools from a compact 2-column `☰` menu, open Help & About (`?` / `F1` / `V`), and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
+- **Activity Controls, System Tray, Notifications, Updates & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`) with live **BOINC Suspend Reason** display (*Computer in use*, *Exclusive app running*, *Time of day*, *High CPU load*, etc.), **Snooze CPU or GPU for 1 hour** with live countdown and cancel (`z` / `Z` / `💤`), run CPU benchmarks, gracefully shut down the connected BOINC client (`<quit/>` with confirmation), minimize to a native **System Tray** (Linux DBus StatusNotifierItem & Windows Win32 `Shell_NotifyIconW`) with quick menu & desktop alerts for new Notices, failed tasks, offline hosts, and configurable CPU/GPU high temperatures (GTK 4), receive non-intrusive **startup update notifications** (cached 24h, dismissible, opt-out in Settings / TUI `V`), access all tools from a compact 2-column `☰` menu, open Help & About (`?` / `F1` / `V`), and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
 
 ## Requirements
 
@@ -45,7 +45,18 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for Linux (and macOS o
 
 ## Installation
 
-### Option 1: Install via `pipx` or `pip` (Recommended)
+### Windows 10 / 11 (Standalone Desktop Installer — GUI)
+
+Download the latest release assets from [GitHub Releases](https://github.com/TarmoIlves/boinc_mon/releases):
+
+- **Installer (Recommended)**: `boinc_mon-setup-x64.exe` — installs to `C:\Program Files\BOINC Monitor` with Start Menu and optional Desktop shortcuts. Everything (Python, GTK 4, Cairo, icons) is bundled — no extra dependencies needed.
+- **Portable Archive**: `boinc_mon-portable-x64.zip` — extract anywhere and run `boinc-mon.exe`.
+
+> **SmartScreen note:** Because the Windows installer is currently not code-signed with a commercial certificate, Windows Defender SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to proceed.
+>
+> **Graphics renderer:** On Windows, `boinc-mon.exe` uses the Cairo renderer (`GSK_RENDERER=cairo`) by default for maximum compatibility (including older Intel HD Graphics) and zero GPU/VRAM overhead on crunching rigs. Set `BOINC_MON_RENDERER=gl` or `vulkan` if you want to override it.
+
+### Linux — Option 1: Install via `pipx` or `pip` (Recommended)
 
 ```bash
 # Install via pipx (keeps system PyGObject/GTK 4 accessible)
@@ -57,7 +68,7 @@ pip install --user git+https://github.com/TarmoIlves/boinc_mon.git
 
 Once installed, run `boinc-watch` (Terminal UI) or `boinc-gtk` (GTK 4 Desktop UI) from anywhere.
 
-### Option 2: Run from Source
+### Linux — Option 2: Run from Source
 
 ```bash
 git clone https://github.com/TarmoIlves/boinc_mon.git
@@ -98,14 +109,17 @@ cd boinc_mon
 
 ## Configuration & Permissions
 
-Configuration is stored automatically in `~/.config/boinc-watch/config.json`.
+Configuration is stored automatically in `~/.config/boinc-watch/config.json` on Linux/macOS and `%APPDATA%\boinc-mon\config.json` on Windows.
 
-- **Local BOINC RPC**: On Linux, add your user to the `boinc` group so `boinc_mon` can read `gui_rpc_auth.cfg` automatically without needing root:
-  ```bash
-  sudo usermod -aG boinc "$USER"
-  ```
-  If BOINC uses a non-standard data directory, set `BOINC_DATA_DIR` before launching so `gui_rpc_auth.cfg` is discovered automatically.
+- **Local BOINC RPC**:
+  - **Linux**: Add your user to the `boinc` group so `boinc_mon` can read `gui_rpc_auth.cfg` automatically without needing root:
+    ```bash
+    sudo usermod -aG boinc "$USER"
+    ```
+  - **Windows**: `boinc_mon` automatically discovers `gui_rpc_auth.cfg` from the Windows Registry (`BOINC Setup\DATADIR`) and `C:\ProgramData\BOINC`.
+  - If BOINC uses a non-standard data directory on any OS, set `BOINC_DATA_DIR` before launching so `gui_rpc_auth.cfg` is discovered automatically.
 - **Remote BOINC Nodes**: Enable remote GUI RPC on the target machine (`--allow_remote_gui_rpc` or `remote_hosts.cfg` + `gui_rpc_auth.cfg`) and add the host in **Preferences (`⚙`) → Hosts** (or `config.json`).
+- **Remote SSH Telemetry**: After entering your SSH password or key passphrase, initial remote hardware telemetry takes a few seconds to appear while the SSH connection authenticates and samples CPU/GPU sensors.
 
 ## Testing
 

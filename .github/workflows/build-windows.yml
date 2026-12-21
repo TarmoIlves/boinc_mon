@@ -2,12 +2,11 @@ name: Build Windows x64 (GTK 4)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - windows-dev
+  release:
+    types: [published]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -93,3 +92,12 @@ jobs:
             dist/boinc_mon-setup-x64.exe
             dist/boinc_mon-portable-x64.zip
           retention-days: 14
+
+      - name: Attach Windows assets to GitHub Release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.event.release.tag_name }}"
+          gh release upload $tag "dist\boinc_mon-setup-x64.exe" "dist\boinc_mon-portable-x64.zip" --clobber
