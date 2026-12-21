@@ -2,10 +2,14 @@
 import getpass
 import shutil
 import sys
-import termios
 import threading
 import time
-import tty
+try:
+    import termios
+    import tty
+except ImportError:
+    termios = None
+    tty = None
 from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs, prompt_proxy_settings
