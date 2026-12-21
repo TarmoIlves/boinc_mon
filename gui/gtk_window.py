@@ -30,7 +30,7 @@ from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transf
 from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
-from gui.gtk_theme import build_css, resolve_theme
+from gui.gtk_theme import build_css, load_css_provider, resolve_theme
 from gui.gtk_tray import ICONS_DIR, TrayManager, send_desktop_notification
 
 class BoincMonitorWindow(Gtk.ApplicationWindow):
@@ -512,7 +512,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _apply_theme(self):
         th = resolve_theme(self.cfg)
-        self.css_provider.load_from_data(build_css(th["bg_hex"], th["accent_hex"]).encode("utf-8"))
+        load_css_provider(self.css_provider, build_css(th["bg_hex"], th["accent_hex"]))
 
     def _restart_timer(self):
         if self._timer_id is not None:

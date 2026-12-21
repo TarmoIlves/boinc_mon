@@ -124,13 +124,14 @@ def _create_app():
 
 def _run_smoke_test(out_file=None):
     lines = []
+    errors = []
     try:
         import gi
         gi.require_version("Gtk", "4.0")
         gi.require_version("Gdk", "4.0")
-        from gi.repository import Gdk, Gtk
+        from gi.repository import Gdk, GLib, Gtk
         from core import sys_info
-        from gui.gtk_theme import build_css
+        from gui.gtk_theme import build_css, load_css_provider
         from gui.gtk_tray import ICON_SVG_PATH, ICONS_DIR
         from gui.gtk_window import BoincMonitorWindow
 
@@ -140,12 +141,32 @@ def _run_smoke_test(out_file=None):
         lines.append(f"ICONS_DIR={ICONS_DIR} exists={os.path.isdir(ICONS_DIR)}")
         lines.append(f"ICON_SVG={ICON_SVG_PATH} exists={os.path.isfile(ICON_SVG_PATH)}")
         p = Gtk.CssProvider()
-        p.load_from_data(build_css().encode("utf-8"))
+        load_css_provider(p, build_css())
         snap = sys_info.get_system_snapshot()
         lines.append(f"SNAPSHOT_OK cores={snap.get('cpu_cores')} threads={snap.get('cpu_threads')} mem={snap.get('mem_total_gb'):.1f}GB")
-        lines.append(f"WINDOW_CLASS={BoincMonitorWindow.__name__}")
         display = Gdk.Display.get_default()
         lines.append(f"DISPLAY={display is not None}")
+
+        if display is not None:
+            class _SmokeApp(Gtk.Application):
+                def __init__(self):
+                    super().__init__(application_id="org.boinc.terminal.monitor.smoke")
+
+                def do_activate(self):
+                    try:
+                        win = BoincMonitorWindow(self)
+                        win.present()
+                        lines.append(f"WINDOW_OPENED={win.get_title()}")
+                    except Exception:
+                        errors.append(traceback.format_exc())
+                    GLib.timeout_add(300, lambda: (self.quit(), False)[1])
+
+            _SmokeApp().run(None)
+
+        if errors:
+            _report_startup_error("\n".join(errors), out_file=out_file)
+            return 1
+
         report = "\n".join(lines) + "\n"
         if out_file:
             with open(out_file, "w", encoding="utf-8") as f:

@@ -7,6 +7,17 @@ def clear_box(box):
         box.remove(child)
         child = nxt
 
+
+def load_css_provider(provider, css_text):
+    """Load CSS text into a Gtk.CssProvider across GTK 4.6 through 4.24+."""
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(css_text)
+        return
+    try:
+        provider.load_from_data(css_text, -1)
+    except TypeError:
+        provider.load_from_data(css_text.encode("utf-8"))
+
 def build_css(bg_hex="#001b33", accent_hex="#00d7ff"):
     return f"""
     window, dialog, .background {{
