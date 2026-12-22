@@ -72,6 +72,13 @@ def _configure_windows_runtime():
         if os.path.isdir(font_cfg):
             os.environ.setdefault("FONTCONFIG_PATH", font_cfg)
 
+        ca_dir = os.path.join(base_dir, "etc", "ssl", "certs")
+        for ca_name in ("ca-bundle.crt", "cert.pem"):
+            ca_file = os.path.join(ca_dir, ca_name)
+            if os.path.isfile(ca_file):
+                os.environ.setdefault("SSL_CERT_FILE", ca_file)
+                break
+
 
 def _report_startup_error(err_text, out_file=None):
     """Write startup crash log and show a native Windows alert instead of exiting silently."""
@@ -150,6 +157,12 @@ def _run_smoke_test(out_file=None):
         load_css_provider(p, build_css())
         snap = sys_info.get_system_snapshot()
         lines.append(f"SNAPSHOT_OK cores={snap.get('cpu_cores')} threads={snap.get('cpu_threads')} mem={snap.get('mem_total_gb'):.1f}GB")
+        from core.version import create_ssl_context
+        ssl_ctx = create_ssl_context()
+        ca_cnt = ssl_ctx.cert_store_stats().get("x509_ca", 0)
+        lines.append(f"SSL_CA_COUNT={ca_cnt} SSL_CERT_FILE={os.environ.get('SSL_CERT_FILE', '')}")
+        if ca_cnt <= 0:
+            errors.append("SSL context loaded 0 CA certificates (HTTPS update checks would fail)")
         display = Gdk.Display.get_default()
         lines.append(f"DISPLAY={display is not None}")
 

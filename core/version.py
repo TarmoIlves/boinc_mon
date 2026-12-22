@@ -3,6 +3,7 @@
 import os
 import platform
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -116,3 +117,44 @@ def open_url(url, platform_name=None):
 
     threading.Thread(target=_runner, name="boinc-mon-url-open", daemon=True).start()
     return True
+
+
+def create_ssl_context(platform_name=None):
+    """Return a verified SSLContext with Windows ROOT/CA certificate store support.
+
+    MSYS2 UCRT64 OpenSSL builds default to a POSIX CA bundle path that does not
+    exist in frozen Windows installations unless SSL_CERT_FILE is configured or
+    certificates are loaded from the native Windows ROOT/CA stores.
+    """
+    ctx = ssl.create_default_context()
+    plat = platform_name or sys.platform
+    if plat == "win32":
+        enum_certs = getattr(ssl, "enum_certificates", None)
+        if callable(enum_certs):
+            pem_chunks = []
+            for store_name in ("ROOT", "CA"):
+                try:
+                    entries = enum_certs(store_name)
+                except OSError:
+                    continue
+                for cert_bytes, encoding, trust in entries:
+                    if encoding != "x509_asn":
+                        continue
+                    if trust is True or (
+                        isinstance(trust, (set, frozenset, tuple, list))
+                        and "1.3.6.1.5.5.7.3.1" in trust
+                    ):
+                        try:
+                            pem_chunks.append(ssl.DER_cert_to_PEM_cert(cert_bytes))
+                        except Exception:
+                            continue
+            if pem_chunks:
+                try:
+                    ctx.load_verify_locations(cadata="\n".join(pem_chunks))
+                except ssl.SSLError:
+                    for pem in pem_chunks:
+                        try:
+                            ctx.load_verify_locations(cadata=pem)
+                        except ssl.SSLError:
+                            continue
+    return ctx

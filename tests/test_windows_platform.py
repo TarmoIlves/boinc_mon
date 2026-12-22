@@ -171,6 +171,47 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         ssh_telemetry.set_session_secret("192.168.1.50", "tarmo", 22, "")
         self.assertNotIn(("192.168.1.50", "tarmo", 22), ssh_telemetry._SESSION_SECRETS)
 
+    def test_windows_ssl_context_loads_root_and_skips_bad_certs(self):
+        import ssl
+        from core import version
+
+        loaded = []
+
+        class _FakeCtx:
+            def load_verify_locations(self, cadata=None):
+                if "BAD" in (cadata or ""):
+                    raise ssl.SSLError("malformed cert")
+                loaded.append(cadata)
+
+        fake_entries = {
+            "ROOT": [
+                (b"GOOD_DER", "x509_asn", True),
+                (b"BAD_DER", "x509_asn", {"1.3.6.1.5.5.7.3.1"}),
+                (b"SKIP_DER", "x509_asn", {"1.3.6.1.5.5.7.3.4"}),  # emailProtection only
+            ],
+            "CA": [],
+        }
+
+        def fake_enum(store):
+            return fake_entries.get(store, [])
+
+        def fake_der_to_pem(der):
+            return f"PEM:{der.decode('ascii')}"
+
+        with (
+            patch.object(version.ssl, "create_default_context", return_value=_FakeCtx()),
+            patch.object(version.ssl, "enum_certificates", fake_enum, create=True),
+            patch.object(version.ssl, "DER_cert_to_PEM_cert", fake_der_to_pem),
+        ):
+            version.create_ssl_context(platform_name="win32")
+
+        self.assertEqual(loaded, ["PEM:GOOD_DER"])
+
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "packaging", "windows", "boinc_gtk.spec"), encoding="utf-8") as f:
+            spec_txt = f.read()
+        self.assertIn("ca-bundle.crt", spec_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

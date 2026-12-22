@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
-from core.version import APP_VERSION, LATEST_RELEASE_API_URL, RELEASES_URL, REPO_SLUG
+from core.version import APP_VERSION, LATEST_RELEASE_API_URL, RELEASES_URL, REPO_SLUG, create_ssl_context
 
 CHECK_INTERVAL_SECONDS = 24 * 3600
 DEFAULT_TIMEOUT_SECONDS = 4.0
@@ -65,7 +65,7 @@ def fetch_latest_release(timeout=DEFAULT_TIMEOUT_SECONDS, api_url=LATEST_RELEASE
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=create_ssl_context()) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         return None, str(exc)

@@ -117,6 +117,23 @@ fonts_dir = os.path.join(MINGW_PREFIX, "etc", "fonts")
 if os.path.isdir(fonts_dir):
     datas.append((fonts_dir, os.path.join("etc", "fonts")))
 
+# 4b. CA certificate bundle for HTTPS (GitHub update check & BOINC project directory)
+import ssl as _ssl
+_ca_candidates = []
+_def_ca = _ssl.get_default_verify_paths().cafile
+if _def_ca:
+    _ca_candidates.append(_def_ca)
+_ca_candidates.extend([
+    os.path.join(MINGW_PREFIX, "etc", "ssl", "certs", "ca-bundle.crt"),
+    os.path.join(MINGW_PREFIX, "etc", "ssl", "cert.pem"),
+    os.path.join(MINGW_PREFIX, "ssl", "certs", "ca-bundle.crt"),
+    os.path.join(MINGW_PREFIX, "ssl", "cert.pem"),
+])
+for _ca_path in _ca_candidates:
+    if _ca_path and os.path.isfile(_ca_path):
+        datas.append((_ca_path, os.path.join("etc", "ssl", "certs")))
+        break
+
 # 5. GdkPixbuf loaders (SVG, PNG, ICO only — avoids pulling unused TIFF/JPEG/HEIF/AVIF/JXL codecs)
 _KEEP_LOADER_TAGS = ("svg", "png", "ico")
 pixbuf_base = os.path.join(MINGW_PREFIX, "lib", "gdk-pixbuf-2.0", "2.10.0")

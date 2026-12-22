@@ -6,6 +6,7 @@ import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 from core import config_manager
+from core.version import create_ssl_context
 
 KNOWN_PREFIXES = {}
 PROJECT_URL_NAMES = {}
@@ -98,7 +99,7 @@ def get_official_boinc_projects(force_refresh=False, timeout=5.0):
                 BOINC_PROJECT_LIST_URL,
                 headers={"User-Agent": "Mozilla/5.0"},
             )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=create_ssl_context()) as resp:
                 projects = _parse_projects_xml(resp.read().decode("utf-8", errors="ignore"))
         except Exception:
             projects = []
