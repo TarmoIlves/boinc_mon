@@ -50,7 +50,7 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
 Download the latest release assets from [GitHub Releases](https://github.com/TarmoIlves/boinc_mon/releases):
 
 - **Installer (Recommended)**: `boinc_mon-setup-x64.exe` — installs to `C:\Program Files\BOINC Monitor` with Start Menu and optional Desktop shortcuts. Everything (Python, GTK 4, Cairo, icons) is bundled — no extra dependencies needed.
-- **Portable Archive**: `boinc_mon-portable-x64.zip` — extract anywhere and run `boinc-mon.exe`.
+- **Portable Archive**: `boinc_mon-portable-x64.zip` — extract anywhere and run `boinc-mon.exe`. Includes `portable.txt` so `config.json` and cache files are stored right next to `boinc-mon.exe` (delete `portable.txt` to use `%APPDATA%\boinc-mon` instead).
 
 > **SmartScreen note:** Because the Windows installer is currently not code-signed with a commercial certificate, Windows Defender SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to proceed.
 >
@@ -109,7 +109,7 @@ cd boinc_mon
 
 ## Configuration & Permissions
 
-Configuration is stored automatically in `~/.config/boinc-watch/config.json` on Linux/macOS and `%APPDATA%\boinc-mon\config.json` on Windows.
+Configuration is stored automatically in `~/.config/boinc-watch/config.json` on Linux/macOS, `%APPDATA%\boinc-mon\config.json` for the Windows installer, or next to `boinc-mon.exe` when `portable.txt` is present (Windows portable build). Set `BOINC_MON_CONFIG_DIR` to override the config directory on any OS.
 
 - **Local BOINC RPC**:
   - **Linux**: Add your user to the `boinc` group so `boinc_mon` can read `gui_rpc_auth.cfg` automatically without needing root:

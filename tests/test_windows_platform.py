@@ -18,6 +18,45 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         posix_dir = config_manager.get_config_dir(platform_name="linux", env={})
         self.assertTrue(posix_dir.endswith(os.path.join(".config", "boinc-watch")))
 
+        with tempfile.TemporaryDirectory() as tmp:
+            ov = config_manager.get_config_dir(
+                platform_name="win32",
+                env={"BOINC_MON_CONFIG_DIR": tmp, "APPDATA": r"C:\X"},
+            )
+            self.assertEqual(ov, tmp)
+
+            marker = os.path.join(tmp, config_manager.PORTABLE_MARKER)
+            with open(marker, "w", encoding="ascii") as f:
+                f.write("portable\n")
+            port_dir = config_manager.get_config_dir(
+                platform_name="win32",
+                env={"APPDATA": r"C:\X"},
+                exe_dir=tmp,
+                is_frozen=True,
+            )
+            self.assertEqual(port_dir, tmp)
+
+            os.remove(marker)
+            cfg_json = os.path.join(tmp, "config.json")
+            with open(cfg_json, "w", encoding="utf-8") as f:
+                f.write("{}")
+            port_dir2 = config_manager.get_config_dir(
+                platform_name="win32",
+                env={"APPDATA": r"C:\X"},
+                exe_dir=tmp,
+                is_frozen=True,
+            )
+            self.assertEqual(port_dir2, tmp)
+
+            os.remove(cfg_json)
+            fallback = config_manager.get_config_dir(
+                platform_name="win32",
+                env={"APPDATA": r"C:\X"},
+                exe_dir=tmp,
+                is_frozen=True,
+            )
+            self.assertTrue(fallback.endswith("boinc-mon"))
+
     def test_boinc_data_dirs_windows_priority_and_bom_passwd(self):
         dirs = boinc_rpc.get_boinc_data_dirs(
             platform_name="win32",

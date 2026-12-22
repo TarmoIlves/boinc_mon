@@ -1,18 +1,56 @@
 import json
 import os
 import sys
+import tempfile
+
+PORTABLE_MARKER = "portable.txt"
 
 
-def get_config_dir(platform_name=None, env=None):
-    """Return OS-appropriate config directory (AppData on Windows, ~/.config on POSIX)."""
+def _is_dir_writable(path):
+    """Accurately check whether a directory is writable (incl. Windows NTFS ACLs)."""
+    if not path or not os.path.isdir(path):
+        return False
+    try:
+        with tempfile.NamedTemporaryFile(dir=path, prefix=".boinc_mon_probe_", delete=True):
+            pass
+        return True
+    except OSError:
+        return False
+
+
+def get_config_dir(platform_name=None, env=None, exe_dir=None, is_frozen=None):
+    """Return config directory: BOINC_MON_CONFIG_DIR > portable exe dir > OS user profile."""
     plat = platform_name or sys.platform
     environ = os.environ if env is None else env
+
+    override = (environ.get("BOINC_MON_CONFIG_DIR") or "").strip()
+    if override:
+        return os.path.expanduser(override)
+
+    frozen = getattr(sys, "frozen", False) if is_frozen is None else bool(is_frozen)
+    app_dir = exe_dir
+    if app_dir is None and frozen:
+        app_dir = os.path.dirname(os.path.abspath(sys.executable))
+    if app_dir:
+        marker = os.path.join(app_dir, PORTABLE_MARKER)
+        existing_cfg = os.path.join(app_dir, "config.json")
+        if (os.path.isfile(marker) or os.path.isfile(existing_cfg)) and _is_dir_writable(app_dir):
+            return app_dir
+
     if plat == "win32":
         appdata = (environ.get("APPDATA") or "").strip()
         if appdata:
             return os.path.join(appdata, "boinc-mon")
         return os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "boinc-mon")
     return os.path.expanduser("~/.config/boinc-watch")
+
+
+def is_portable_mode():
+    """Return True when active CONFIG_DIR is stored alongside a frozen executable."""
+    if not getattr(sys, "frozen", False):
+        return False
+    exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.normcase(os.path.abspath(CONFIG_DIR)) == os.path.normcase(exe_dir)
 
 
 CONFIG_DIR = get_config_dir()

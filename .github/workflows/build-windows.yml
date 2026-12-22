@@ -68,12 +68,6 @@ jobs:
           if (Test-Path "dist\smoke.log") { Get-Content "dist\smoke.log" } else { Write-Host "No smoke.log produced!" }
           if ($proc.ExitCode -ne 0) { throw "Frozen boinc-mon.exe smoke test failed with exit code $($proc.ExitCode)" }
 
-      - name: Package portable ZIP
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "dist\boinc-mon\*" -DestinationPath "dist\boinc_mon-portable-x64.zip" -Force
-          Get-Item "dist\boinc_mon-portable-x64.zip"
-
       - name: Build Inno Setup installer (.exe)
         shell: pwsh
         run: |
@@ -83,6 +77,15 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc).Source }
           & $iscc "/DAppVersion=$ver" "packaging\windows\boinc_mon.iss"
           Get-Item "dist\boinc_mon-setup-x64.exe"
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $marker = "dist\boinc-mon\portable.txt"
+          Set-Content -Path $marker -Value "Portable mode enabled: config.json is stored next to boinc-mon.exe. Delete this file to use %APPDATA%\boinc-mon instead." -Encoding Ascii
+          Compress-Archive -Path "dist\boinc-mon\*" -DestinationPath "dist\boinc_mon-portable-x64.zip" -Force
+          Remove-Item -Path $marker -Force
+          Get-Item "dist\boinc_mon-portable-x64.zip"
 
       - name: Upload Windows test artifacts
         uses: actions/upload-artifact@v6
