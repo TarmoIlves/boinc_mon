@@ -784,11 +784,23 @@ class TestBoincRpcAndFleet(unittest.TestCase):
             projs = boinc_rpc.get_projects(host="h1")
         self.assertEqual(len(projs), 1)
         links = projs[0]["gui_urls"]
-        self.assertEqual(len(links), 2)
+        self.assertEqual(len(links), 3)
         self.assertEqual(links[0]["name"], "Your account")
         self.assertEqual(links[0]["url"], "https://www.primegrid.com/home.php")
         self.assertEqual(links[1]["name"], "Team")
         self.assertIn("teamid=42", links[1]["url"])
+        self.assertEqual(links[2]["name"], "Server status")
+        self.assertEqual(links[2]["url"], "https://www.primegrid.com/server_status.php")
+
+        # Must not duplicate Server status when project already provides one
+        xml_with_status = xml_reply.replace(
+            "</gui_urls>",
+            "<gui_url><name>Server Status</name><url>https://www.primegrid.com/server_status.php</url></gui_url></gui_urls>",
+        )
+        with patch("core.boinc_prefs._rpc_call", return_value=xml_with_status):
+            projs2 = boinc_rpc.get_projects(host="h1")
+        status_links = [g for g in projs2[0]["gui_urls"] if "server_status" in g["url"].lower()]
+        self.assertEqual(len(status_links), 1)
 
     def test_summarize_fleet_cpu_gpu_power_and_efficiency(self):
         rows = [

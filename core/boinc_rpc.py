@@ -705,6 +705,18 @@ def get_projects(cwd=None, host=None, passwd=None):
                     "url": g_url,
                 })
 
+        if url and url.lower().startswith(("http://", "https://")):
+            has_status = any(
+                "server_status" in g["url"].lower() or "server status" in g["name"].lower()
+                for g in gui_urls
+            )
+            if not has_status:
+                gui_urls.append({
+                    "name": "Server status",
+                    "description": "BOINC project server status & available work",
+                    "url": f"{url.rstrip('/')}/server_status.php",
+                })
+
         projects.append({
             "name": name or url,
             "url": url,
