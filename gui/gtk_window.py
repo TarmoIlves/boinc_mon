@@ -1,6 +1,5 @@
 import threading
 import time
-import webbrowser
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -9,6 +8,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info, update_check
 from core.notifications import NotificationTracker
+from core.version import open_url
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
 from gui.gtk_props import (
     AbortTaskConfirmDialog,
@@ -613,16 +613,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         ).present()
 
     def _open_url(self, url):
-        if not url:
-            return
-        try:
-            launcher = Gtk.UriLauncher.new(url)
-            launcher.launch(self, None, None)
-        except Exception:
-            try:
-                webbrowser.open(url)
-            except Exception:
-                pass
+        open_url(url)
 
     def _on_open_update_url(self, *_):
         if self._update_result and self._update_result.get("url"):

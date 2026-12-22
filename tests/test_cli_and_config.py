@@ -649,7 +649,7 @@ class TestCliAndConfig(unittest.TestCase):
             ],
         }]
         buf = io.StringIO()
-        with patch("builtins.input", return_value="1"), patch("webbrowser.open") as m_open, redirect_stdout(buf):
+        with patch("builtins.input", return_value="1"), patch("cli.terminal_props.open_url", return_value=True) as m_open, redirect_stdout(buf):
             res = terminal_props.prompt_project_properties(projs, selected_idx=0)
         rendered = buf.getvalue()
         self.assertIn("Web Links:", rendered)
@@ -852,6 +852,52 @@ class TestCliAndConfig(unittest.TestCase):
             narrow_plain = terminal_theme.ANSI_RE.sub("", narrow)
             self.assertIn("PPS (Sieve) 1.45", narrow_plain)
             self.assertNotIn("DEADLINE", narrow_plain)
+
+    def test_open_url_linux_detached_fallback_and_validation(self):
+        from core import version as ver_mod
+
+        self.assertFalse(ver_mod.open_url(""))
+        self.assertFalse(ver_mod.open_url("file:///etc/passwd"))
+        self.assertFalse(ver_mod.open_url("javascript:alert(1)"))
+
+        # Linux: xdg-open returns non-zero -> falls back to gio open cleanly in detached session
+        calls = []
+        done = []
+
+        class _FakeProc:
+            def __init__(self, cmd):
+                self._cmd = cmd
+
+            def wait(self):
+                rc = 1 if self._cmd[0] == "xdg-open" else 0
+                if rc == 0:
+                    done.append(True)
+                return rc
+
+        def _fake_popen(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            return _FakeProc(cmd)
+
+        class _SyncThread:
+            def __init__(self, target, **_kw):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with patch("core.version.shutil.which", side_effect=lambda b: f"/usr/bin/{b}"), \
+             patch("core.version.subprocess.Popen", side_effect=_fake_popen), \
+             patch("core.version.threading.Thread", _SyncThread):
+            ok = ver_mod.open_url("https://www.primegrid.com/", platform_name="linux")
+
+        self.assertTrue(ok)
+        self.assertEqual([c[0] for c in calls], [
+            ["xdg-open", "https://www.primegrid.com/"],
+            ["gio", "open", "https://www.primegrid.com/"],
+        ])
+        self.assertTrue(calls[0][1]["start_new_session"])
+        self.assertTrue(calls[0][1]["close_fds"])
+        self.assertEqual(done, [True])
 
 
 if __name__ == "__main__":

@@ -1,10 +1,9 @@
 import shutil
-import webbrowser
 from cli.terminal_box import make_progress_bar, truncate
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
 from core import boinc_actions, boinc_rpc, config_manager, update_check
 from core.help_text import HELP_SECTIONS
-from core.version import APP_VERSION, RELEASES_URL, get_about_info
+from core.version import APP_VERSION, RELEASES_URL, get_about_info, open_url
 
 _VBLOCKS = (" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█")
 
@@ -101,10 +100,7 @@ def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, s
         l_num = int(choice)
         if 1 <= l_num <= len(links):
             target = links[l_num - 1]
-            try:
-                webbrowser.open(target["url"])
-            except Exception:
-                pass
+            open_url(target["url"])
             return f"Opened {target.get('name', 'link')}"
 
     if choice == "r":

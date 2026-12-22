@@ -1,6 +1,5 @@
 import math
 import threading
-import webbrowser
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -13,7 +12,7 @@ except ImportError:
     pass
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
-from core.version import APP_VERSION, get_about_info
+from core.version import APP_VERSION, get_about_info, open_url
 from gui.gtk_theme import clear_box, get_project_hex
 
 
@@ -1071,13 +1070,7 @@ class ProjectPropertiesDialog(Gtk.Window):
         box.append(btn_close)
 
     def _open_url(self, url):
-        try:
-            Gtk.UriLauncher.new(url).launch(self, None, None)
-        except Exception:
-            try:
-                webbrowser.open(url)
-            except Exception:
-                pass
+        open_url(url)
 
 class HostPropertiesDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_action_done):

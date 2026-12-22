@@ -1,7 +1,12 @@
-"""Application version, About metadata, and repository URLs (single source of truth)."""
+"""Application version, About metadata, URL launcher, and repository URLs (single source of truth)."""
 
+import os
 import platform
+import shutil
+import subprocess
 import sys
+import threading
+import webbrowser
 
 APP_NAME = "BOINC Monitor"
 APP_SLUG = "boinc_mon"
@@ -47,3 +52,67 @@ def get_about_info(extra_runtime=None):
         "os_info": os_info,
         "runtime_summary": "  •  ".join(parts),
     }
+
+
+def open_url(url, platform_name=None):
+    """Open an http(s) URL in the user's default browser without blocking UI/TUI.
+
+    On Linux, launches detached xdg-open / gio open with DEVNULL stdio and a
+    background reaper thread so cold-launching a browser works reliably even
+    when no browser window is currently open and never pollutes or dies with TUI.
+    """
+    target = (url or "").strip()
+    if not target or not target.lower().startswith(("http://", "https://")):
+        return False
+
+    plat = platform_name or sys.platform
+    if plat == "win32":
+        startfile = getattr(os, "startfile", None)
+        if callable(startfile):
+            try:
+                startfile(target)
+                return True
+            except OSError:
+                pass
+        try:
+            return bool(webbrowser.open(target))
+        except Exception:
+            return False
+
+    if plat == "darwin":
+        candidates = [["open", target]]
+    else:
+        candidates = []
+        if shutil.which("xdg-open"):
+            candidates.append(["xdg-open", target])
+        if shutil.which("gio"):
+            candidates.append(["gio", "open", target])
+
+    if not candidates:
+        try:
+            return bool(webbrowser.open(target))
+        except Exception:
+            return False
+
+    def _runner():
+        for cmd in candidates:
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+                if proc.wait() == 0:
+                    return
+            except OSError:
+                continue
+        try:
+            webbrowser.open(target)
+        except Exception:
+            pass
+
+    threading.Thread(target=_runner, name="boinc-mon-url-open", daemon=True).start()
+    return True
