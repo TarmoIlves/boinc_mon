@@ -8,6 +8,8 @@ from core.boinc_rpc import (
     fmt_credit,
     fmt_credit_compact,
     fmt_snooze,
+    format_app_label,
+    format_deadline_short,
     resolve_message_severity,
     severity_badge,
     summarize_suspend_reasons,
@@ -366,7 +368,9 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     win_sz = window_size if window_size is not None else max(1, len(shown))
                     start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
                     res_w = 11 if show_res_col else 0
-                    name_w = max(14, target_w - 91 - (res_w + 1 if show_res_col else 0))
+                    show_dl_col = target_w >= 130
+                    dl_w = 12 if show_dl_col else 0
+                    name_w = max(14, target_w - 91 - (res_w + 1 if show_res_col else 0) - (dl_w + 1 if show_dl_col else 0))
                     hdr_row_num = len(rows) + 2
                     run_cols = [
                         ("APPLICATION", 24, "left", "app"),
@@ -380,6 +384,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         ("CPU TIME", 11, "right", "cpu"),
                         ("REMAINING", 11, "right", "remaining"),
                     ])
+                    if show_dl_col:
+                        run_cols.append(("DEADLINE", dl_w, "right", "deadline"))
                     rows.append(
                         _build_sortable_header(run_cols, ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes)
                     )
@@ -387,7 +393,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     for r_i in range(start, end):
                         t = shown[r_i]
                         sel = f"{BOLD}{accent}▸{RESET}" if r_i == sel_idx else " "
-                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 22):<23}{RESET}"
+                        app_lbl = t.get("app_display") or format_app_label(t["app"], t.get("ver_num"))
+                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(app_lbl, 22):<23}{RESET}"
                         name_col = f"{WHITE}{truncate(t['name'], name_w - 1):<{name_w}}{RESET}"
                         res_part = ""
                         if show_res_col:
@@ -400,9 +407,14 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         dl_alert = task_deadline_alert(t)
                         rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
                         rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
+                        dl_part = ""
+                        if show_dl_col:
+                            dl_s = t.get("deadline_short") or format_deadline_short(t.get("deadline_ts"))
+                            dl_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else GRAY)
+                            dl_part = f" {dl_col}{truncate(dl_s, dl_w):>{dl_w}}{RESET}"
                         rows.append(
                             f"{sel}{app_col} {name_col}{res_part} {bar} "
-                            f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}"
+                            f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}{dl_part}"
                         )
                     if len(shown) > win_sz:
                         info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"
@@ -411,7 +423,9 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     win_sz = window_size if window_size is not None else 25
                     start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
                     res_w = 11 if show_res_col else 0
-                    all_name_w = max(16, target_w - 81 - (res_w + 1 if show_res_col else 0))
+                    show_dl_col = target_w >= 122
+                    dl_w = 12 if show_dl_col else 0
+                    all_name_w = max(16, target_w - 81 - (res_w + 1 if show_res_col else 0) - (dl_w + 1 if show_dl_col else 0))
                     hdr_row_num = len(rows) + 2
                     all_cols = [
                         ("APPLICATION", 21, "left", "app"),
@@ -424,6 +438,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         ("PROGRESS", 29, "left", "progress"),
                         ("REMAINING", 11, "right", "remaining"),
                     ])
+                    if show_dl_col:
+                        all_cols.append(("DEADLINE", dl_w, "right", "deadline"))
                     rows.append(
                         _build_sortable_header(all_cols, ts_mode, task_sort_desc, accent, hdr_row_num, hitboxes)
                     )
@@ -438,7 +454,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             sel = f"{BOLD}{accent}▸{RESET}"
                         else:
                             sel = " "
-                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(t['app'], 19):<20}{RESET}"
+                        app_lbl = t.get("app_display") or format_app_label(t["app"], t.get("ver_num"))
+                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(app_lbl, 19):<20}{RESET}"
                         name_col = f"{WHITE}{truncate(t['name'], all_name_w - 1):<{all_name_w}}{RESET}"
                         res_part = ""
                         if show_res_col:
@@ -452,9 +469,14 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         dl_alert = task_deadline_alert(t)
                         rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
                         rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
+                        dl_part = ""
+                        if show_dl_col:
+                            dl_s = t.get("deadline_short") or format_deadline_short(t.get("deadline_ts"))
+                            dl_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else GRAY)
+                            dl_part = f" {dl_col}{truncate(dl_s, dl_w):>{dl_w}}{RESET}"
                         rows.append(
                             f"{sel}{app_col} {name_col}{res_part} {st_col}{t['state_label']:<16}{RESET} "
-                            f"{bar} {rem_col}{rem_txt:>11}{RESET}"
+                            f"{bar} {rem_col}{rem_txt:>11}{RESET}{dl_part}"
                         )
                     if len(shown) > win_sz:
                         info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"

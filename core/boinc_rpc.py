@@ -70,7 +70,7 @@ TASK_FILTER_LABELS = {
     "error": "Error",
 }
 
-TASK_SORT_MODES = ("default", "app", "name", "state", "progress", "elapsed", "cpu", "remaining")
+TASK_SORT_MODES = ("default", "app", "name", "state", "progress", "elapsed", "cpu", "remaining", "deadline")
 TASK_SORT_DEFAULT_DESC = {
     "progress": True,
     "elapsed": True,
@@ -228,6 +228,36 @@ def next_task_sort(cur_key, cur_desc, clicked_key):
     return col, bool(TASK_SORT_DEFAULT_DESC.get(col, False))
 
 
+def format_app_version(ver_num):
+    """Format BOINC <version_num> (e.g. '802' -> '8.02', '145' -> '1.45')."""
+    raw = str(ver_num if ver_num is not None else "").strip()
+    if not raw or raw.upper() == "N/A":
+        return ""
+    if "." in raw:
+        return raw
+    try:
+        val = int(raw)
+    except ValueError:
+        return raw
+    if val <= 0:
+        return ""
+    return f"{val // 100}.{val % 100:02d}"
+
+
+def format_app_label(app_name, ver_num=None):
+    """Return display label combining application name and formatted BOINC version."""
+    base = (app_name or "Unknown").strip() or "Unknown"
+    ver = format_app_version(ver_num)
+    if ver and ver not in base:
+        return f"{base} {ver}"
+    return base
+
+
+def format_deadline_short(deadline_ts):
+    """Format a BOINC report_deadline epoch into a compact table label (e.g. 'Dec 24 18:30')."""
+    return _format_epoch(deadline_ts, "%b %d %H:%M")
+
+
 def compact_resources(res_str):
     """Shorten BOINC <resources> text for narrow tables (e.g. '0.5 CPUs + 1 NVIDIA GPU' -> '0.5C+1NV')."""
     raw = (res_str or "").strip()
@@ -260,7 +290,8 @@ def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_de
         filtered = []
         for t in out:
             hay = (
-                f"{t.get('app', '')} {t.get('name', '')} {t.get('wu_name', '')} "
+                f"{t.get('app', '')} {t.get('ver_str', '')} {t.get('plan_class', '')} "
+                f"{t.get('name', '')} {t.get('wu_name', '')} "
                 f"{t.get('project', '')} {t.get('project_url', '')} "
                 f"{t.get('state_label', '')} {t.get('resources', '')}"
             ).lower()
@@ -780,6 +811,8 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
         name = rtag("name", "Unknown")
         wu_name = rtag("wu_name")
         ver_num = rtag("version_num")
+        ver_str = format_app_version(ver_num)
+        plan_class = rtag("plan_class")
         project_url = rtag("project_url")
         resources_raw = rtag("resources")
         proj_name = proj_names.get(project_url.rstrip("/"), "")
@@ -824,14 +857,19 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
         deadline_raw = rtag("report_deadline")
         deadline_ts = to_float(deadline_raw, 0.0)
         deadline = _format_epoch(deadline_raw, "%a %b %d %H:%M:%S %Y")
+        deadline_short = format_deadline_short(deadline_ts)
+        app_resolved = resolve_app_name(
+            name, wu_name, ver_num, project_url, wu_to_app, ver_to_app, custom_prefixes
+        )
 
         all_tasks.append({
-            "app": resolve_app_name(
-                name, wu_name, ver_num, project_url, wu_to_app, ver_to_app, custom_prefixes
-            ),
+            "app": app_resolved,
+            "app_display": format_app_label(app_resolved, ver_num),
             "name": name,
             "wu_name": wu_name,
             "ver_num": ver_num or "N/A",
+            "ver_str": ver_str,
+            "plan_class": plan_class,
             "project": proj_name,
             "project_url": project_url,
             "resources": resources_raw,
@@ -851,6 +889,7 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "slot": slot_num,
             "pid": pid_num,
             "deadline": deadline,
+            "deadline_short": deadline_short,
             "deadline_ts": deadline_ts,
             "wss_mb": wss_bytes / (1024 ** 2),
             "swap_mb": swap_bytes / (1024 ** 2),

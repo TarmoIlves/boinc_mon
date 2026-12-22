@@ -38,13 +38,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         super().__init__(application=app, title="BOINC Monitor")
         self.cfg = config_manager.load_config()
         if self.cfg.get("remember_window_size", False):
-            w = max(800, int(self.cfg.get("window_width", 1320)))
-            h = max(550, int(self.cfg.get("window_height", 800)))
+            w = max(800, int(self.cfg.get("window_width", 1440)))
+            h = max(550, int(self.cfg.get("window_height", 820)))
             self.set_default_size(w, h)
             if self.cfg.get("window_maximized", False):
                 self.maximize()
         else:
-            self.set_default_size(1320, 800)
+            self.set_default_size(1440, 820)
         self.connect("close-request", self._on_close_request)
         self.data_dir = boinc_rpc.find_data_dir()
         self.host_idx = 0

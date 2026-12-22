@@ -826,6 +826,32 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         # RAC/W uses only GPU-metered hosts (300000 / 250 = 1200)
         self.assertAlmostEqual(agg["rac_per_watt"], 1200.0)
 
+    def test_app_version_formatting_and_deadline_sorting(self):
+        self.assertEqual(boinc_rpc.format_app_version("802"), "8.02")
+        self.assertEqual(boinc_rpc.format_app_version("145"), "1.45")
+        self.assertEqual(boinc_rpc.format_app_version("1005"), "10.05")
+        self.assertEqual(boinc_rpc.format_app_version("N/A"), "")
+        self.assertEqual(boinc_rpc.format_app_version(""), "")
+        self.assertEqual(boinc_rpc.format_app_label("PPS (Sieve)", "145"), "PPS (Sieve) 1.45")
+        self.assertEqual(boinc_rpc.format_app_label("PPS 1.45", "145"), "PPS 1.45")
+        self.assertEqual(boinc_rpc.format_deadline_short(0), "N/A")
+        self.assertNotEqual(boinc_rpc.format_deadline_short(1766590000.0), "N/A")
+
+        self.assertEqual(boinc_rpc.next_task_sort("default", False, "deadline"), ("deadline", False))
+        self.assertEqual(boinc_rpc.next_task_sort("deadline", False, "deadline"), ("deadline", True))
+
+        tasks = [
+            {"name": "later", "app": "AppA", "ver_str": "8.02", "plan_class": "cuda112", "deadline_ts": 2000.0},
+            {"name": "sooner", "app": "AppB", "ver_str": "1.45", "plan_class": "mt", "deadline_ts": 1000.0},
+            {"name": "nodl", "app": "AppC", "ver_str": "", "plan_class": "", "deadline_ts": 0.0},
+        ]
+        asc = boinc_rpc.filter_and_sort_tasks(tasks, sort_key="deadline", sort_desc=False)
+        self.assertEqual([t["name"] for t in asc], ["sooner", "later", "nodl"])
+        q_ver = boinc_rpc.filter_and_sort_tasks(tasks, query="8.02")
+        self.assertEqual([t["name"] for t in q_ver], ["later"])
+        q_pc = boinc_rpc.filter_and_sort_tasks(tasks, query="cuda")
+        self.assertEqual([t["name"] for t in q_pc], ["later"])
+
 
 if __name__ == "__main__":
     unittest.main()

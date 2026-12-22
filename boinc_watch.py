@@ -342,8 +342,8 @@ def main():
     marked_tasks = set()
     task_sorts = {0: ("default", False), 1: ("default", False)}
     tab_sort_cols = {
-        0: ("default", "app", "name", "progress", "elapsed", "cpu", "remaining"),
-        1: ("default", "app", "name", "state", "progress", "remaining"),
+        0: ("default", "app", "name", "progress", "elapsed", "cpu", "remaining", "deadline"),
+        1: ("default", "app", "name", "state", "progress", "remaining", "deadline"),
     }
     notice = ""
     prompted_ssh_hosts = set()

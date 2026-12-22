@@ -47,8 +47,12 @@ class TaskPropertiesDialog(Gtk.Window):
         self.set_child(box)
 
         unckpt_sec = max(0.0, task.get("cpu_sec", 0.0) - task.get("ckpt_sec", 0.0))
+        ver_s = task.get("ver_str") or boinc_rpc.format_app_version(task.get("ver_num"))
+        p_cls = task.get("plan_class") or ""
+        app_meta = ", ".join(p for p in (f"v{ver_s}" if ver_s else "", p_cls) if p)
+        app_line = f"{task.get('app', 'Unknown')} ({app_meta})" if app_meta else task.get("app", "Unknown")
         rows = [
-            ("Application", f"{task.get('app', 'Unknown')} (v{task.get('ver_num', 'N/A')})"),
+            ("Application", app_line),
             ("Task Name", task.get("name", "")),
             ("Workunit Name", task.get("wu_name", "")),
             ("Project", task.get("project") or task.get("project_url", "")),

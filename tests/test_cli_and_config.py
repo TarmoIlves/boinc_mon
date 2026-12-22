@@ -813,6 +813,46 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertIn("font-size: 1.05em;", css)
         self.assertNotIn("font-size: 12px", css)
 
+    def test_tui_app_version_and_responsive_deadline_column(self):
+        from core.boinc_rpc import format_deadline_short
+
+        dl_ts = 1766590000.0
+        dl_short = format_deadline_short(dl_ts)
+        tasks = [
+            {
+                "app": "PPS (Sieve)", "app_display": "PPS (Sieve) 1.45", "ver_num": "145", "ver_str": "1.45",
+                "name": "pps_wu_001", "project": "PrimeGrid", "project_url": "https://pg/",
+                "resources": "1 NVIDIA GPU", "resources_short": "1NV",
+                "state_key": "running", "state_label": "Running",
+                "fraction": 0.5, "elapsed": "0:10:00", "cpu": "0:09:00", "remaining": "0:10:00",
+                "deadline_ts": dl_ts, "deadline_short": dl_short,
+            }
+        ]
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((145, 35))):
+            wide = terminal_views.build_dashboard(
+                all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
+                cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+                active_tab=0, cfg={"refresh_seconds": 2}, error=None,
+            )
+            wide_plain = terminal_theme.ANSI_RE.sub("", wide)
+            self.assertIn("PPS (Sieve) 1.45", wide_plain)
+            self.assertIn("DEADLINE", wide_plain)
+            self.assertIn(dl_short, wide_plain)
+            actions = {act for *_coords, act in terminal_box._hitboxes}
+            self.assertIn("SORT_deadline", actions)
+
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((100, 35))):
+            narrow = terminal_views.build_dashboard(
+                all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
+                cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                active_host={"name": "Local", "host": None}, host_idx=0, host_count=1,
+                active_tab=0, cfg={"refresh_seconds": 2}, error=None,
+            )
+            narrow_plain = terminal_theme.ANSI_RE.sub("", narrow)
+            self.assertIn("PPS (Sieve) 1.45", narrow_plain)
+            self.assertNotIn("DEADLINE", narrow_plain)
+
 
 if __name__ == "__main__":
     unittest.main()

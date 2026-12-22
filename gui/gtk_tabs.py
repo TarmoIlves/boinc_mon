@@ -2,7 +2,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
-from core.boinc_rpc import task_deadline_alert
+from core.boinc_rpc import format_app_version, format_deadline_short, task_deadline_alert
 from gui.gtk_theme import clear_box, get_project_hex
 
 def _make_col_header(title, align, expand, sort_key=None, sort_state=("default", False), on_sort=None):
@@ -58,6 +58,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
             ("ELAPSED", 1, False, "elapsed"),
             ("CPU TIME", 1, False, "cpu"),
             ("REMAINING", 1, False, "remaining"),
+            ("DEADLINE", 1, False, "deadline"),
             ("ACTIONS", 0.5, False, None),
         ]
         if self._grid is None or list(self._widgets.keys()) != keys:
@@ -77,8 +78,24 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 tname = t["name"]
                 app_hex = get_project_hex(t["app"])
                 safe_app = GLib.markup_escape_text(t["app"])
+                ver_s = t.get("ver_str") or format_app_version(t.get("ver_num"))
                 lbl_app = Gtk.Label(xalign=0)
-                lbl_app.set_markup(f'<span foreground="{app_hex}" weight="bold">{safe_app}</span>')
+                if ver_s and ver_s not in t["app"]:
+                    safe_ver = GLib.markup_escape_text(ver_s)
+                    lbl_app.set_markup(
+                        f'<span foreground="{app_hex}" weight="bold">{safe_app}</span> '
+                        f'<span foreground="#8fa6bf">{safe_ver}</span>'
+                    )
+                else:
+                    lbl_app.set_markup(f'<span foreground="{app_hex}" weight="bold">{safe_app}</span>')
+                p_cls = t.get("plan_class") or ""
+                if ver_s or p_cls:
+                    tip_parts = [t["app"]]
+                    if ver_s:
+                        tip_parts.append(f"v{ver_s}")
+                    if p_cls:
+                        tip_parts.append(f"({p_cls})")
+                    lbl_app.set_tooltip_text(" ".join(tip_parts))
 
                 lbl_name = Gtk.Label(label=tname, xalign=0, hexpand=True, ellipsize=3)
                 res_txt = t.get("resources") or "1 CPU"
@@ -88,13 +105,15 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 lbl_res.add_css_class("accent" if "gpu" in res_txt.lower() else "muted")
 
                 pbar = Gtk.ProgressBar(show_text=True)
-                pbar.set_size_request(190, -1)
+                pbar.set_size_request(175, -1)
 
                 lbl_el = Gtk.Label(xalign=1)
                 lbl_cpu = Gtk.Label(xalign=1)
                 lbl_cpu.add_css_class("muted")
                 lbl_rem = Gtk.Label(xalign=1)
                 lbl_rem.add_css_class("accent")
+                lbl_dl = Gtk.Label(xalign=1)
+                lbl_dl.add_css_class("muted")
 
                 act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
                 btn_info = Gtk.Button(label="ℹ")
@@ -118,7 +137,8 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 grid.attach(lbl_el, 4, r_idx, 1, 1)
                 grid.attach(lbl_cpu, 5, r_idx, 1, 1)
                 grid.attach(lbl_rem, 6, r_idx, 1, 1)
-                grid.attach(act_box, 7, r_idx, 1, 1)
+                grid.attach(lbl_dl, 7, r_idx, 1, 1)
+                grid.attach(act_box, 8, r_idx, 1, 1)
 
                 self._widgets[tname] = {
                     "data": t,
@@ -127,6 +147,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                     "el": lbl_el,
                     "cpu": lbl_cpu,
                     "rem": lbl_rem,
+                    "dl": lbl_dl,
                 }
 
             self._grid = grid
@@ -153,20 +174,35 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
             w["el"].set_text(t["elapsed"])
             w["cpu"].set_text(t["cpu"])
             dl_alert = task_deadline_alert(t)
+            dl_short = t.get("deadline_short") or format_deadline_short(t.get("deadline_ts"))
             for cls in ("accent", "status-warn", "status-err"):
                 w["rem"].remove_css_class(cls)
+            for cls in ("muted", "status-warn", "status-err"):
+                w["dl"].remove_css_class(cls)
             if dl_alert == "critical":
                 w["rem"].set_text(f"! {t['remaining']}")
                 w["rem"].add_css_class("status-err")
-                w["rem"].set_tooltip_text(f"Deadline critical (<=3h/overdue): {t.get('deadline', 'N/A')}")
+                tip = f"Deadline critical (<=3h/overdue): {t.get('deadline', 'N/A')}"
+                w["rem"].set_tooltip_text(tip)
+                w["dl"].set_text(f"! {dl_short}")
+                w["dl"].add_css_class("status-err")
+                w["dl"].set_tooltip_text(tip)
             elif dl_alert == "warn":
                 w["rem"].set_text(f"! {t['remaining']}")
                 w["rem"].add_css_class("status-warn")
-                w["rem"].set_tooltip_text(f"Deadline approaching (<=12h): {t.get('deadline', 'N/A')}")
+                tip = f"Deadline approaching (<=12h): {t.get('deadline', 'N/A')}"
+                w["rem"].set_tooltip_text(tip)
+                w["dl"].set_text(f"! {dl_short}")
+                w["dl"].add_css_class("status-warn")
+                w["dl"].set_tooltip_text(tip)
             else:
                 w["rem"].set_text(t["remaining"])
                 w["rem"].add_css_class("accent")
-                w["rem"].set_tooltip_text(f"Deadline: {t.get('deadline', 'N/A')}")
+                tip = f"Deadline: {t.get('deadline', 'N/A')}"
+                w["rem"].set_tooltip_text(tip)
+                w["dl"].set_text(dl_short)
+                w["dl"].add_css_class("muted")
+                w["dl"].set_tooltip_text(tip)
 
 def populate_tasks_grid(
     container,
@@ -193,6 +229,7 @@ def populate_tasks_grid(
         ("STATE", 0, False, "state"),
         ("PROGRESS", 0.5, False, "progress"),
         ("REMAINING", 1, False, "remaining"),
+        ("DEADLINE", 1, False, "deadline"),
         ("ACTIONS", 0.5, False, None),
     ]
     if use_select:
@@ -220,8 +257,24 @@ def populate_tasks_grid(
 
         app_hex = get_project_hex(t["app"])
         safe_app = GLib.markup_escape_text(t["app"])
+        ver_s = t.get("ver_str") or format_app_version(t.get("ver_num"))
         lbl_app = Gtk.Label(xalign=0)
-        lbl_app.set_markup(f'<span foreground="{app_hex}" weight="bold">{safe_app}</span>')
+        if ver_s and ver_s not in t["app"]:
+            safe_ver = GLib.markup_escape_text(ver_s)
+            lbl_app.set_markup(
+                f'<span foreground="{app_hex}" weight="bold">{safe_app}</span> '
+                f'<span foreground="#8fa6bf">{safe_ver}</span>'
+            )
+        else:
+            lbl_app.set_markup(f'<span foreground="{app_hex}" weight="bold">{safe_app}</span>')
+        p_cls = t.get("plan_class") or ""
+        if ver_s or p_cls:
+            tip_parts = [t["app"]]
+            if ver_s:
+                tip_parts.append(f"v{ver_s}")
+            if p_cls:
+                tip_parts.append(f"({p_cls})")
+            lbl_app.set_tooltip_text(" ".join(tip_parts))
 
         lbl_name = Gtk.Label(label=t["name"], xalign=0, hexpand=True, ellipsize=3)
 
@@ -235,22 +288,34 @@ def populate_tasks_grid(
         lbl_st.add_css_class("status-ok" if t["state_key"] == "running" else ("status-err" if t["state_key"] == "error" else "status-warn"))
 
         pbar = Gtk.ProgressBar(fraction=t["fraction"], show_text=True)
-        pbar.set_size_request(185, -1)
+        pbar.set_size_request(175, -1)
         pct = t["fraction"] * 100
         pbar.add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
 
         dl_alert = task_deadline_alert(t)
+        dl_short = t.get("deadline_short") or format_deadline_short(t.get("deadline_ts"))
         rem_txt = f"! {t['remaining']}" if dl_alert else t["remaining"]
+        dl_txt = f"! {dl_short}" if dl_alert else dl_short
         lbl_rem = Gtk.Label(label=rem_txt, xalign=1)
+        lbl_dl = Gtk.Label(label=dl_txt, xalign=1)
         if dl_alert == "critical":
+            tip = f"Deadline critical (<=3h/overdue): {t.get('deadline', 'N/A')}"
             lbl_rem.add_css_class("status-err")
-            lbl_rem.set_tooltip_text(f"Deadline critical (<=3h/overdue): {t.get('deadline', 'N/A')}")
+            lbl_rem.set_tooltip_text(tip)
+            lbl_dl.add_css_class("status-err")
+            lbl_dl.set_tooltip_text(tip)
         elif dl_alert == "warn":
+            tip = f"Deadline approaching (<=12h): {t.get('deadline', 'N/A')}"
             lbl_rem.add_css_class("status-warn")
-            lbl_rem.set_tooltip_text(f"Deadline approaching (<=12h): {t.get('deadline', 'N/A')}")
+            lbl_rem.set_tooltip_text(tip)
+            lbl_dl.add_css_class("status-warn")
+            lbl_dl.set_tooltip_text(tip)
         else:
+            tip = f"Deadline: {t.get('deadline', 'N/A')}"
             lbl_rem.add_css_class("accent")
-            lbl_rem.set_tooltip_text(f"Deadline: {t.get('deadline', 'N/A')}")
+            lbl_rem.set_tooltip_text(tip)
+            lbl_dl.add_css_class("muted")
+            lbl_dl.set_tooltip_text(tip)
 
         act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         btn_info = Gtk.Button(label="ℹ")
@@ -277,7 +342,8 @@ def populate_tasks_grid(
         grid.attach(lbl_st, 3 + col_off, r_idx, 1, 1)
         grid.attach(pbar, 4 + col_off, r_idx, 1, 1)
         grid.attach(lbl_rem, 5 + col_off, r_idx, 1, 1)
-        grid.attach(act_box, 6 + col_off, r_idx, 1, 1)
+        grid.attach(lbl_dl, 6 + col_off, r_idx, 1, 1)
+        grid.attach(act_box, 7 + col_off, r_idx, 1, 1)
 
     container.append(grid)
 
