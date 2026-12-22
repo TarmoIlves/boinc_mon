@@ -4,13 +4,14 @@ HELP_SECTIONS = (
     (
         "Navigation & Views",
         (
-            ("◀ / ▶  or  h / l  or  Click", "Switch active BOINC host (also Left/Right arrows in GTK 4)"),
-            ("1 – 4  or  Tab  or  Click", "Switch tab: Running, All Tasks, Transfers, Fleet Overview"),
+            ("◀ / ▶  or  Ctrl+← / Ctrl+→", "Switch active BOINC host (h / l in TUI, ← / → or Ctrl+← / Ctrl+→ in GTK 4)"),
+            ("1 – 4  (or Ctrl+1–4 / Tab)", "Switch tab: Running, All Tasks, Transfers, Fleet Overview"),
+            ("F5  /  Ctrl+R  (GTK 4)", "Refresh active host status immediately"),
             ("↑ / ↓  or  j / k", "Move row selection in TUI task, transfer, or fleet lists"),
             ("PgUp / PgDn  or  Wheel", "Scroll long task or transfer lists in TUI"),
             ("?  or  F1  (or ☰ → Help)", "Open this Help & Shortcuts reference"),
             ("V  (or ☰ → About / Updates)", "About BOINC Monitor, version/links, check for updates, or toggle startup check"),
-            ("t  /  ☰ → App Preferences", "Cycle color theme in TUI / open Settings dialog in GTK 4"),
+            ("t  /  Ctrl+,  (☰ → App Prefs)", "Cycle color theme in TUI / open Settings dialog in GTK 4"),
             ("q  /  Ctrl+C", "Quit and cleanly close RPC & SSH sockets"),
         ),
     ),

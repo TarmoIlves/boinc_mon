@@ -361,6 +361,7 @@ class ProjectsPanel(Gtk.Box):
         lbl_p.add_css_class("section-title")
         btn_attach = Gtk.Button(label="+ Attach Project")
         btn_attach.add_css_class("mini-btn")
+        btn_attach.set_tooltip_text("Attach a new BOINC project to this host (a)")
         btn_attach.connect("clicked", self._open_attach_dialog)
         top_bar.append(lbl_p)
         top_bar.append(btn_attach)
@@ -434,6 +435,7 @@ class ProjectsPanel(Gtk.Box):
 
                 btn_upd = Gtk.Button(label="↻ Update")
                 btn_upd.add_css_class("mini-btn")
+                btn_upd.set_tooltip_text("Contact project scheduler to report results & request work")
                 btn_upd.connect(
                     "clicked",
                     lambda b, k=key: self.on_project_action(self._widgets[k]["data"], "update", btn=b),
@@ -506,5 +508,13 @@ class ProjectsPanel(Gtk.Box):
             w["st"].remove_css_class("status-warn")
             w["st"].add_css_class("status-ok" if p["status_key"] == "active" else "status-warn")
             w["btn_nnt"].set_label("Allow Tasks" if p["no_new_tasks"] else "No New Tasks")
+            w["btn_nnt"].set_tooltip_text(
+                "Allow downloading new tasks from this project"
+                if p["no_new_tasks"]
+                else "Finish existing tasks without downloading new work"
+            )
             w["btn_sus"].set_label("Resume" if p["suspended"] else "Suspend")
+            w["btn_sus"].set_tooltip_text(
+                "Resume tasks for this project" if p["suspended"] else "Pause all tasks for this project"
+            )
 

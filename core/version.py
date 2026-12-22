@@ -10,7 +10,7 @@ import webbrowser
 
 APP_NAME = "BOINC Monitor"
 APP_SLUG = "boinc_mon"
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.5.3"
 APP_DESCRIPTION = "Zero-dependency GTK 4 desktop and interactive Terminal monitor for local and remote BOINC clients"
 APP_AUTHOR = "Tarmo Ilves"
 APP_LICENSE = "MIT License"

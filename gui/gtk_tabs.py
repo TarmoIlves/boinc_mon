@@ -122,9 +122,11 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 btn_info.connect("clicked", lambda *_, k=tname: self.on_task_action(self._widgets[k]["data"], "properties"))
                 btn_sus = Gtk.Button(label="⏸")
                 btn_sus.add_css_class("mini-btn")
+                btn_sus.set_tooltip_text("Suspend task")
                 btn_sus.connect("clicked", lambda *_, k=tname: self.on_task_action(self._widgets[k]["data"], "suspend"))
                 btn_ab = Gtk.Button(label="✕")
                 btn_ab.add_css_class("mini-btn")
+                btn_ab.set_tooltip_text("Abort task")
                 btn_ab.connect("clicked", lambda *_, k=tname: self.on_task_action(self._widgets[k]["data"], "abort"))
                 act_box.append(btn_info)
                 act_box.append(btn_sus)
@@ -326,10 +328,12 @@ def populate_tasks_grid(
         toggle_act = "resume" if t["suspended"] else "suspend"
         btn_toggle = Gtk.Button(label="▶" if t["suspended"] else "⏸")
         btn_toggle.add_css_class("mini-btn")
+        btn_toggle.set_tooltip_text("Resume task" if t["suspended"] else "Suspend task")
         btn_toggle.connect("clicked", lambda *_, task=t, act=toggle_act: on_task_action(task, act))
 
         btn_abort = Gtk.Button(label="✕")
         btn_abort.add_css_class("mini-btn")
+        btn_abort.set_tooltip_text("Abort task")
         btn_abort.connect("clicked", lambda *_, task=t: on_task_action(task, "abort"))
 
         act_box.append(btn_info)
@@ -387,6 +391,7 @@ def populate_transfers_grid(container, transfers, on_retry_transfer, on_abort_tr
         act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         btn_retry = Gtk.Button(label="↻ Retry")
         btn_retry.add_css_class("mini-btn")
+        btn_retry.set_tooltip_text("Retry file transfer now")
         btn_retry.connect("clicked", lambda *_, item=ft: on_retry_transfer(item))
         act_box.append(btn_retry)
 

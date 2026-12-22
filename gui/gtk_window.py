@@ -4,7 +4,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk, Pango
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info, update_check
 from core.notifications import NotificationTracker
@@ -97,11 +97,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         )
         self._apply_theme()
 
+        key_capture = Gtk.EventControllerKey()
+        key_capture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_capture.connect("key-pressed", self._on_key_pressed_capture)
+        self.add_controller(key_capture)
+
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect("key-pressed", self._on_key_pressed)
         self.add_controller(key_ctrl)
 
         header = Gtk.HeaderBar()
+        header.set_title_widget(Gtk.Box())
         self.set_titlebar(header)
 
         left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -138,16 +144,24 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
         self.btn_notices = Gtk.Button(label="🔔 0", visible=False)
         self.btn_notices.add_css_class("accent")
-        self.btn_notices.set_tooltip_text("Unread BOINC / project notices — click to view")
+        self.btn_notices.set_tooltip_text("Unread BOINC / project notices — click to view (N)")
         self.btn_notices.connect("clicked", self._open_notices)
 
         self.btn_prev = Gtk.Button(label="◀")
+        self.btn_prev.set_tooltip_text("Previous host (← / Ctrl+←)")
         self.btn_prev.connect("clicked", lambda *_: self._switch_host(-1))
         self.lbl_host = Gtk.Label(label="Localhost")
         self.lbl_host.add_css_class("accent")
-        self.lbl_host.set_margin_start(6)
-        self.lbl_host.set_margin_end(6)
+        self.lbl_host.set_xalign(0.5)
+        self.lbl_host.set_single_line_mode(True)
+        self.lbl_host.set_width_chars(20)
+        self.lbl_host.set_max_width_chars(20)
+        self.lbl_host.set_ellipsize(Pango.EllipsizeMode.END)
+        self.lbl_host.set_margin_start(4)
+        self.lbl_host.set_margin_end(4)
+        self.lbl_host.set_tooltip_text("Active host — switch with ◀ / ▶ or ← / → (Ctrl+← / Ctrl+→)")
         self.btn_next = Gtk.Button(label="▶")
+        self.btn_next.set_tooltip_text("Next host (→ / Ctrl+→)")
         self.btn_next.connect("clicked", lambda *_: self._switch_host(1))
 
         self._menu_popover = Gtk.Popover()
@@ -171,11 +185,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             lbl.add_css_class("menu-section-title")
             col.append(lbl)
 
-        def add_menu_btn(col, label, cb, css_class=None):
+        def add_menu_btn(col, label, cb, css_class=None, tooltip=None):
             b = Gtk.Button(label=label)
             b.add_css_class("menu-item-btn")
             if css_class:
                 b.add_css_class(css_class)
+            if tooltip:
+                b.set_tooltip_text(tooltip)
             child = b.get_child()
             if isinstance(child, Gtk.Label):
                 child.set_xalign(0)
@@ -184,31 +200,31 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             return b
 
         add_menu_hdr(col_left, "ACTIVITY & CONTROL")
-        self._mi_snooze_cpu = add_menu_btn(col_left, "💤 Snooze CPU (1h)", self._on_snooze_cpu)
-        self._mi_snooze_gpu = add_menu_btn(col_left, "💤 Snooze GPU (1h)", self._on_snooze_gpu)
-        add_menu_btn(col_left, "↻ Retry Network Now", lambda b: self._run_action(boinc_actions.network_available))
-        add_menu_btn(col_left, "⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks))
-        add_menu_btn(col_left, "⏻ Shut Down Client", self._confirm_shutdown_client, css_class="status-err")
+        self._mi_snooze_cpu = add_menu_btn(col_left, "💤 Snooze CPU (1h)", self._on_snooze_cpu, tooltip="Temporarily suspend CPU computing for 1 hour")
+        self._mi_snooze_gpu = add_menu_btn(col_left, "💤 Snooze GPU (1h)", self._on_snooze_gpu, tooltip="Temporarily suspend GPU computing for 1 hour")
+        add_menu_btn(col_left, "↻ Retry Network Now", lambda b: self._run_action(boinc_actions.network_available), tooltip="Retry deferred network communications")
+        add_menu_btn(col_left, "⏱ Run CPU Benchmarks", lambda b: self._run_action(boinc_actions.run_benchmarks), tooltip="Run BOINC CPU floating-point & integer benchmarks")
+        add_menu_btn(col_left, "⏻ Shut Down Client", self._confirm_shutdown_client, css_class="status-err", tooltip="Gracefully shut down the connected BOINC client daemon")
         col_left.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         add_menu_hdr(col_left, "CONFIGURATION")
-        add_menu_btn(col_left, "⚡ Computing Preferences", self._open_computing_prefs)
-        add_menu_btn(col_left, "📄 Edit cc_config.xml", self._open_cc_config)
-        add_menu_btn(col_left, "🌐 Proxy Settings", self._open_proxy_settings)
+        add_menu_btn(col_left, "⚡ Computing Preferences", self._open_computing_prefs, tooltip="Edit BOINC computing preferences via GUI RPC (p)")
+        add_menu_btn(col_left, "📄 Edit cc_config.xml", self._open_cc_config, tooltip="Edit & reload cc_config.xml via GUI RPC (R)")
+        add_menu_btn(col_left, "🌐 Proxy Settings", self._open_proxy_settings, tooltip="Configure HTTP / SOCKS proxy via GUI RPC (y)")
 
         add_menu_hdr(col_right, "INSPECTORS & REPORTS")
-        add_menu_btn(col_right, "💾 Disk Usage Breakdown", self._open_disk_usage)
-        add_menu_btn(col_right, "📈 Credit Statistics", self._open_statistics)
-        self._mi_notices = add_menu_btn(col_right, "🔔 Project Notices", self._open_notices)
-        add_menu_btn(col_right, "ℹ Host Info & Specs", self._open_host_info)
+        add_menu_btn(col_right, "💾 Disk Usage Breakdown", self._open_disk_usage, tooltip="Inspect BOINC & per-project disk usage (D)")
+        add_menu_btn(col_right, "📈 Credit Statistics", self._open_statistics, tooltip="View daily credit statistics & charts (G)")
+        self._mi_notices = add_menu_btn(col_right, "🔔 Project Notices", self._open_notices, tooltip="View BOINC & project notices (N)")
+        add_menu_btn(col_right, "ℹ Host Info & Specs", self._open_host_info, tooltip="View host CPU, benchmark, RAM & OS details (i)")
         col_right.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         add_menu_hdr(col_right, "APPLICATION")
-        add_menu_btn(col_right, "⚙ App Preferences", self._open_settings)
-        add_menu_btn(col_right, "⬆ Check for Updates", lambda *_: self._check_updates_async(force=True))
-        add_menu_btn(col_right, "? Help & Shortcuts (? / F1)", self._open_help)
-        add_menu_btn(col_right, "⚡ About BOINC Monitor", self._open_about)
+        add_menu_btn(col_right, "⚙ App Preferences", self._open_settings, tooltip="Configure hosts, theme, font scale & notifications (Ctrl+,)")
+        add_menu_btn(col_right, "⬆ Check for Updates", lambda *_: self._check_updates_async(force=True), tooltip="Check GitHub for newer boinc_mon releases")
+        add_menu_btn(col_right, "? Help & Shortcuts (? / F1)", self._open_help, tooltip="Show keyboard shortcuts & status indicators (F1 / ?)")
+        add_menu_btn(col_right, "⚡ About BOINC Monitor", self._open_about, tooltip="Version, project links & build info")
 
         btn_menu = Gtk.MenuButton(label="☰", popover=self._menu_popover)
-        btn_menu.set_tooltip_text("Actions, Tools, Settings & Help")
+        btn_menu.set_tooltip_text("Actions, Tools, Settings & Help  (F1 / ? for Help, F5 / Ctrl+R to Refresh)")
 
         for w in (
             self.dd_cpu_mode,
@@ -261,7 +277,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         tasks_card.add_css_class("card-box")
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
         self.stack.connect("notify::visible-child-name", lambda *_: self._poll_async())
-        tasks_card.append(Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START))
+        self._tab_switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START)
+        tasks_card.append(self._tab_switcher)
 
         self.running_panel = RunningTasksPanel(
             self._on_task_action,
@@ -324,6 +341,19 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
         self.fleet_panel = FleetPanel(self._jump_to_host, self._on_fleet_bulk_action)
         self.stack.add_titled(self.fleet_panel, "fleet", "Fleet Overview")
+
+        tab_tips = (
+            "Running Tasks — currently executing workunits (1 / Ctrl+1)",
+            "All Tasks — full queue with filter, search & batch actions (2 / Ctrl+2)",
+            "File Transfers — active & pending uploads/downloads (3 / Ctrl+3)",
+            "Fleet Overview — multi-host summary & bulk actions (4 / Ctrl+4)",
+        )
+        tab_btn = self._tab_switcher.get_first_child()
+        for tip in tab_tips:
+            if tab_btn is None:
+                break
+            tab_btn.set_tooltip_text(tip)
+            tab_btn = tab_btn.get_next_sibling()
 
         tasks_card.append(self.stack)
 
@@ -553,8 +583,47 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         interval = max(1, int(self.cfg.get("refresh_seconds", 2)))
         self._timer_id = GLib.timeout_add_seconds(interval, self._poll_async)
 
-    def _on_key_pressed(self, _ctrl, keyval, _keycode, _state):
+    def _on_key_pressed_capture(self, _ctrl, keyval, _keycode, state):
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
+        if keyval == Gdk.KEY_F1 and not ctrl and not alt:
+            self._open_help()
+            return True
+        if keyval == Gdk.KEY_F5 and not alt:
+            self._poll_async()
+            return True
+        if ctrl and not alt:
+            if keyval == Gdk.KEY_Left:
+                if isinstance(self.get_focus(), Gtk.Editable):
+                    return False
+                self._switch_host(-1)
+                return True
+            if keyval == Gdk.KEY_Right:
+                if isinstance(self.get_focus(), Gtk.Editable):
+                    return False
+                self._switch_host(1)
+                return True
+            tab_map = {
+                Gdk.KEY_1: "running",
+                Gdk.KEY_2: "all",
+                Gdk.KEY_3: "transfers",
+                Gdk.KEY_4: "fleet",
+            }
+            if keyval in tab_map:
+                self.stack.set_visible_child_name(tab_map[keyval])
+                return True
+            if keyval in (Gdk.KEY_r, Gdk.KEY_R):
+                self._poll_async()
+                return True
+            if keyval == Gdk.KEY_comma:
+                self._open_settings()
+                return True
+        return False
+
+    def _on_key_pressed(self, _ctrl, keyval, _keycode, state):
         if isinstance(self.get_focus(), Gtk.Editable):
+            return False
+        if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
             return False
         if keyval == Gdk.KEY_Left:
             self._switch_host(-1)
@@ -562,8 +631,30 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if keyval == Gdk.KEY_Right:
             self._switch_host(1)
             return True
+        tab_map = {
+            Gdk.KEY_1: "running",
+            Gdk.KEY_2: "all",
+            Gdk.KEY_3: "transfers",
+            Gdk.KEY_4: "fleet",
+        }
+        if keyval in tab_map:
+            self.stack.set_visible_child_name(tab_map[keyval])
+            return True
         if keyval in (Gdk.KEY_F1, Gdk.KEY_question):
             self._open_help()
+            return True
+        dialog_map = {
+            Gdk.KEY_a: self.projects_panel._open_attach_dialog,
+            Gdk.KEY_D: self._open_disk_usage,
+            Gdk.KEY_G: self._open_statistics,
+            Gdk.KEY_N: self._open_notices,
+            Gdk.KEY_i: self._open_host_info,
+            Gdk.KEY_p: self._open_computing_prefs,
+            Gdk.KEY_R: self._open_cc_config,
+            Gdk.KEY_y: self._open_proxy_settings,
+        }
+        if keyval in dialog_map:
+            dialog_map[keyval]()
             return True
         return False
 
@@ -901,7 +992,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             GLib.idle_add(self._poll_async)
 
         prefix = f"[{self.host_idx + 1}/{host_count}] " if host_count > 1 else ""
-        self.lbl_host.set_text(f"{prefix}{active['name']}")
+        host_disp = f"{prefix}{active['name']}"
+        self.lbl_host.set_text(host_disp)
+        h_addr_lbl = active.get("host") or "localhost"
+        if host_count > 1:
+            self.lbl_host.set_tooltip_text(
+                f"{host_disp} ({h_addr_lbl})\nSwitch hosts: ◀ / ▶ or ← / → (Ctrl+← / Ctrl+→)"
+            )
+        else:
+            self.lbl_host.set_tooltip_text(f"{host_disp} ({h_addr_lbl})")
         self.btn_prev.set_sensitive(host_count > 1)
         self.btn_next.set_sensitive(host_count > 1)
 
