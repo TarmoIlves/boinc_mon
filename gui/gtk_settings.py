@@ -182,6 +182,14 @@ class SettingsDialog(Gtk.Window):
         hosts_box.set_margin_end(12)
         hosts_box.set_margin_bottom(12)
 
+        lbl_hosts_tip = Gtk.Label(
+            label="Tip: Leave Host blank for default local BOINC (port 31416), or use host:port (e.g. 127.0.0.1:31418) for extra instances.",
+            xalign=0,
+            wrap=True,
+        )
+        lbl_hosts_tip.add_css_class("muted")
+        hosts_box.append(lbl_hosts_tip)
+
         scroll_h = Gtk.ScrolledWindow(vexpand=True)
         self.host_rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         scroll_h.set_child(self.host_rows_box)
@@ -258,7 +266,8 @@ class SettingsDialog(Gtk.Window):
     def _add_host_row(self, name, host, passwd, ssh_user="", ssh_port=22, ssh_enabled=True):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         e_name = Gtk.Entry(placeholder_text="Name", text=name, hexpand=True)
-        e_host = Gtk.Entry(placeholder_text="IP / Host (blank=local)", text=host, hexpand=True)
+        e_host = Gtk.Entry(placeholder_text="Host[:port] (blank=local)", text=host, hexpand=True)
+        e_host.set_tooltip_text("Hostname or IP, optionally with :port (e.g. 127.0.0.1:31418 for a second BOINC instance)")
         e_pass = Gtk.Entry(placeholder_text="RPC Passwd", text=passwd, visibility=False, hexpand=True)
         e_user = Gtk.Entry(placeholder_text="SSH User", text=ssh_user, width_chars=10)
         e_port = Gtk.Entry(placeholder_text="22", text=str(ssh_port or 22), width_chars=5)

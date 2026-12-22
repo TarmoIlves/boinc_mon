@@ -186,11 +186,27 @@ def format_uptime(seconds):
         return f"{hours}h {mins}m"
     return f"{mins}m"
 
+def strip_host_port(host):
+    """Strip optional BOINC RPC :port suffix from host strings (IPv4, hostname, or [IPv6]:port)."""
+    raw = (host or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end_br = raw.find("]")
+        if end_br != -1:
+            return raw[1:end_br].strip()
+    if raw.count(":") == 1:
+        base, p_str = raw.rsplit(":", 1)
+        if base and p_str.isdigit():
+            return base.strip()
+    return raw
+
+
 def is_local_host(host):
     if not host:
         return True
-    h = host.strip().lower()
-    if h in _LOCAL_NAMES:
+    h = strip_host_port(host).lower()
+    if not h or h in _LOCAL_NAMES:
         return True
     try:
         return h in {socket.gethostname().lower(), socket.getfqdn().lower()}
@@ -198,7 +214,7 @@ def is_local_host(host):
         return False
 
 def set_session_secret(host, user, port, secret):
-    key = (host.strip().lower(), user or getpass.getuser(), int(port or 22))
+    key = (strip_host_port(host).lower(), user or getpass.getuser(), int(port or 22))
     if secret:
         _SESSION_SECRETS[key] = secret
     else:
@@ -231,6 +247,7 @@ def _ensure_askpass():
 def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=None):
     """Build OS-appropriate OpenSSH invocation (ControlMaster on POSIX, direct on Windows)."""
     plat = platform_name or sys.platform
+    clean_host = strip_host_port(host)
     cmd = ["ssh"]
     if plat != "win32":
         eff_uid = uid if uid is not None else getattr(os, "getuid", lambda: 0)()
@@ -244,7 +261,7 @@ def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=Non
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", "NumberOfPasswordPrompts=1",
         "-p", str(int(port or 22)),
-        f"{user}@{host}",
+        f"{user}@{clean_host}",
         "python3", "-",
     ])
     return cmd
@@ -277,9 +294,10 @@ def _error_snapshot(err_msg):
     }
 
 def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
+    clean_host = strip_host_port(host)
     user = (ssh_user or "").strip() or getpass.getuser()
     port = int(ssh_port or 22)
-    key = (host.strip().lower(), user, port)
+    key = (clean_host.lower(), user, port)
 
     env = os.environ.copy()
     env["SSH_ASKPASS"] = _ensure_askpass()
@@ -287,8 +305,8 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
     env["BOINC_MON_SSH_SECRET"] = _SESSION_SECRETS.get(key, "")
     env.setdefault("DISPLAY", ":0")
 
-    _ACTIVE_TARGETS.add((host.strip(), user, port))
-    cmd = build_ssh_command(host, user, port, timeout=timeout)
+    _ACTIVE_TARGETS.add((clean_host, user, port))
+    cmd = build_ssh_command(clean_host, user, port, timeout=timeout)
     run_kwargs = {
         "input": _REMOTE_PROBE,
         "capture_output": True,

@@ -684,7 +684,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._poll_async()
 
     def _prompt_ssh_secret(self, host_cfg):
-        host = host_cfg.get("host") or ""
+        host = ssh_telemetry.strip_host_port(host_cfg.get("host") or "")
         user = host_cfg.get("ssh_user") or ""
         port = int(host_cfg.get("ssh_port") or 22)
         target = f"{user}@{host}" if user else host
@@ -1026,7 +1026,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
         self.telemetry_panel.update(hw, active)
         if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":
-            h_key = (active.get("host"), active.get("ssh_user"), active.get("ssh_port", 22))
+            h_key = (ssh_telemetry.strip_host_port(active.get("host")), active.get("ssh_user"), active.get("ssh_port", 22))
             if h_key not in self._prompted_ssh_hosts:
                 self._prompted_ssh_hosts.add(h_key)
                 self._prompt_ssh_secret(active)

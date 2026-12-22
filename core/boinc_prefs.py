@@ -306,16 +306,29 @@ def _connect_and_auth(h_name, port, passwd, timeout):
         raise
 
 
+def parse_rpc_host_port(raw_host, default_port=31416):
+    """Parse 'host', 'host:port', '[ipv6]', or '[ipv6]:port' into (host, port)."""
+    s = (raw_host or "").strip() or "127.0.0.1"
+    if s.startswith("["):
+        end_br = s.find("]")
+        if end_br != -1:
+            h_name = s[1:end_br].strip() or "127.0.0.1"
+            rest = s[end_br + 1:].strip()
+            if rest.startswith(":") and rest[1:].isdigit():
+                return h_name, int(rest[1:])
+            return h_name, default_port
+    if s.count(":") == 1:
+        h_name, p_str = s.rsplit(":", 1)
+        if h_name and p_str.isdigit():
+            return h_name.strip(), int(p_str)
+    return s, default_port
+
+
 def _rpc_call(host_cfg, cwd, request_xml, timeout=4.0):
     """Send an authenticated BOINC GUI RPC request over TCP (port 31416) with socket reuse."""
     raw_host = (host_cfg.get("host") if isinstance(host_cfg, dict) else None) or "127.0.0.1"
     passwd = (host_cfg.get("passwd") if isinstance(host_cfg, dict) else None) or cwd or find_local_passwd() or ""
-
-    if ":" in raw_host and not raw_host.startswith("["):
-        h_name, p_str = raw_host.rsplit(":", 1)
-        port = int(p_str)
-    else:
-        h_name, port = raw_host, 31416
+    h_name, port = parse_rpc_host_port(raw_host)
 
     key = (h_name, port, passwd)
 

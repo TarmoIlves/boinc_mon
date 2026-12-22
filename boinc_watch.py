@@ -266,7 +266,7 @@ def _prompt_detach(projects, data_dir, h_addr, h_pass):
     return f"Detached {target['name']}" if ok else f"Err: {msg}"
 
 def _prompt_ssh_cli(host_cfg):
-    host = host_cfg.get("host") or ""
+    host = ssh_telemetry.strip_host_port(host_cfg.get("host") or "")
     user = host_cfg.get("ssh_user") or ""
     port = int(host_cfg.get("ssh_port") or 22)
     target = f"{user}@{host}" if user else host
@@ -468,7 +468,7 @@ def main():
             notice = ""
 
             if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":
-                h_key = (active.get("host"), active.get("ssh_user"), active.get("ssh_port", 22))
+                h_key = (ssh_telemetry.strip_host_port(active.get("host")), active.get("ssh_user"), active.get("ssh_port", 22))
                 if h_key not in prompted_ssh_hosts:
                     prompted_ssh_hosts.add(h_key)
                     notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))

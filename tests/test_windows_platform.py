@@ -103,6 +103,35 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         self.assertEqual(hdr[:4], b"\x00\x00\x01\x00")
         self.assertGreaterEqual(int.from_bytes(hdr[4:6], "little"), 5)
 
+    def test_multi_instance_host_port_for_rpc_local_and_ssh(self):
+        from core import boinc_prefs
+
+        self.assertEqual(ssh_telemetry.strip_host_port("127.0.0.1:31418"), "127.0.0.1")
+        self.assertEqual(ssh_telemetry.strip_host_port("localhost:31418"), "localhost")
+        self.assertEqual(ssh_telemetry.strip_host_port("192.168.1.50:31418"), "192.168.1.50")
+        self.assertEqual(ssh_telemetry.strip_host_port("[::1]:31418"), "::1")
+        self.assertEqual(ssh_telemetry.strip_host_port("::1"), "::1")
+
+        self.assertTrue(ssh_telemetry.is_local_host("127.0.0.1:31418"))
+        self.assertTrue(ssh_telemetry.is_local_host("localhost:31418"))
+        self.assertTrue(ssh_telemetry.is_local_host("[::1]:31418"))
+        self.assertFalse(ssh_telemetry.is_local_host("192.168.1.50:31418"))
+
+        self.assertEqual(boinc_prefs.parse_rpc_host_port("127.0.0.1:31418"), ("127.0.0.1", 31418))
+        self.assertEqual(boinc_prefs.parse_rpc_host_port("[::1]:31418"), ("::1", 31418))
+        self.assertEqual(boinc_prefs.parse_rpc_host_port("::1"), ("::1", 31416))
+        self.assertEqual(boinc_prefs.parse_rpc_host_port("192.168.1.50"), ("192.168.1.50", 31416))
+
+        # SSH command strips :31418 so SSH connects to port 22 on 192.168.1.50
+        cmd = ssh_telemetry.build_ssh_command("192.168.1.50:31418", "tarmo", 22, platform_name="win32")
+        self.assertEqual(cmd[-3:], ["tarmo@192.168.1.50", "python3", "-"])
+
+        # Session secret stored for host:31418 is shared with base host (same physical machine)
+        ssh_telemetry.set_session_secret("192.168.1.50:31418", "tarmo", 22, "s3cr3t")
+        self.assertEqual(ssh_telemetry._SESSION_SECRETS.get(("192.168.1.50", "tarmo", 22)), "s3cr3t")
+        ssh_telemetry.set_session_secret("192.168.1.50", "tarmo", 22, "")
+        self.assertNotIn(("192.168.1.50", "tarmo", 22), ssh_telemetry._SESSION_SECRETS)
+
 
 if __name__ == "__main__":
     unittest.main()
