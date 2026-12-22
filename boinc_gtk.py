@@ -224,7 +224,18 @@ def _run_smoke_test(out_file=None):
                             errors.append("StatisticsDialog DrawingArea draw_func never fired (Cairo foreign struct missing?)")
                         else:
                             lines.append(f"STATS_DRAW_OK calls={len(draw_calls)} sample={draw_calls[0]}")
-                        self.quit()
+                        try:
+                            dlg.destroy()
+                        except Exception:
+                            pass
+                        win.set_visible(False)
+                        win._quit_from_tray()
+                        if not win._closing or win._timer_id is not None or win.tray.is_active:
+                            errors.append(
+                                f"Clean shutdown check failed: closing={win._closing} timer={win._timer_id} tray={win.tray.is_active}"
+                            )
+                        else:
+                            lines.append("CLEAN_SHUTDOWN_OK=True")
                         return False
 
                     GLib.timeout_add(600, _finish)
@@ -258,10 +269,34 @@ def main():
 
     try:
         app = _create_app()
-        return app.run(None)
+        rc = int(app.run(None) or 0)
     except Exception:
         _report_startup_error(traceback.format_exc())
         return 1
+
+    # Ensure sockets and tray resources are released before process termination
+    try:
+        from core import boinc_prefs, ssh_telemetry
+        boinc_prefs.close_all_rpc_sockets()
+        ssh_telemetry.close_all_sockets()
+    except Exception:
+        pass
+    try:
+        from gui.gtk_tray import _cleanup_win32_tray_on_exit
+        _cleanup_win32_tray_on_exit()
+    except Exception:
+        pass
+
+    if sys.platform == "win32":
+        try:
+            if sys.stdout is not None:
+                sys.stdout.flush()
+            if sys.stderr is not None:
+                sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(rc)
+    return rc
 
 
 if __name__ == "__main__":

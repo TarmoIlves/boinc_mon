@@ -63,6 +63,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._all_task_query = ""
         self._selected_all_tasks = set()
         self._force_quit = False
+        self._closing = False
         self._update_result = None
         self._checking_updates = False
         self._notif_tracker = NotificationTracker()
@@ -361,16 +362,16 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.present()
         return False
 
-    def _quit_from_tray(self):
-        self._force_quit = True
-        self.close()
-        return False
-
-    def _on_close_request(self, *_):
-        if not self._force_quit and self.cfg.get("minimize_to_tray", False) and self.tray.is_active:
-            self.set_visible(False)
-            return True
-
+    def _perform_shutdown(self):
+        if self._closing:
+            return
+        self._closing = True
+        if self._timer_id is not None:
+            try:
+                GLib.source_remove(self._timer_id)
+            except Exception:
+                pass
+            self._timer_id = None
         self.tray.stop()
         boinc_prefs.close_all_rpc_sockets()
         ssh_telemetry.close_all_sockets()
@@ -383,6 +384,25 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                     self.cfg["window_width"] = w
                     self.cfg["window_height"] = h
             config_manager.save_config(self.cfg)
+
+    def _quit_from_tray(self):
+        self._force_quit = True
+        self._perform_shutdown()
+        app = self.get_application()
+        self.destroy()
+        if app is not None:
+            app.quit()
+        return False
+
+    def _on_close_request(self, *_):
+        if not self._force_quit and self.cfg.get("minimize_to_tray", False) and self.tray.is_active:
+            self.set_visible(False)
+            return True
+
+        self._perform_shutdown()
+        app = self.get_application()
+        if app is not None:
+            GLib.idle_add(lambda a=app: (a.quit(), False)[1])
         return False
 
     def _jump_to_host(self, target_idx):
@@ -817,6 +837,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         return False
 
     def _poll_async(self):
+        if self._closing:
+            return False
         if self._fetching:
             return True
         self._fetching = True
@@ -872,6 +894,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, err):
         self._fetching = False
+        if self._closing:
+            return False
         if self._pending_refresh:
             self._pending_refresh = False
             GLib.idle_add(self._poll_async)
