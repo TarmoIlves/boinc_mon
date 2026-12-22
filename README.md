@@ -56,7 +56,18 @@ Download the latest release assets from [GitHub Releases](https://github.com/Tar
 >
 > **Graphics renderer:** On Windows, `boinc-mon.exe` uses the Cairo renderer (`GSK_RENDERER=cairo`) by default for maximum compatibility (including older Intel HD Graphics) and zero GPU/VRAM overhead on crunching rigs. Set `BOINC_MON_RENDERER=gl` or `vulkan` if you want to override it.
 
-### Linux — Option 1: Install via `pipx` or `pip` (Recommended)
+### Linux — Option 1: Debian / Ubuntu / Linux Mint (`.deb` Package — Recommended)
+
+Download `boinc-mon_<version>_all.deb` from [GitHub Releases](https://github.com/TarmoIlves/boinc_mon/releases) and install with `apt` (automatically installs GTK 4 bindings, desktop menu entry, lightning icon, and both `boinc-gtk` & `boinc-watch` commands):
+
+```bash
+sudo apt install ./boinc-mon_*_all.deb
+
+# Uninstall cleanly anytime
+sudo apt remove boinc-mon
+```
+
+### Linux — Option 2: Install via `pipx` or `pip`
 
 ```bash
 # Install via pipx (keeps system PyGObject/GTK 4 accessible)
@@ -68,7 +79,7 @@ pip install --user git+https://github.com/TarmoIlves/boinc_mon.git
 
 Once installed, run `boinc-watch` (Terminal UI) or `boinc-gtk` (GTK 4 Desktop UI) from anywhere.
 
-### Linux — Option 2: Run from Source
+### Linux — Option 3: Run from Source
 
 ```bash
 git clone https://github.com/TarmoIlves/boinc_mon.git

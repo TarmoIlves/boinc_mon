@@ -1,0 +1,55 @@
+name: Build Debian/Ubuntu (.deb)
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Build .deb package
+        run: |
+          chmod +x packaging/debian/build_deb.sh
+          ./packaging/debian/build_deb.sh
+          dpkg-deb --info dist/boinc-mon_*_all.deb
+          dpkg-deb --contents dist/boinc-mon_*_all.deb
+
+      - name: Verify .deb install, smoke test, and clean uninstall
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/boinc-mon_*_all.deb
+          test -x /usr/bin/boinc-gtk
+          test -x /usr/bin/boinc-watch
+          test -x /usr/lib/boinc-mon/core/ssh_askpass.py
+          test -f /usr/share/applications/org.boinc.terminal.monitor.desktop
+          test -f /usr/share/icons/hicolor/scalable/apps/boinc-mon.svg
+          boinc-gtk --smoke-test
+          python3 -c 'import sys; sys.path.insert(0, "/usr/lib/boinc-mon"); import boinc_watch; print("TUI import OK")'
+          sudo apt-get remove -y boinc-mon
+          test ! -e /usr/lib/boinc-mon
+          test ! -e /usr/bin/boinc-gtk
+          test ! -e /usr/bin/boinc-watch
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: boinc_mon-debian-all
+          path: dist/boinc-mon_*_all.deb
+          retention-days: 14
+
+      - name: Attach .deb to GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          gh release upload "$TAG" dist/boinc-mon_*_all.deb --clobber
