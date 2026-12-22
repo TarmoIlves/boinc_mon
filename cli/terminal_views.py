@@ -18,6 +18,7 @@ from core.boinc_rpc import (
 )
 from core.fleet_poller import summarize_fleet
 from core.ssh_telemetry import format_cores_threads
+from core.version import APP_VERSION
 from cli.terminal_box import (
     compute_scroll_window,
     get_target_box_width,
@@ -210,7 +211,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
     rows = []
     hitboxes = []
 
-    title = f"{BOLD}{accent}{ICON_TITLE} BOINC MONITOR{RESET}"
+    ver_tag = f" {GRAY}v{APP_VERSION}{RESET}" if target_w >= 90 else ""
+    title = f"{BOLD}{accent}{ICON_TITLE} BOINC MONITOR{RESET}{ver_tag}"
     if all_tasks is not None:
         alert_parts = []
         if alerts["error"] > 0:

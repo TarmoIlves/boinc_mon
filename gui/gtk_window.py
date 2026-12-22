@@ -8,7 +8,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info, update_check
 from core.notifications import NotificationTracker
-from core.version import open_url
+from core.version import APP_VERSION, open_url
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
 from gui.gtk_props import (
     AbortTaskConfirmDialog,
@@ -35,7 +35,7 @@ from gui.gtk_tray import ICONS_DIR, TrayManager, send_desktop_notification
 
 class BoincMonitorWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="BOINC Monitor")
+        super().__init__(application=app, title=f"BOINC Monitor v{APP_VERSION}")
         self.cfg = config_manager.load_config()
         if self.cfg.get("remember_window_size", False):
             w = max(800, int(self.cfg.get("window_width", 1440)))
@@ -104,10 +104,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.set_titlebar(header)
 
         left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         lbl_title = Gtk.Label(label="⚡ BOINC MONITOR")
         lbl_title.add_css_class("accent")
+        lbl_ver = Gtk.Label(label=f"v{APP_VERSION}")
+        lbl_ver.add_css_class("muted")
+        title_box.append(lbl_title)
+        title_box.append(lbl_ver)
         self.lbl_stats = Gtk.Label(label="Loading...")
-        left_box.append(lbl_title)
+        left_box.append(title_box)
         left_box.append(self.lbl_stats)
         header.pack_start(left_box)
 
