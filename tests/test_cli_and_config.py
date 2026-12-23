@@ -899,6 +899,78 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertTrue(calls[0][1]["close_fds"])
         self.assertEqual(done, [True])
 
+    def test_hidpi_dialog_scaling_and_tui_host_picker_and_fleet_view(self):
+        import json
+        from cli import terminal_props
+        from gui import gtk_theme
+
+        class _FakeWin:
+            def __init__(self, cfg=None, parent=None):
+                self.cfg = cfg
+                self._p = parent
+
+            def get_transient_for(self):
+                return self._p
+
+        self.assertEqual(gtk_theme.scale_dialog_size(100, 600, 480), (600, 480))
+        self.assertEqual(gtk_theme.scale_dialog_size(80, 600, 480), (600, 480))
+        self.assertEqual(gtk_theme.scale_dialog_size({"ui_font_scale": 150}, 700, 500), (1050, 750))
+        nested = _FakeWin(cfg=None, parent=_FakeWin(cfg={"ui_font_scale": 200}))
+        sw, sh = gtk_theme.scale_dialog_size(nested, 900, 600)
+        self.assertEqual((sw, sh), (1680, 1020))
+
+        hosts = [
+            {"name": "Localhost", "host": None},
+            {"name": "Ryzen-7950X3D", "host": "192.168.1.20"},
+            {"name": "GPU-Rig", "host": "192.168.1.21:31418"},
+        ]
+        with patch("builtins.input", return_value="2"), patch("sys.stdout", io.StringIO()):
+            idx, msg = terminal_props.prompt_select_host(hosts, 0)
+        self.assertEqual(idx, 1)
+        self.assertIn("Ryzen-7950X3D", msg)
+
+        with patch("builtins.input", return_value="rig"), patch("sys.stdout", io.StringIO()):
+            idx2, msg2 = terminal_props.prompt_select_host(hosts, 0)
+        self.assertEqual(idx2, 2)
+        self.assertIn("GPU-Rig", msg2)
+
+        fleet_rows = [
+            {
+                "idx": 0, "name": "Zeta", "host": "10.0.0.2", "online": True, "error": None,
+                "running": 0, "running_cpu": 0, "running_gpu": 0, "queued": 0, "suspended": 8,
+                "ready": 0, "suspend_reason": "Paused: Exclusive app running",
+                "errors": 0, "deadline_alerts": 0, "rac": 12000.0, "host_credit": 100000.0,
+                "cpu_mode": "auto", "gpu_mode": "auto", "net_mode": "auto",
+                "cpu_pct": 12.0, "mem_pct": 40.0, "max_temp": 55.0, "gpu_watts": 45.0,
+            },
+            {
+                "idx": 1, "name": "Alpha", "host": "10.0.0.1", "online": True, "error": None,
+                "running": 4, "running_cpu": 3, "running_gpu": 1, "queued": 2, "suspended": 0,
+                "ready": 0, "suspend_reason": "",
+                "errors": 0, "deadline_alerts": 0, "rac": 50000.0, "host_credit": 500000.0,
+                "cpu_mode": "always", "gpu_mode": "auto", "net_mode": "auto",
+                "cpu_pct": 85.0, "mem_pct": 52.0, "max_temp": 68.0, "gpu_watts": 210.0,
+            },
+        ]
+        cfg = json.loads(json.dumps(config_manager.DEFAULT_CONFIG))
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((100, 36))):
+            dash = terminal_views.build_dashboard(
+                [], [], [], [], None,
+                {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                hosts[0], 0, len(hosts), 3, cfg, None,
+                fleet_rows=fleet_rows,
+                marked_fleet_hosts={0},
+                fleet_sort="host",
+                fleet_sort_desc=False,
+            )
+        self.assertIn("0/0(8s)", dash)
+        self.assertIn("8 Sus", dash)
+        self.assertIn("HOST ▲", dash)
+        self.assertIn("✓", dash)
+        self.assertLess(dash.index("Alpha"), dash.index("Zeta"))
+        widths = {terminal_theme.visible_width(ln) for ln in dash.splitlines()}
+        self.assertEqual(len(widths), 1, f"Inconsistent TUI box widths: {widths}")
+
 
 if __name__ == "__main__":
     unittest.main()

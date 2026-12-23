@@ -5,11 +5,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_prefs, boinc_proxy
+from gui.gtk_theme import scale_dialog_size
 
 class ComputingPrefsDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_done):
         title = f"Computing Preferences — {active_host.get('name', 'Host')}"
-        super().__init__(title=title, transient_for=parent, modal=True, default_width=640, default_height=520)
+        sw, sh = scale_dialog_size(parent, 680, 560)
+        super().__init__(title=title, transient_for=parent, modal=True, default_width=sw, default_height=sh)
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir
@@ -265,7 +267,8 @@ class ComputingPrefsDialog(Gtk.Window):
 class ProxySettingsDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_done):
         title = f"Proxy Settings — {active_host.get('name', 'Host')}"
-        super().__init__(title=title, transient_for=parent, modal=True, default_width=560, default_height=470)
+        sw, sh = scale_dialog_size(parent, 600, 500)
+        super().__init__(title=title, transient_for=parent, modal=True, default_width=sw, default_height=sh)
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir

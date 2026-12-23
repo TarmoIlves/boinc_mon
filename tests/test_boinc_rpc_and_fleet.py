@@ -864,6 +864,65 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         q_pc = boinc_rpc.filter_and_sort_tasks(tasks, query="cuda")
         self.assertEqual([t["name"] for t in q_pc], ["later"])
 
+    def test_fleet_suspended_counts_and_sorting(self):
+        fake_tasks = [
+            {"state_key": "suspended", "resources": "1 CPU"},
+            {"state_key": "suspended", "resources": "1 CPU"},
+            {"state_key": "suspended", "resources": "1 NVIDIA GPU"},
+            {"state_key": "ready_to_report", "resources": "1 CPU"},
+        ]
+        fake_cc = {
+            "cpu_mode": "auto",
+            "gpu_mode": "auto",
+            "network_mode": "auto",
+            "cpu_suspend_code": 64,
+            "cpu_suspend_reason": "Exclusive app running",
+            "gpu_suspend_code": 64,
+            "gpu_suspend_reason": "Exclusive app running",
+        }
+        with (
+            patch.object(boinc_rpc, "get_all_tasks", return_value=(fake_tasks, None)),
+            patch.object(boinc_rpc, "get_projects", return_value=[]),
+            patch.object(boinc_rpc, "get_cc_status", return_value=fake_cc),
+            patch.object(fleet_poller.sys_info, "get_system_snapshot", return_value=None),
+        ):
+            row = fleet_poller._poll_single_host(0, {"name": "GamingPC", "host": "10.0.0.5"}, None, None)
+
+        self.assertTrue(row["online"])
+        self.assertEqual(row["running"], 0)
+        self.assertEqual(row["queued"], 0)
+        self.assertEqual(row["suspended"], 3)
+        self.assertEqual(row["ready"], 1)
+        self.assertEqual(row["total_tasks"], 4)
+        self.assertIn("Exclusive app", row["suspend_reason"])
+
+        agg = fleet_poller.summarize_fleet([row])
+        self.assertEqual(agg["suspended"], 3)
+        self.assertEqual(agg["ready"], 1)
+
+        rows = [
+            {"idx": 0, "name": "Zeta", "host": "10.0.0.3", "online": True, "running": 2, "suspended": 0, "queued": 1, "rac": 100.0, "max_temp": None, "gpu_watts": None},
+            {"idx": 1, "name": "Alpha", "host": "10.0.0.1", "online": False, "running": 0, "suspended": 0, "queued": 0, "rac": 0.0, "max_temp": None, "gpu_watts": None},
+            {"idx": 2, "name": "Beta", "host": "10.0.0.2", "online": True, "running": 0, "suspended": 8, "queued": 0, "rac": 500.0, "max_temp": 65.0, "gpu_watts": 120.0},
+            {"idx": 3, "name": "Gamma", "host": "10.0.0.4", "online": True, "running": 4, "suspended": 0, "queued": 2, "rac": 300.0, "max_temp": 82.0, "gpu_watts": 250.0},
+        ]
+        self.assertEqual(fleet_poller.next_fleet_sort("default", False, "host"), ("host", False))
+        self.assertEqual(fleet_poller.next_fleet_sort("host", False, "host"), ("host", True))
+        self.assertEqual(fleet_poller.next_fleet_sort("default", False, "rac"), ("rac", True))
+
+        by_host_asc = fleet_poller.sort_fleet_rows(rows, "host", False)
+        self.assertEqual([r["name"] for r in by_host_asc], ["Alpha", "Beta", "Gamma", "Zeta"])
+        by_host_desc = fleet_poller.sort_fleet_rows(rows, "host", True)
+        self.assertEqual([r["name"] for r in by_host_desc], ["Zeta", "Gamma", "Beta", "Alpha"])
+
+        by_temp_desc = fleet_poller.sort_fleet_rows(rows, "temp", True)
+        self.assertEqual([r["name"] for r in by_temp_desc[:2]], ["Gamma", "Beta"])
+        by_temp_asc = fleet_poller.sort_fleet_rows(rows, "temp", False)
+        self.assertEqual([r["name"] for r in by_temp_asc[:2]], ["Beta", "Gamma"])
+
+        by_tasks_desc = fleet_poller.sort_fleet_rows(rows, "tasks", True)
+        self.assertEqual([r["name"] for r in by_tasks_desc], ["Gamma", "Zeta", "Beta", "Alpha"])
+
 
 if __name__ == "__main__":
     unittest.main()

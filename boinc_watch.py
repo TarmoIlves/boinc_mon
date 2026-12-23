@@ -17,6 +17,7 @@ from cli.terminal_props import (
     prompt_log_export,
     prompt_log_search,
     prompt_project_properties,
+    prompt_select_host,
     prompt_task_search,
     show_disk_usage,
     show_help_screen,
@@ -277,18 +278,26 @@ def _prompt_ssh_cli(host_cfg):
         return f"Authenticating SSH to {target}..."
     return "SSH telemetry skipped"
 
-def _prompt_fleet_bulk(hosts, data_dir, fleet_rows, custom_prefixes=None):
+def _prompt_fleet_bulk(hosts, data_dir, fleet_rows, custom_prefixes=None, selected_indices=None):
     print(f"{BOLD}{CYAN}⚡ FLEET BULK ACTIONS{RESET}\n")
     if not fleet_rows:
         print(f"{GRAY}Polling configured hosts...{RESET}")
         fleet_rows = fleet_poller.poll_fleet(hosts, data_dir=data_dir, custom_prefixes=custom_prefixes)
-    online = [r for r in fleet_rows if r["online"]]
-    if not online:
-        input(f"{YELLOW}No online hosts available. Press Enter to return...{RESET}")
-        return "No online hosts"
+    sel_set = set(selected_indices or ())
+    if sel_set:
+        online = [r for r in fleet_rows if r["online"] and r["idx"] in sel_set]
+        if not online:
+            input(f"{YELLOW}No online hosts among marked hosts. Press Enter to return...{RESET}")
+            return "No marked online hosts"
+    else:
+        online = [r for r in fleet_rows if r["online"]]
+        if not online:
+            input(f"{YELLOW}No online hosts available. Press Enter to return...{RESET}")
+            return "No online hosts"
 
     online_names = ", ".join(r["name"] for r in online)
-    print(f"{WHITE}Target online hosts ({len(online)}/{len(fleet_rows)}):{RESET} {GREEN}{online_names}{RESET}\n")
+    scope_lbl = "Target marked online hosts" if sel_set else "Target online hosts"
+    print(f"{WHITE}{scope_lbl} ({len(online)}/{len(fleet_rows)}):{RESET} {GREEN}{online_names}{RESET}\n")
     print(f"  {CYAN}[1]{RESET} Update all projects")
     print(f"  {CYAN}[2]{RESET} Retry all file transfers (+ network retry)")
     print(f"  {CYAN}[3]{RESET} Set CPU mode (auto / always / never)")
@@ -340,6 +349,8 @@ def main():
     task_filter_idx = 0
     task_query = ""
     marked_tasks = set()
+    marked_fleet_hosts = set()
+    fleet_sort = ("default", False)
     task_sorts = {0: ("default", False), 1: ("default", False)}
     tab_sort_cols = {
         0: ("default", "app", "name", "progress", "elapsed", "cpu", "remaining", "deadline"),
@@ -423,6 +434,9 @@ def main():
                 if active_tab == 3
                 else None
             )
+            if fleet_rows is not None:
+                valid_fids = {r["idx"] for r in fleet_rows}
+                marked_fleet_hosts.intersection_update(valid_fids)
             running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
             valid_task_keys = {(t.get("project_url", ""), t.get("name", "")) for t in (all_tasks or [])}
             marked_tasks.intersection_update(valid_task_keys)
@@ -435,7 +449,7 @@ def main():
             elif active_tab == 2:
                 tab_items = transfers
             else:
-                tab_items = fleet_rows or []
+                tab_items = fleet_poller.sort_fleet_rows(fleet_rows or [], fleet_sort[0], fleet_sort[1])
 
             term_rows = shutil.get_terminal_size((120, 36)).lines
             window_size = max(8, min(30, term_rows - 20)) if active_tab in (0, 1, 2) else None
@@ -462,6 +476,9 @@ def main():
                     task_sort_desc=ts_desc,
                     unread_notices=unread_notices,
                     update_info=update_state["result"],
+                    marked_fleet_hosts=marked_fleet_hosts,
+                    fleet_sort=fleet_sort[0],
+                    fleet_sort_desc=fleet_sort[1],
                 )
             )
             sys.stdout.flush()
@@ -489,6 +506,14 @@ def main():
                 scroll_offset = 0
                 marked_tasks.clear()
                 prompted_ssh_hosts.clear()
+            elif action == "SELECT_HOST" and len(hosts) > 1:
+                new_idx, notice = _cooked_input(fd, old_settings, lambda: prompt_select_host(hosts, host_idx))
+                if new_idx != host_idx:
+                    host_idx = new_idx
+                    selected_row = 0
+                    scroll_offset = 0
+                    marked_tasks.clear()
+                    prompted_ssh_hosts.clear()
             elif action == "NEXT_TAB":
                 active_tab = (active_tab + 1) % len(TABS)
                 selected_row = 0
@@ -538,6 +563,22 @@ def main():
                     for it in tab_items:
                         marked_tasks.add((it.get("project_url", ""), it.get("name", "")))
                     notice = f"Marked {len(marked_tasks)} task(s)"
+            elif action == "TASK_MARK_TOGGLE" and active_tab == 3 and tab_items:
+                h_id = tab_items[selected_row]["idx"]
+                if h_id in marked_fleet_hosts:
+                    marked_fleet_hosts.remove(h_id)
+                else:
+                    marked_fleet_hosts.add(h_id)
+                if selected_row + 1 < len(tab_items):
+                    selected_row += 1
+            elif action == "TASK_MARK_ALL" and active_tab == 3 and tab_items:
+                if marked_fleet_hosts:
+                    marked_fleet_hosts.clear()
+                    notice = "Cleared fleet host marks"
+                else:
+                    for it in tab_items:
+                        marked_fleet_hosts.add(it["idx"])
+                    notice = f"Marked {len(marked_fleet_hosts)} host(s)"
             elif action == "TASK_BATCH_RESUME" and active_tab == 1 and marked_tasks and not err:
                 chosen = [t for t in (all_tasks or []) if (t.get("project_url", ""), t.get("name", "")) in marked_tasks]
                 _ok_c, _f_c, notice = boinc_actions.batch_task_action(
@@ -698,6 +739,29 @@ def main():
                     selected_row = 0
                     scroll_offset = 0
                     notice = f"Sort: {cur_k.title()} {'▼' if nd else '▲'}"
+            elif action and action.startswith("SORT_") and active_tab == 3:
+                col = action[5:]
+                nk, nd = fleet_poller.next_fleet_sort(fleet_sort[0], fleet_sort[1], col)
+                fleet_sort = (nk, nd)
+                selected_row = 0
+                arrow = "▼" if nd else "▲"
+                notice = f"Fleet sort: {nk.title()} {arrow}" if nk != "default" else "Fleet sort: Default"
+            elif action == "CYCLE_TASK_SORT" and active_tab == 3:
+                cols = fleet_poller.FLEET_SORT_MODES
+                cur_k = fleet_sort[0]
+                idx = (cols.index(cur_k) + 1) % len(cols) if cur_k in cols else 1
+                nk, nd = fleet_poller.next_fleet_sort("default", False, cols[idx])
+                fleet_sort = (nk, nd)
+                selected_row = 0
+                arrow = "▼" if nd else "▲"
+                notice = f"Fleet sort: {nk.title()} {arrow}" if nk != "default" else "Fleet sort: Default"
+            elif action == "TOGGLE_TASK_SORT_DIR" and active_tab == 3:
+                cur_k, cur_d = fleet_sort
+                if cur_k != "default":
+                    nd = not cur_d
+                    fleet_sort = (cur_k, nd)
+                    selected_row = 0
+                    notice = f"Fleet sort: {cur_k.title()} {'▼' if nd else '▲'}"
             elif action == "SSH_AUTH" and h_addr:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
             elif action == "COMPUTING_PREFS":
@@ -710,15 +774,25 @@ def main():
                 notice = _cooked_input(
                     fd,
                     old_settings,
-                    lambda: _prompt_fleet_bulk(hosts, data_dir, fleet_rows, custom_prefixes=custom_pfx),
+                    lambda: _prompt_fleet_bulk(
+                        hosts,
+                        data_dir,
+                        fleet_rows,
+                        custom_prefixes=custom_pfx,
+                        selected_indices=marked_fleet_hosts if marked_fleet_hosts else None,
+                    ),
                 )
             elif action in ("FLEET_UPDATE_ALL", "FLEET_RETRY_XFERS") and fleet_rows:
-                online_indices = {r["idx"] for r in fleet_rows if r["online"]}
-                bulk_act = "update_projects" if action == "FLEET_UPDATE_ALL" else "retry_transfers"
-                res = fleet_poller.bulk_fleet_action(
-                    hosts, bulk_act, data_dir=data_dir, online_indices=online_indices
-                )
-                notice = res["summary"]
+                online_all = {r["idx"] for r in fleet_rows if r["online"]}
+                target_indices = (online_all & marked_fleet_hosts) if marked_fleet_hosts else online_all
+                if not target_indices:
+                    notice = "No online hosts among marked hosts"
+                else:
+                    bulk_act = "update_projects" if action == "FLEET_UPDATE_ALL" else "retry_transfers"
+                    res = fleet_poller.bulk_fleet_action(
+                        hosts, bulk_act, data_dir=data_dir, online_indices=target_indices
+                    )
+                    notice = res["summary"]
 
     except KeyboardInterrupt:
         pass

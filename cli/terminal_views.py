@@ -16,7 +16,7 @@ from core.boinc_rpc import (
     task_alert_summary,
     task_deadline_alert,
 )
-from core.fleet_poller import summarize_fleet
+from core.fleet_poller import sort_fleet_rows, summarize_fleet
 from core.ssh_telemetry import format_cores_threads
 from core.version import APP_VERSION
 from cli.terminal_box import (
@@ -197,7 +197,7 @@ def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes)
     return " ".join(parts)
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None, marked_fleet_hosts=None, fleet_sort="default", fleet_sort_desc=False):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -510,8 +510,11 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
             if not fleet_rows:
                 rows.append(f"{YELLOW}Polling all configured hosts...{RESET}")
             else:
-                agg = summarize_fleet(fleet_rows)
+                ordered_fleet = sort_fleet_rows(fleet_rows, fleet_sort, fleet_sort_desc)
+                marked_fleet_set = set(marked_fleet_hosts or ())
+                agg = summarize_fleet(ordered_fleet)
                 run_split = f" ({agg['running_cpu']}C+{agg['running_gpu']}G)" if agg["running_gpu"] > 0 else ""
+                sus_part = f"  {YELLOW}⏸ {agg['suspended']} Sus{RESET}" if agg.get("suspended", 0) > 0 else ""
                 pwr_parts = []
                 if agg["total_gpu_watts"] is not None:
                     eff = f" ({fmt_credit_compact(agg['rac_per_watt'])} RAC/W)" if agg["rac_per_watt"] is not None else ""
@@ -529,7 +532,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 line_a = (
                     f"{BOLD}{accent}FLEET ({agg['online_count']}/{agg['total_hosts']} Online):{RESET}  "
                     f"{GREEN}{ICON_RUNNING} {agg['running']} Run{run_split}{RESET}  "
-                    f"{YELLOW}{ICON_QUEUED} {agg['queued']} Que{RESET}  "
+                    f"{YELLOW}{ICON_QUEUED} {agg['queued']} Que{RESET}{sus_part}  "
                     f"{WHITE}RAC: {BOLD}{YELLOW}{fmt_credit(agg['total_rac'])}{RESET}"
                 )
                 extra_str = ("  │  " + "  │  ".join(pwr_parts)) if pwr_parts else ""
@@ -552,16 +555,43 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     act_parts.append(f"{BOLD}{b_col}{b_lbl}{RESET}")
                     hitboxes.append((act_row_num, act_row_num, act_col, act_col + len(b_lbl) - 1, b_act))
                     act_col += len(b_lbl) + 2
-                rows.append("  ".join(act_parts))
+                scope_lbl = (
+                    f"  {BOLD}{YELLOW}Target: {len(marked_fleet_set)} marked (+/*){RESET}"
+                    if marked_fleet_set
+                    else f"  {GRAY}(+: mark hosts, o/O: sort){RESET}"
+                )
+                act_line = "  ".join(act_parts) + scope_lbl
+                if visible_width(act_line) <= target_w:
+                    rows.append(act_line)
+                else:
+                    rows.append("  ".join(act_parts))
+                    if marked_fleet_set:
+                        rows.append(f"{BOLD}{YELLOW}Marked {len(marked_fleet_set)} host(s): bulk actions target marked only │ * Clear{RESET}")
                 rows.append(None)
-                host_w = max(20, target_w - 71)
+                host_w = max(18, target_w - 73)
+                hdr_row_num = len(rows) + 2
+                fleet_cols = [
+                    ("HOST", host_w, "left", "host"),
+                    ("STATUS", 10, "left", "status"),
+                    ("R/Q/S", 11, "right", "tasks"),
+                    ("MODES", 9, "right", None),
+                    ("RAC", 11, "right", "rac"),
+                    ("CPU/RAM", 9, "right", None),
+                    ("TEMP", 8, "right", "temp"),
+                    ("GPU PWR", 8, "right", "power"),
+                ]
                 rows.append(
-                    f"{BOLD}{WHITE}{'HOST':<{host_w}} {'STATUS':<10} {'RUN/QUE':>9} {'MODES':>9} "
-                    f"{'RAC':>11} {'CPU/RAM':>9} {'TEMP':>8} {'GPU PWR':>8}{RESET}"
+                    _build_sortable_header(fleet_cols, fleet_sort, fleet_sort_desc, accent, hdr_row_num, hitboxes)
                 )
                 rows.append(None)
-                for r_i, fr in enumerate(fleet_rows):
-                    sel = f"{BOLD}{accent}▸{RESET}" if r_i == selected_row else " "
+                for r_i, fr in enumerate(ordered_fleet):
+                    is_marked = fr["idx"] in marked_fleet_set
+                    if is_marked:
+                        sel = f"{BOLD}{YELLOW}✓{RESET}"
+                    elif r_i == selected_row:
+                        sel = f"{BOLD}{accent}▸{RESET}"
+                    else:
+                        sel = " "
                     cur = "*" if fr["idx"] == host_idx else ""
                     label = truncate(f"{fr['name']} ({fr['host']}){cur}", host_w - 2)
                     h_col = f"{BOLD}{WHITE}{label:<{host_w - 1}}{RESET}"
@@ -569,15 +599,25 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
                     if fr["online"]:
                         has_err = fr.get("errors", 0) > 0
-                        has_warn = fr.get("deadline_alerts", 0) > 0 or (fr.get("max_temp") is not None and fr["max_temp"] >= 85)
+                        has_warn = (
+                            fr.get("deadline_alerts", 0) > 0
+                            or (fr.get("max_temp") is not None and fr["max_temp"] >= 85)
+                            or bool(fr.get("suspend_reason"))
+                        )
                         if has_err:
                             st_col = f"{BOLD}{RED}{'● Online!':<10}{RESET}"
                         elif has_warn:
                             st_col = f"{BOLD}{YELLOW}{'● Online!':<10}{RESET}"
                         else:
                             st_col = f"{GREEN}{'● Online':<10}{RESET}"
-                        rq_txt = f"{fr['running']}/{fr['queued']}"
-                        rq_col = f"{WHITE}{rq_txt:>9}{RESET}"
+                        sus_cnt = int(fr.get("suspended") or 0)
+                        if sus_cnt > 0:
+                            rq_txt = f"{fr['running']}/{fr['queued']}({sus_cnt}s)"
+                            rq_c = YELLOW if fr["running"] == 0 else WHITE
+                            rq_col = f"{rq_c}{truncate(rq_txt, 11):>11}{RESET}"
+                        else:
+                            rq_txt = f"{fr['running']}/{fr['queued']}"
+                            rq_col = f"{WHITE}{rq_txt:>11}{RESET}"
                         def _m_tag(m):
                             ml = (m or "auto").lower()
                             if ml == "always":
@@ -601,7 +641,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         p_col = f"{CYAN}{pw:>8}{RESET}"
                     else:
                         st_col = f"{RED}{'✕ Offline':<10}{RESET}"
-                        rq_col = f"{GRAY}{'-':>9}{RESET}"
+                        rq_col = f"{GRAY}{'-':>11}{RESET}"
                         m_col = f"{GRAY}{'-':>9}{RESET}"
                         rac_col = f"{GRAY}{'-':>11}{RESET}"
                         hw_col = f"{GRAY}{'-':>9}{RESET}"
@@ -686,8 +726,12 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     switcher_start = right_origin + visible_width(modes_str) + visible_width(counter)
     prev_col = switcher_start
+    host_start = switcher_start + 2
+    host_end = host_start + max(1, visible_width(host_label)) - 1
     next_col = switcher_start + 1 + 1 + visible_width(host_label) + 1
     hitboxes.append((1, 3, prev_col - 1, prev_col + 1, "PREV_HOST"))
+    if host_count > 1:
+        hitboxes.append((1, 3, host_start, host_end, "SELECT_HOST"))
     hitboxes.append((1, 3, next_col - 1, next_col + 1, "NEXT_HOST"))
     set_hitboxes(hitboxes)
 

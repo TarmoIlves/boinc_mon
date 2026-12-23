@@ -7,13 +7,13 @@ from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, config_manager
 from core.prefixes import get_official_boinc_projects
 from gui.gtk_props import ProjectPropertiesDialog
-from gui.gtk_theme import clear_box, get_project_hex
+from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size
 
 class AttachProjectDialog(Gtk.Window):
     def __init__(self, parent, cfg, active_host, data_dir, on_done):
         host_name = (active_host or {}).get("name", "Host")
         super().__init__(title=f"Attach BOINC Project — {host_name}", transient_for=parent, modal=True)
-        self.set_default_size(580, 460)
+        self.set_default_size(*scale_dialog_size(cfg, 620, 480))
         self.set_titlebar(Gtk.HeaderBar())
         self.cfg = cfg
         self.active_host = active_host or {}

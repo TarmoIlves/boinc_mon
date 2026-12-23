@@ -5,6 +5,7 @@ HELP_SECTIONS = (
         "Navigation & Views",
         (
             ("◀ / ▶  or  Ctrl+← / Ctrl+→", "Switch active BOINC host (h / l in TUI, ← / → or Ctrl+← / Ctrl+→ in GTK 4)"),
+            ("H  /  Host Pull-Down Menu", "Jump directly to any configured host (click host dropdown in GTK 4, H or click host in TUI)"),
             ("1 – 4  (or Ctrl+1–4 / Tab)", "Switch tab: Running, All Tasks, Transfers, Fleet Overview"),
             ("F5  /  Ctrl+R  (GTK 4)", "Refresh active host status immediately"),
             ("↑ / ↓  or  j / k", "Move row selection in TUI task, transfer, or fleet lists"),
@@ -52,10 +53,12 @@ HELP_SECTIONS = (
     (
         "Fleet-Wide Bulk Actions",
         (
-            ("f  /  F  (or Fleet buttons)", "Run bulk actions across all online hosts simultaneously"),
-            ("Update Projects", "Trigger project update on every project across online hosts"),
-            ("Retry Transfers", "Retry all transfers + send network_available to online hosts"),
-            ("Set CPU / GPU / Net Mode", "Apply Auto, Always, or Never mode across all online hosts"),
+            ("f  /  F  (or Fleet buttons)", "Run bulk actions across selected online hosts (or all online hosts if none checked)"),
+            ("+ / *  (or Fleet Checkboxes)", "Select specific Fleet hosts to target with bulk actions; * clears or selects all"),
+            ("o / O  (or Click Column)", "Sort Fleet Overview by Host, Status, Tasks, RAC, Temp, or GPU Power"),
+            ("Update Projects", "Trigger project update on every project across targeted online hosts"),
+            ("Retry Transfers", "Retry all transfers + send network_available to targeted online hosts"),
+            ("Set CPU / GPU / Net Mode", "Apply Auto, Always, or Never mode across targeted online hosts"),
         ),
     ),
     (

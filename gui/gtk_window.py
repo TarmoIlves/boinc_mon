@@ -51,6 +51,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._fetching = False
         self._pending_refresh = False
         self._syncing_modes = False
+        self._syncing_hosts = False
+        self._host_labels_sig = ()
         self._timer_id = None
         self._prompted_ssh_hosts = set()
         self._last_all_tasks = []
@@ -150,19 +152,24 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.btn_prev = Gtk.Button(label="◀")
         self.btn_prev.set_tooltip_text("Previous host (← / Ctrl+←)")
         self.btn_prev.connect("clicked", lambda *_: self._switch_host(-1))
-        self.lbl_host = Gtk.Label(label="Localhost")
-        self.lbl_host.add_css_class("accent")
-        self.lbl_host.set_xalign(0.5)
-        self.lbl_host.set_single_line_mode(True)
-        self.lbl_host.set_width_chars(20)
-        self.lbl_host.set_max_width_chars(20)
-        self.lbl_host.set_ellipsize(Pango.EllipsizeMode.END)
-        self.lbl_host.set_margin_start(4)
-        self.lbl_host.set_margin_end(4)
-        self.lbl_host.set_tooltip_text("Active host — switch with ◀ / ▶ or ← / → (Ctrl+← / Ctrl+→)")
+
+        self.dd_host = Gtk.DropDown()
+        btn_factory = Gtk.SignalListItemFactory()
+        btn_factory.connect("setup", self._on_host_btn_setup)
+        btn_factory.connect("bind", self._on_host_item_bind)
+        list_factory = Gtk.SignalListItemFactory()
+        list_factory.connect("setup", self._on_host_list_setup)
+        list_factory.connect("bind", self._on_host_item_bind)
+        self.dd_host.set_factory(btn_factory)
+        self.dd_host.set_list_factory(list_factory)
+        self.dd_host.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        self.dd_host.connect("notify::selected", self._on_host_dropdown_changed)
+        self.dd_host.set_tooltip_text("Select active host — click to pick, or use ◀ / ▶ (← / →, Ctrl+← / Ctrl+→)")
+
         self.btn_next = Gtk.Button(label="▶")
         self.btn_next.set_tooltip_text("Next host (→ / Ctrl+→)")
         self.btn_next.connect("clicked", lambda *_: self._switch_host(1))
+        self._sync_host_dropdown()
 
         self._menu_popover = Gtk.Popover()
         self._menu_popover.set_position(Gtk.PositionType.BOTTOM)
@@ -234,7 +241,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.btn_snooze_gpu,
             self.btn_notices,
             self.btn_prev,
-            self.lbl_host,
+            self.dd_host,
             self.btn_next,
             btn_menu,
         ):
@@ -435,8 +442,73 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             GLib.idle_add(lambda a=app: (a.quit(), False)[1])
         return False
 
+    def _on_host_btn_setup(self, _factory, list_item):
+        lbl = Gtk.Label(xalign=0.0, single_line_mode=True)
+        lbl.add_css_class("accent")
+        lbl.set_width_chars(18)
+        lbl.set_max_width_chars(18)
+        lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        list_item.set_child(lbl)
+
+    def _on_host_list_setup(self, _factory, list_item):
+        lbl = Gtk.Label(xalign=0.0, single_line_mode=True)
+        list_item.set_child(lbl)
+
+    def _on_host_item_bind(self, _factory, list_item):
+        lbl = list_item.get_child()
+        item = list_item.get_item()
+        if lbl is not None and item is not None:
+            lbl.set_text(item.get_string())
+
+    def _sync_host_dropdown(self):
+        hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
+        n = len(hosts)
+        self.host_idx = self.host_idx % n
+        labels = [
+            f"[{i + 1}/{n}] {h.get('name') or h.get('host') or 'Localhost'}" if n > 1 else (h.get("name") or h.get("host") or "Localhost")
+            for i, h in enumerate(hosts)
+        ]
+        sig = tuple(labels)
+        self._syncing_hosts = True
+        try:
+            if sig != self._host_labels_sig:
+                self._host_labels_sig = sig
+                self.dd_host.set_model(Gtk.StringList.new(labels))
+                self.dd_host.set_enable_search(n >= 8)
+            if self.dd_host.get_selected() != self.host_idx:
+                self.dd_host.set_selected(self.host_idx)
+        finally:
+            self._syncing_hosts = False
+
+        active = hosts[self.host_idx]
+        h_name = active.get("name") or active.get("host") or "Localhost"
+        h_addr_lbl = active.get("host") or "localhost"
+        prefix = f"[{self.host_idx + 1}/{n}] " if n > 1 else ""
+        if n > 1:
+            self.dd_host.set_tooltip_text(
+                f"{prefix}{h_name} ({h_addr_lbl})\nClick to pick any host, or use ◀ / ▶ (← / →, Ctrl+← / Ctrl+→)"
+            )
+        else:
+            self.dd_host.set_tooltip_text(f"{h_name} ({h_addr_lbl})")
+        self.dd_host.set_sensitive(n > 1)
+        self.btn_prev.set_sensitive(n > 1)
+        self.btn_next.set_sensitive(n > 1)
+
+    def _on_host_dropdown_changed(self, *_):
+        if self._syncing_hosts:
+            return
+        sel = self.dd_host.get_selected()
+        hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
+        if 0 <= sel < len(hosts) and sel != self.host_idx:
+            self.host_idx = sel
+            self._sync_host_dropdown()
+            self._prompted_ssh_hosts.clear()
+            self._reset_panels()
+            self._poll_async()
+
     def _jump_to_host(self, target_idx):
         self.host_idx = target_idx
+        self._sync_host_dropdown()
         self._prompted_ssh_hosts.clear()
         self._reset_panels()
         self.stack.set_visible_child_name("running")
@@ -662,6 +734,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
         if len(hosts) > 1:
             self.host_idx = (self.host_idx + delta) % len(hosts)
+            self._sync_host_dropdown()
             self._prompted_ssh_hosts.clear()
             self._reset_panels()
             self._poll_async()
@@ -787,6 +860,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.tray.stop()
         self._apply_theme()
         self._restart_timer()
+        self._sync_host_dropdown()
         self._reset_panels()
         self._poll_async()
 
@@ -991,18 +1065,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._pending_refresh = False
             GLib.idle_add(self._poll_async)
 
-        prefix = f"[{self.host_idx + 1}/{host_count}] " if host_count > 1 else ""
-        host_disp = f"{prefix}{active['name']}"
-        self.lbl_host.set_text(host_disp)
-        h_addr_lbl = active.get("host") or "localhost"
-        if host_count > 1:
-            self.lbl_host.set_tooltip_text(
-                f"{host_disp} ({h_addr_lbl})\nSwitch hosts: ◀ / ▶ or ← / → (Ctrl+← / Ctrl+→)"
-            )
-        else:
-            self.lbl_host.set_tooltip_text(f"{host_disp} ({h_addr_lbl})")
-        self.btn_prev.set_sensitive(host_count > 1)
-        self.btn_next.set_sensitive(host_count > 1)
+        self._sync_host_dropdown()
 
         h_key = active.get("host") or "localhost"
         if err:

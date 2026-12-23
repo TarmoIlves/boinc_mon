@@ -7,6 +7,36 @@ from core.version import APP_VERSION, RELEASES_URL, get_about_info, open_url
 
 _VBLOCKS = (" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█")
 
+def prompt_select_host(hosts, current_idx=0):
+    """Interactive host picker menu (TUI parity for GTK 4 host pull-down)."""
+    items = list(hosts or [])
+    if len(items) <= 1:
+        return current_idx, "Only 1 host configured"
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}🖥 SELECT BOINC HOST{RESET}\n")
+    for idx, h in enumerate(items, 1):
+        name = h.get("name") or h.get("host") or "Localhost"
+        addr = h.get("host") or "localhost"
+        cur_tag = f"  {GREEN}[active]{RESET}" if (idx - 1) == current_idx else ""
+        print(f"  {CYAN}[{idx:>2}]{RESET} {WHITE}{name:<28}{RESET} {GRAY}({addr}){RESET}{cur_tag}")
+    print()
+    choice = input(f"{WHITE}Select host #[1-{len(items)}] or name substring (blank to cancel): {RESET}").strip()
+    if not choice:
+        return current_idx, ""
+    if choice.isdigit():
+        num = int(choice)
+        if 1 <= num <= len(items):
+            target = items[num - 1]
+            return num - 1, f"Switched to {target.get('name') or target.get('host') or 'Localhost'}"
+        return current_idx, "Invalid host number"
+    q = choice.lower()
+    for idx, h in enumerate(items):
+        hay = f"{h.get('name') or ''} {h.get('host') or 'localhost'}".lower()
+        if q in hay:
+            return idx, f"Switched to {h.get('name') or h.get('host') or 'Localhost'}"
+    return current_idx, f"No host matching '{choice}'"
+
+
 def show_task_properties(task):
     unckpt_sec = max(0.0, task.get("cpu_sec", 0.0) - task.get("ckpt_sec", 0.0))
     ver_s = task.get("ver_str") or boinc_rpc.format_app_version(task.get("ver_num"))

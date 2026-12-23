@@ -26,6 +26,10 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
             "running_cpu": 0,
             "running_gpu": 0,
             "queued": 0,
+            "suspended": 0,
+            "ready": 0,
+            "total_tasks": 0,
+            "suspend_reason": "",
             "errors": 0,
             "deadline_alerts": 0,
             "rac": 0.0,
@@ -53,6 +57,9 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
     running_gpu = sum(1 for t in running_tasks if _is_gpu_task(t))
     running_cpu = running - running_gpu
     queued = sum(1 for t in tasks if t["state_key"] == "queued")
+    suspended = sum(1 for t in tasks if t["state_key"] == "suspended")
+    ready = sum(1 for t in tasks if t["state_key"] == "ready_to_report")
+    suspend_reason = boinc_rpc.summarize_suspend_reasons(cc_status)
     alerts = boinc_rpc.task_alert_summary(tasks)
     total_rac = sum(p.get("rac_raw", 0.0) for p in projects)
     total_hcred = sum(p.get("host_credit_raw", 0.0) for p in projects)
@@ -83,6 +90,10 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
         "running_cpu": running_cpu,
         "running_gpu": running_gpu,
         "queued": queued,
+        "suspended": suspended,
+        "ready": ready,
+        "total_tasks": len(tasks),
+        "suspend_reason": suspend_reason,
         "errors": alerts["error"],
         "deadline_alerts": alerts["deadline_crit"] + alerts["deadline_warn"],
         "rac": total_rac,
@@ -120,6 +131,8 @@ def summarize_fleet(fleet_rows):
         for r in rows
     )
     queued = sum(int(r.get("queued") or 0) for r in rows)
+    suspended = sum(int(r.get("suspended") or 0) for r in rows)
+    ready = sum(int(r.get("ready") or 0) for r in rows)
     errors = sum(int(r.get("errors") or 0) for r in online_rows)
     deadline_alerts = sum(int(r.get("deadline_alerts") or 0) for r in online_rows)
     hot_hosts = sum(
@@ -144,6 +157,8 @@ def summarize_fleet(fleet_rows):
         "running_cpu": running_cpu,
         "running_gpu": running_gpu,
         "queued": queued,
+        "suspended": suspended,
+        "ready": ready,
         "errors": errors,
         "deadline_alerts": deadline_alerts,
         "hot_hosts": hot_hosts,
@@ -160,6 +175,74 @@ VALID_BULK_ACTIONS = (
     "set_gpu_mode",
     "set_net_mode",
 )
+
+FLEET_SORT_MODES = ("default", "host", "status", "tasks", "rac", "temp", "power")
+FLEET_SORT_DEFAULT_DESC = {
+    "default": False,
+    "host": False,
+    "status": False,
+    "tasks": True,
+    "rac": True,
+    "temp": True,
+    "power": True,
+}
+
+
+def next_fleet_sort(cur_key, cur_desc, clicked_key):
+    """Toggle sort direction when clicking the active Fleet column, else select column default."""
+    col = (clicked_key or "default").strip().lower()
+    if col not in FLEET_SORT_MODES or col == "default":
+        return "default", False
+    if col == cur_key:
+        return col, not bool(cur_desc)
+    return col, bool(FLEET_SORT_DEFAULT_DESC.get(col, False))
+
+
+def sort_fleet_rows(fleet_rows, sort_key="default", sort_desc=False):
+    """Return a newly sorted copy of Fleet Overview host rows (keeping N/A last for temp/power)."""
+    out = list(fleet_rows or [])
+    s_mode = (sort_key or "default").strip().lower()
+    if s_mode not in FLEET_SORT_MODES or s_mode == "default":
+        return out
+    rev = bool(sort_desc)
+    if s_mode == "host":
+        out.sort(
+            key=lambda r: ((r.get("name") or "").lower(), (r.get("host") or "").lower()),
+            reverse=rev,
+        )
+    elif s_mode == "status":
+        out.sort(
+            key=lambda r: (0 if r.get("online") else 1, (r.get("name") or "").lower()),
+            reverse=rev,
+        )
+    elif s_mode == "tasks":
+        out.sort(
+            key=lambda r: (
+                int(r.get("running") or 0),
+                int(r.get("suspended") or 0),
+                int(r.get("queued") or 0),
+            ),
+            reverse=rev,
+        )
+    elif s_mode == "rac":
+        out.sort(key=lambda r: float(r.get("rac") or 0.0), reverse=rev)
+    elif s_mode == "temp":
+        out.sort(
+            key=lambda r: (
+                (r.get("max_temp") is not None) if rev else (r.get("max_temp") is None),
+                float(r["max_temp"]) if r.get("max_temp") is not None else (-1.0 if rev else 9999.0),
+            ),
+            reverse=rev,
+        )
+    elif s_mode == "power":
+        out.sort(
+            key=lambda r: (
+                (r.get("gpu_watts") is not None) if rev else (r.get("gpu_watts") is None),
+                float(r["gpu_watts"]) if r.get("gpu_watts") is not None else (-1.0 if rev else 99999.0),
+            ),
+            reverse=rev,
+        )
+    return out
 
 _BULK_LABELS = {
     "update_projects": "Update Projects",

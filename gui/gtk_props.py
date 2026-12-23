@@ -13,7 +13,7 @@ except ImportError:
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
 from core.version import APP_VERSION, get_about_info, open_url
-from gui.gtk_theme import clear_box, get_project_hex
+from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size
 
 
 def _hex_to_rgb(hex_color):
@@ -37,7 +37,8 @@ def _make_prop_grid(rows):
 
 class TaskPropertiesDialog(Gtk.Window):
     def __init__(self, parent, task):
-        super().__init__(title="Task Properties", transient_for=parent, modal=True, default_width=520)
+        sw, _ = scale_dialog_size(parent, 540)
+        super().__init__(title="Task Properties", transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -247,7 +248,7 @@ class ShutdownClientConfirmDialog(Gtk.Window):
 class HelpDialog(Gtk.Window):
     def __init__(self, parent):
         super().__init__(title=f"Help & Shortcuts — boinc_mon v{APP_VERSION}", transient_for=parent, modal=True)
-        self.set_default_size(680, 560)
+        self.set_default_size(*scale_dialog_size(parent, 700, 560))
         self.set_titlebar(Gtk.HeaderBar())
 
         key_ctrl = Gtk.EventControllerKey()
@@ -293,7 +294,8 @@ class HelpDialog(Gtk.Window):
 
 class UpdateDialog(Gtk.Window):
     def __init__(self, parent, result, on_open_url, on_dismiss=None):
-        super().__init__(title="Software Update", transient_for=parent, modal=True, default_width=480)
+        sw, _ = scale_dialog_size(parent, 520)
+        super().__init__(title="Software Update", transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
 
         key_ctrl = Gtk.EventControllerKey()
@@ -448,7 +450,7 @@ class DiskUsageDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, projects=None):
         title = f"Disk Usage — {active_host.get('name', 'Host')}"
         super().__init__(title=title, transient_for=parent, modal=True)
-        self.set_default_size(600, 480)
+        self.set_default_size(*scale_dialog_size(parent, 700, 520))
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir
@@ -467,6 +469,7 @@ class DiskUsageDialog(Gtk.Window):
         self.set_child(root)
 
         scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         scroll.set_child(self.content)
         root.append(scroll)
@@ -552,10 +555,12 @@ class DiskUsageDialog(Gtk.Window):
             for idx, p in enumerate(data["projects"]):
                 p_hex = get_project_hex(p["name"])
                 safe = GLib.markup_escape_text(p["name"])
-                ln = Gtk.Label(xalign=0)
+                ln = Gtk.Label(xalign=0, ellipsize=3)
+                ln.set_max_width_chars(28)
+                ln.set_tooltip_text(p["name"])
                 ln.set_markup(f'<span foreground="{p_hex}" weight="bold">{safe}</span>')
                 pb = Gtk.ProgressBar(fraction=max(0.0, min(1.0, p["share_boinc"])), show_text=True, hexpand=True)
-                pb.set_size_request(160, -1)
+                pb.set_size_request(150, -1)
                 ls = Gtk.Label(label=p["size_str"], xalign=1)
                 ls.add_css_class("accent")
                 pgrid.attach(ln, 0, idx, 1, 1)
@@ -570,7 +575,7 @@ class NoticesDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_read=None):
         title = f"Project Notices — {active_host.get('name', 'Host')}"
         super().__init__(title=title, transient_for=parent, modal=True)
-        self.set_default_size(660, 520)
+        self.set_default_size(*scale_dialog_size(parent, 760, 560))
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir
@@ -589,6 +594,7 @@ class NoticesDialog(Gtk.Window):
         self.set_child(root)
 
         scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.content.set_margin_end(6)
         scroll.set_child(self.content)
@@ -641,16 +647,16 @@ class NoticesDialog(Gtk.Window):
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             p_hex = get_project_hex(n["project"])
             safe_p = GLib.markup_escape_text(n["project"])
-            lbl_proj = Gtk.Label(xalign=0)
-            lbl_proj.set_markup(f'<span foreground="{p_hex}" weight="bold">{safe_p}</span>')
+            cat_str = f" [{GLib.markup_escape_text(n['category'])}]" if n.get("category") else ""
+            lbl_proj = Gtk.Label(xalign=0, hexpand=True, ellipsize=3)
+            lbl_proj.set_markup(
+                f'<span foreground="{p_hex}" weight="bold">{safe_p}</span>'
+                f'<span foreground="#8fa6bf">{cat_str}</span>'
+            )
+            lbl_proj.set_tooltip_text(f"{n['project']}{(' [' + n['category'] + ']') if n.get('category') else ''}")
             hdr.append(lbl_proj)
 
-            if n.get("category"):
-                lbl_cat = Gtk.Label(label=f"[{n['category']}]", xalign=0)
-                lbl_cat.add_css_class("muted")
-                hdr.append(lbl_cat)
-
-            lbl_time = Gtk.Label(label=n["time_str"], xalign=1, hexpand=True)
+            lbl_time = Gtk.Label(label=n["time_str"], xalign=1, hexpand=False)
             lbl_time.add_css_class("muted")
             hdr.append(lbl_time)
             card.append(hdr)
@@ -665,7 +671,11 @@ class NoticesDialog(Gtk.Window):
                 card.append(lbl_b)
 
             if n.get("link"):
-                link_btn = Gtk.LinkButton(uri=n["link"], label=n["link"], halign=Gtk.Align.START)
+                link_url = n["link"]
+                link_btn = Gtk.Button(label="🌐 Open Notice Link", halign=Gtk.Align.START)
+                link_btn.add_css_class("mini-btn")
+                link_btn.set_tooltip_text(link_url)
+                link_btn.connect("clicked", lambda _b, u=link_url: open_url(u))
                 card.append(link_btn)
 
             self.content.append(card)
@@ -676,7 +686,7 @@ class StatisticsDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, projects=None):
         title = f"Credit Statistics — {active_host.get('name', 'Host')}"
         super().__init__(title=title, transient_for=parent, modal=True)
-        self.set_default_size(740, 540)
+        self.set_default_size(*scale_dialog_size(parent, 760, 560))
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir
@@ -1005,7 +1015,8 @@ class StatisticsDialog(Gtk.Window):
 
 class ProjectPropertiesDialog(Gtk.Window):
     def __init__(self, parent, proj):
-        super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=540)
+        sw, _ = scale_dialog_size(parent, 580)
+        super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
 
         key_ctrl = Gtk.EventControllerKey()
@@ -1075,7 +1086,8 @@ class ProjectPropertiesDialog(Gtk.Window):
 class HostPropertiesDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_action_done):
         title = f"Host Properties — {active_host.get('name', 'Host')}"
-        super().__init__(title=title, transient_for=parent, modal=True, default_width=520)
+        sw, _ = scale_dialog_size(parent, 560)
+        super().__init__(title=title, transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir

@@ -3,8 +3,29 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 from core.boinc_rpc import fmt_credit, fmt_credit_compact
-from core.fleet_poller import summarize_fleet
+from core.fleet_poller import next_fleet_sort, sort_fleet_rows, summarize_fleet
 from gui.gtk_theme import clear_box
+
+
+def _make_fleet_col_header(title, align, expand, sort_key=None, sort_state=("default", False), on_sort=None):
+    if not sort_key or on_sort is None:
+        h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
+        h_lbl.add_css_class("muted")
+        return h_lbl
+    cur_key, cur_desc = sort_state
+    active = cur_key == sort_key
+    arrow = (" ▼" if cur_desc else " ▲") if active else ""
+    btn = Gtk.Button(label=f"{title}{arrow}", hexpand=expand)
+    btn.add_css_class("col-hdr-btn")
+    if active:
+        btn.add_css_class("col-hdr-active")
+    lbl_child = btn.get_child()
+    if isinstance(lbl_child, Gtk.Label):
+        lbl_child.set_xalign(align)
+    btn.set_tooltip_text(f"Sort Fleet by {title.title()}")
+    btn.connect("clicked", lambda *_, k=sort_key: on_sort(k))
+    return btn
+
 
 class FleetPanel(Gtk.ScrolledWindow):
     def __init__(self, on_select_host, on_bulk_action=None):
@@ -12,23 +33,35 @@ class FleetPanel(Gtk.ScrolledWindow):
         self.on_select_host = on_select_host
         self.on_bulk_action = on_bulk_action
         self._widgets = {}
+        self._hdr_btns = {}
         self._grid = None
         self._lbl_summary = None
         self._lbl_status = None
+        self._lbl_scope = None
+        self._btn_clear_sel = None
+        self._chk_all = None
         self._bulk_controls = []
         self._dd_target = None
         self._dd_mode = None
         self._bulk_busy = False
+        self._syncing_checks = False
+        self._sort_state = ("default", False)
+        self._selected_hosts = set()
         self._last_rows = []
+        self._last_active_idx = 0
 
         self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.set_child(self.container)
 
     def reset(self):
         self._widgets.clear()
+        self._hdr_btns.clear()
         self._grid = None
         self._lbl_summary = None
         self._lbl_status = None
+        self._lbl_scope = None
+        self._btn_clear_sel = None
+        self._chk_all = None
         self._bulk_controls.clear()
         self._dd_target = None
         self._dd_mode = None
@@ -36,11 +69,94 @@ class FleetPanel(Gtk.ScrolledWindow):
 
     def set_busy(self, busy):
         self._bulk_busy = bool(busy)
-        has_online = any(r["online"] for r in self._last_rows)
-        enabled = (not self._bulk_busy) and has_online
+        has_target = bool(self._target_online_indices())
+        enabled = (not self._bulk_busy) and has_target
         for w in self._bulk_controls:
             if w.get_parent() is not None:
                 w.set_sensitive(enabled)
+
+    def _target_online_indices(self):
+        online_all = {r["idx"] for r in self._last_rows if r.get("online")}
+        if self._selected_hosts:
+            return online_all & self._selected_hosts
+        return online_all
+
+    def _update_scope_badge(self):
+        if self._lbl_scope is None:
+            return
+        for cls in ("accent", "muted", "status-warn"):
+            self._lbl_scope.remove_css_class(cls)
+        if self._selected_hosts:
+            online_sel = self._target_online_indices()
+            total_sel = len(self._selected_hosts)
+            if online_sel:
+                self._lbl_scope.set_text(
+                    f"Target: {len(online_sel)}/{total_sel} selected online"
+                    if len(online_sel) != total_sel
+                    else f"Target: {total_sel} selected"
+                )
+                self._lbl_scope.add_css_class("accent")
+            else:
+                self._lbl_scope.set_text(f"Target: {total_sel} selected (offline)")
+                self._lbl_scope.add_css_class("status-warn")
+            if self._btn_clear_sel is not None:
+                self._btn_clear_sel.set_visible(True)
+        else:
+            self._lbl_scope.set_text("Target: All online hosts")
+            self._lbl_scope.add_css_class("muted")
+            if self._btn_clear_sel is not None:
+                self._btn_clear_sel.set_visible(False)
+
+        if self._chk_all is not None and self._last_rows:
+            all_ids = {r["idx"] for r in self._last_rows}
+            self._syncing_checks = True
+            try:
+                self._chk_all.set_active(bool(all_ids) and all_ids.issubset(self._selected_hosts))
+            finally:
+                self._syncing_checks = False
+
+        self.set_busy(self._bulk_busy)
+
+    def _on_toggle_host_select(self, host_idx, checked):
+        if self._syncing_checks:
+            return
+        if checked:
+            self._selected_hosts.add(host_idx)
+        else:
+            self._selected_hosts.discard(host_idx)
+        self._update_scope_badge()
+
+    def _on_toggle_all_hosts(self, btn):
+        if self._syncing_checks:
+            return
+        checked = btn.get_active()
+        if checked:
+            self._selected_hosts.update(r["idx"] for r in self._last_rows)
+        else:
+            self._selected_hosts.clear()
+        self._syncing_checks = True
+        try:
+            for h_i, w in self._widgets.items():
+                w["chk"].set_active(h_i in self._selected_hosts)
+        finally:
+            self._syncing_checks = False
+        self._update_scope_badge()
+
+    def _clear_host_selection(self):
+        self._selected_hosts.clear()
+        self._syncing_checks = True
+        try:
+            for w in self._widgets.values():
+                w["chk"].set_active(False)
+        finally:
+            self._syncing_checks = False
+        self._update_scope_badge()
+
+    def _on_sort_clicked(self, col_key):
+        cur_k, cur_d = self._sort_state
+        self._sort_state = next_fleet_sort(cur_k, cur_d, col_key)
+        if self._last_rows:
+            self.update(self._last_rows, self._last_active_idx)
 
     def set_status(self, text, is_err=False):
         if self._lbl_status is None:
@@ -58,12 +174,18 @@ class FleetPanel(Gtk.ScrolledWindow):
     def _trigger_bulk(self, action, mode=None):
         if self.on_bulk_action is None or self._bulk_busy:
             return
-        online_indices = {r["idx"] for r in self._last_rows if r["online"]}
-        if not online_indices:
-            self.set_status("No online hosts available for bulk action.", is_err=True)
+        target_indices = self._target_online_indices()
+        if not target_indices:
+            msg = (
+                "No online hosts among selected hosts."
+                if self._selected_hosts
+                else "No online hosts available for bulk action."
+            )
+            self.set_status(msg, is_err=True)
             return
-        self.set_status("Running fleet action...", is_err=False)
-        self.on_bulk_action(action, mode, online_indices)
+        scope_txt = f"{len(target_indices)} selected host(s)" if self._selected_hosts else f"{len(target_indices)} online host(s)"
+        self.set_status(f"Running fleet action on {scope_txt}...", is_err=False)
+        self.on_bulk_action(action, mode, target_indices)
 
     def _on_apply_mode(self, *_):
         if self._dd_target is None or self._dd_mode is None:
@@ -80,9 +202,16 @@ class FleetPanel(Gtk.ScrolledWindow):
             return
 
         self._last_rows = list(fleet_rows)
-        keys = [r["idx"] for r in fleet_rows]
+        self._last_active_idx = active_idx
+        valid_ids = {r["idx"] for r in fleet_rows}
+        self._selected_hosts.intersection_update(valid_ids)
+
+        s_key, s_desc = self._sort_state
+        ordered_rows = sort_fleet_rows(fleet_rows, s_key, s_desc)
+        keys = [r["idx"] for r in ordered_rows]
         if self._grid is None or list(self._widgets.keys()) != keys:
             self._widgets.clear()
+            self._hdr_btns.clear()
             self._bulk_controls.clear()
             clear_box(self.container)
 
@@ -94,12 +223,12 @@ class FleetPanel(Gtk.ScrolledWindow):
                 bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 btn_upd = Gtk.Button(label="↻ Update Projects")
                 btn_upd.add_css_class("mini-btn")
-                btn_upd.set_tooltip_text("Update all projects on every online host")
+                btn_upd.set_tooltip_text("Update all projects on checked hosts (or all online hosts if none checked)")
                 btn_upd.connect("clicked", lambda *_: self._trigger_bulk("update_projects"))
 
                 btn_xfer = Gtk.Button(label="⇄ Retry Transfers")
                 btn_xfer.add_css_class("mini-btn")
-                btn_xfer.set_tooltip_text("Retry all file transfers and network comms on every online host")
+                btn_xfer.set_tooltip_text("Retry all file transfers & network comms on checked hosts (or all online)")
                 btn_xfer.connect("clicked", lambda *_: self._trigger_bulk("retry_transfers"))
 
                 sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
@@ -108,39 +237,60 @@ class FleetPanel(Gtk.ScrolledWindow):
 
                 btn_apply = Gtk.Button(label="Apply")
                 btn_apply.add_css_class("mini-btn")
-                btn_apply.set_tooltip_text("Set selected mode across every online host")
+                btn_apply.set_tooltip_text("Set selected mode across checked hosts (or all online hosts if none checked)")
                 btn_apply.connect("clicked", self._on_apply_mode)
+
+                self._lbl_scope = Gtk.Label(label="Target: All online hosts", xalign=1, hexpand=True)
+                self._lbl_scope.add_css_class("muted")
+                self._btn_clear_sel = Gtk.Button(label="Clear", visible=False)
+                self._btn_clear_sel.add_css_class("mini-btn")
+                self._btn_clear_sel.set_tooltip_text("Clear host selection checkboxes")
+                self._btn_clear_sel.connect("clicked", lambda *_: self._clear_host_selection())
 
                 for w in (btn_upd, btn_xfer, self._dd_target, self._dd_mode, btn_apply):
                     self._bulk_controls.append(w)
-                for w in (btn_upd, btn_xfer, sep, self._dd_target, self._dd_mode, btn_apply):
+                for w in (btn_upd, btn_xfer, sep, self._dd_target, self._dd_mode, btn_apply, self._lbl_scope, self._btn_clear_sel):
                     bar.append(w)
                 self.container.append(bar)
 
                 self._lbl_status = Gtk.Label(xalign=0, visible=False, wrap=True)
                 self.container.append(self._lbl_status)
 
-            grid = Gtk.Grid(column_spacing=14, row_spacing=6)
-            headers = [
-                ("HOST", 0, True),
-                ("STATUS", 0, False),
-                ("RUN / QUEUE", 1, False),
-                ("MODES (C/G/N)", 0.5, False),
-                ("TOTAL RAC", 1, False),
-                ("CPU / RAM", 1, False),
-                ("MAX TEMP", 1, False),
-                ("GPU PWR", 1, False),
-                ("ACTION", 0.5, False),
-            ]
-            for col_idx, (title, align, expand) in enumerate(headers):
-                h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
-                h_lbl.add_css_class("muted")
-                grid.attach(h_lbl, col_idx, 0, 1, 1)
-            grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+            grid = Gtk.Grid(column_spacing=12, row_spacing=6)
+            self._chk_all = Gtk.CheckButton(
+                active=bool(valid_ids) and valid_ids.issubset(self._selected_hosts)
+            )
+            self._chk_all.set_tooltip_text(
+                "Select / deselect all hosts for targeted bulk actions (leave unchecked to target all online hosts)"
+            )
+            self._chk_all.connect("toggled", self._on_toggle_all_hosts)
+            grid.attach(self._chk_all, 0, 0, 1, 1)
 
-            for row_offset, item in enumerate(fleet_rows):
+            headers = [
+                ("HOST", 0, True, "host"),
+                ("STATUS", 0, False, "status"),
+                ("RUN / QUE / SUS", 1, False, "tasks"),
+                ("MODES (C/G/N)", 0.5, False, None),
+                ("TOTAL RAC", 1, False, "rac"),
+                ("CPU / RAM", 1, False, None),
+                ("MAX TEMP", 1, False, "temp"),
+                ("GPU PWR", 1, False, "power"),
+                ("ACTION", 0.5, False, None),
+            ]
+            for col_idx, (title, align, expand, sk) in enumerate(headers, start=1):
+                hdr_w = _make_fleet_col_header(title, align, expand, sk, self._sort_state, self._on_sort_clicked)
+                grid.attach(hdr_w, col_idx, 0, 1, 1)
+                if sk:
+                    self._hdr_btns[sk] = (hdr_w, title)
+            grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers) + 1, 1)
+
+            for row_offset, item in enumerate(ordered_rows):
                 r_idx = row_offset + 2
                 h_i = item["idx"]
+
+                chk = Gtk.CheckButton(active=h_i in self._selected_hosts)
+                chk.set_tooltip_text(f"Include '{item['name']}' in targeted bulk actions")
+                chk.connect("toggled", lambda b, idx_val=h_i: self._on_toggle_host_select(idx_val, b.get_active()))
 
                 lbl_name = Gtk.Label(xalign=0, hexpand=True)
                 lbl_stat = Gtk.Label(xalign=0)
@@ -154,14 +304,16 @@ class FleetPanel(Gtk.ScrolledWindow):
 
                 btn_open = Gtk.Button(label="Open →")
                 btn_open.add_css_class("mini-btn")
+                btn_open.set_tooltip_text(f"Switch to '{item['name']}' and view Running Tasks")
                 btn_open.connect("clicked", lambda *_, target=h_i: self.on_select_host(target))
 
                 for c_i, w in enumerate(
-                    (lbl_name, lbl_stat, lbl_tasks, lbl_modes, lbl_rac, lbl_hw, lbl_temp, lbl_pwr, btn_open)
+                    (chk, lbl_name, lbl_stat, lbl_tasks, lbl_modes, lbl_rac, lbl_hw, lbl_temp, lbl_pwr, btn_open)
                 ):
                     grid.attach(w, c_i, r_idx, 1, 1)
 
                 self._widgets[h_i] = {
+                    "chk": chk,
                     "name": lbl_name,
                     "stat": lbl_stat,
                     "tasks": lbl_tasks,
@@ -175,12 +327,22 @@ class FleetPanel(Gtk.ScrolledWindow):
             self._grid = grid
             self.container.append(grid)
 
-        agg = summarize_fleet(fleet_rows)
+        for sk, (btn, title) in self._hdr_btns.items():
+            active = s_key == sk
+            arrow = (" ▼" if s_desc else " ▲") if active else ""
+            btn.set_label(f"{title}{arrow}")
+            if active:
+                btn.add_css_class("col-hdr-active")
+            else:
+                btn.remove_css_class("col-hdr-active")
+
+        agg = summarize_fleet(ordered_rows)
         run_split = (
             f" ({agg['running_cpu']} CPU + {agg['running_gpu']} GPU)"
             if agg["running_gpu"] > 0
             else ""
         )
+        sus_summary = f"  │  ⏸ {agg['suspended']} Suspended" if agg.get("suspended", 0) > 0 else ""
         pwr_summary = ""
         if agg["total_gpu_watts"] is not None:
             eff = f" ({fmt_credit_compact(agg['rac_per_watt'])} RAC/W)" if agg["rac_per_watt"] is not None else ""
@@ -195,17 +357,18 @@ class FleetPanel(Gtk.ScrolledWindow):
         alert_summary = f"  │  ! {', '.join(alert_bits)}" if alert_bits else ""
         self._lbl_summary.set_text(
             f"FLEET TOTALS ({agg['online_count']}/{agg['total_hosts']} Online):  "
-            f"● {agg['running']} Running{run_split}  │  ◷ {agg['queued']} Queued  │  "
+            f"● {agg['running']} Running{run_split}  │  ◷ {agg['queued']} Queued{sus_summary}  │  "
             f"Combined RAC: {fmt_credit(agg['total_rac'])}{pwr_summary}{alert_summary}"
         )
 
-        for r in fleet_rows:
+        for r in ordered_rows:
             w = self._widgets[r["idx"]]
             marker = "▸ " if r["idx"] == active_idx else ""
             w["name"].set_text(f"{marker}{r['name']} ({r['host']})")
 
             for cls in ("status-ok", "status-err", "status-warn", "muted"):
                 w["stat"].remove_css_class(cls)
+                w["tasks"].remove_css_class(cls)
                 w["temp"].remove_css_class(cls)
 
             if r["online"]:
@@ -216,6 +379,8 @@ class FleetPanel(Gtk.ScrolledWindow):
                     notes.append(f"{r['deadline_alerts']} approaching deadline(s)")
                 if r.get("max_temp") is not None and r["max_temp"] >= 85:
                     notes.append(f"high temp ({r['max_temp']:.1f}°C)")
+                if r.get("suspend_reason"):
+                    notes.append(r["suspend_reason"])
                 if notes:
                     w["stat"].set_text("● Online !")
                     w["stat"].add_css_class("status-warn" if not r.get("errors", 0) else "status-err")
@@ -224,13 +389,32 @@ class FleetPanel(Gtk.ScrolledWindow):
                     w["stat"].set_text("● Online")
                     w["stat"].add_css_class("status-ok")
                     w["stat"].set_tooltip_text(None)
-                w["tasks"].set_text(f"{r['running']} / {r['queued']}")
+
+                sus_cnt = int(r.get("suspended") or 0)
+                rdy_cnt = int(r.get("ready") or 0)
+                if sus_cnt > 0:
+                    w["tasks"].set_text(f"{r['running']} / {r['queued']} ({sus_cnt}⏸)")
+                    if r["running"] == 0:
+                        w["tasks"].add_css_class("status-warn")
+                else:
+                    w["tasks"].set_text(f"{r['running']} / {r['queued']}")
+
                 r_cpu = r.get("running_cpu", r["running"])
                 r_gpu = r.get("running_gpu", 0)
-                if r_gpu > 0:
-                    w["tasks"].set_tooltip_text(f"{r_cpu} CPU + {r_gpu} GPU running, {r['queued']} queued")
-                else:
-                    w["tasks"].set_tooltip_text(f"{r['running']} CPU running, {r['queued']} queued")
+                tip_parts = [
+                    f"{r_cpu} CPU + {r_gpu} GPU running" if r_gpu > 0 else f"{r['running']} running",
+                    f"{r['queued']} queued",
+                ]
+                if sus_cnt > 0:
+                    tip_parts.append(f"{sus_cnt} suspended")
+                if rdy_cnt > 0:
+                    tip_parts.append(f"{rdy_cnt} ready to report")
+                if r.get("errors", 0) > 0:
+                    tip_parts.append(f"{r['errors']} error")
+                tip_txt = ", ".join(tip_parts)
+                if r.get("suspend_reason"):
+                    tip_txt += f"\n{r['suspend_reason']}"
+                w["tasks"].set_tooltip_text(tip_txt)
                 def _fmt_m(m):
                     ml = (m or "auto").lower()
                     if ml == "always":
@@ -260,12 +444,14 @@ class FleetPanel(Gtk.ScrolledWindow):
             else:
                 w["stat"].set_text("✕ Offline")
                 w["stat"].add_css_class("status-err")
+                w["stat"].set_tooltip_text(r.get("error") or "Host unreachable")
                 w["tasks"].set_text("-")
+                w["tasks"].set_tooltip_text(None)
                 w["modes"].set_text("-")
                 w["rac"].set_text("-")
                 w["hw"].set_text("-")
                 w["temp"].set_text("-")
                 w["pwr"].set_text("-")
 
-        self.set_busy(self._bulk_busy)
+        self._update_scope_badge()
 

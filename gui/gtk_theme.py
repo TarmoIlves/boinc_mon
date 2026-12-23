@@ -43,6 +43,33 @@ def clamp_font_settings(ui_font_scale=DEFAULT_UI_FONT_SCALE, log_font_size=DEFAU
     return scale, log_pt
 
 
+def resolve_ui_font_scale(parent_or_scale):
+    """Extract clamped ui_font_scale (%) from an int, config dict, or GTK parent window."""
+    if isinstance(parent_or_scale, (int, float)):
+        return clamp_font_settings(parent_or_scale)[0]
+    if isinstance(parent_or_scale, dict):
+        return clamp_font_settings(parent_or_scale.get("ui_font_scale", DEFAULT_UI_FONT_SCALE))[0]
+    cur = parent_or_scale
+    seen = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        cfg = getattr(cur, "cfg", None)
+        if isinstance(cfg, dict) and "ui_font_scale" in cfg:
+            return clamp_font_settings(cfg.get("ui_font_scale", DEFAULT_UI_FONT_SCALE))[0]
+        get_tf = getattr(cur, "get_transient_for", None)
+        cur = get_tf() if callable(get_tf) else None
+    return DEFAULT_UI_FONT_SCALE
+
+
+def scale_dialog_size(parent_or_scale, width, height=-1, max_width=1680, max_height=1020):
+    """Scale dialog default (width, height) proportionally when ui_font_scale > 100%."""
+    scale = resolve_ui_font_scale(parent_or_scale)
+    factor = max(1.0, scale / 100.0)
+    sw = min(max_width, int(round(width * factor))) if width > 0 else width
+    sh = min(max_height, int(round(height * factor))) if height > 0 else height
+    return sw, sh
+
+
 def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_FONT_SCALE, log_font_size=DEFAULT_LOG_FONT_SIZE):
     scale, log_pt = clamp_font_settings(ui_font_scale, log_font_size)
     return f"""

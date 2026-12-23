@@ -113,8 +113,10 @@ def read_input(timeout):
 
     if data in (b"\x03", b"q", b"Q"):
         return "QUIT"
-    if data in (b"\x1b[D", b"\x1bOD", b"h", b"H"):
+    if data in (b"\x1b[D", b"\x1bOD", b"h"):
         return "PREV_HOST"
+    if data == b"H":
+        return "SELECT_HOST"
     if data in (b"\x1b[C", b"\x1bOC", b"l", b"L"):
         return "NEXT_HOST"
     if data in (b"\x1b[A", b"\x1bOA", b"k", b"K"):

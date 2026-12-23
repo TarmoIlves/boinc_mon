@@ -5,12 +5,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, boinc_cc_config
-from gui.gtk_theme import clear_box
+from gui.gtk_theme import clear_box, scale_dialog_size
 
 class CcConfigDialog(Gtk.Window):
     def __init__(self, parent, active_host, data_dir, on_done):
         title = f"Client Configuration (cc_config.xml) — {active_host.get('name', 'Host')}"
-        super().__init__(title=title, transient_for=parent, modal=True, default_width=600, default_height=520)
+        sw, sh = scale_dialog_size(parent, 700, 580)
+        super().__init__(title=title, transient_for=parent, modal=True, default_width=sw, default_height=sh)
         self.set_titlebar(Gtk.HeaderBar())
         self.active_host = active_host
         self.data_dir = data_dir
@@ -79,6 +80,7 @@ class CcConfigDialog(Gtk.Window):
         opt_wrap.append(self.extra_grid)
         self.nb.append_page(sc_opt, Gtk.Label(label="Options"))
         # Tab 2: Event Log Debug Flags
+        sc_flg = Gtk.ScrolledWindow(vexpand=True)
         g_flg = self._make_grid()
         flag_labels = [
             ("sched_op_debug", "Scheduler RPC requests & replies (sched_op_debug)"),
@@ -92,7 +94,8 @@ class CcConfigDialog(Gtk.Window):
             chk = Gtk.CheckButton(label=flabel, active=False)
             g_flg.attach(chk, 0, row_i, 1, 1)
             self._flag_widgets[fkey] = chk
-        self.nb.append_page(g_flg, Gtk.Label(label="Log Flags"))
+        sc_flg.set_child(g_flg)
+        self.nb.append_page(sc_flg, Gtk.Label(label="Log Flags"))
 
         # Tab 3: Exclusive Applications (<exclusive_app> & <exclusive_gpu_app>)
         sc_excl = Gtk.ScrolledWindow(vexpand=True)
