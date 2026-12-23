@@ -206,6 +206,12 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 w["dl"].add_css_class("muted")
                 w["dl"].set_tooltip_text(tip)
 
+def task_selection_key(task, include_host=False):
+    if include_host:
+        return (task.get("host_idx", 0), task.get("project_url", ""), task.get("name", ""))
+    return (task.get("project_url", ""), task.get("name", ""))
+
+
 def populate_tasks_grid(
     container,
     tasks,
@@ -215,6 +221,7 @@ def populate_tasks_grid(
     selected_keys=None,
     on_toggle_select=None,
     on_toggle_all=None,
+    show_host=False,
 ):
     clear_box(container)
     if not tasks:
@@ -224,7 +231,10 @@ def populate_tasks_grid(
     use_select = selected_keys is not None and on_toggle_select is not None
     col_off = 1 if use_select else 0
     grid = Gtk.Grid(column_spacing=12, row_spacing=6)
-    headers = [
+    headers = []
+    if show_host:
+        headers.append(("HOST", 0, False, "host"))
+    headers.extend([
         ("APPLICATION", 0, False, "app"),
         ("TASK NAME", 0, True, "name"),
         ("RESOURCES", 0, False, None),
@@ -233,9 +243,9 @@ def populate_tasks_grid(
         ("REMAINING", 1, False, "remaining"),
         ("DEADLINE", 1, False, "deadline"),
         ("ACTIONS", 0.5, False, None),
-    ]
+    ])
     if use_select:
-        visible_keys = [(t.get("project_url", ""), t.get("name", "")) for t in tasks]
+        visible_keys = [task_selection_key(t, include_host=show_host) for t in tasks]
         all_checked = bool(visible_keys) and all(k in selected_keys for k in visible_keys)
         chk_all = Gtk.CheckButton(active=all_checked)
         chk_all.set_tooltip_text("Select / deselect all visible tasks")
@@ -251,11 +261,21 @@ def populate_tasks_grid(
 
     for idx, t in enumerate(tasks):
         r_idx = idx + 2
-        t_key = (t.get("project_url", ""), t.get("name", ""))
+        t_key = task_selection_key(t, include_host=show_host)
         if use_select:
             chk = Gtk.CheckButton(active=t_key in selected_keys)
             chk.connect("toggled", lambda b, k=t_key: on_toggle_select(k, b.get_active()))
             grid.attach(chk, 0, r_idx, 1, 1)
+
+        c_pos = col_off
+        if show_host:
+            h_lbl_txt = t.get("host_name") or t.get("host_addr") or "Localhost"
+            lbl_host = Gtk.Label(label=h_lbl_txt, xalign=0, ellipsize=3)
+            lbl_host.set_max_width_chars(16)
+            lbl_host.add_css_class("accent")
+            lbl_host.set_tooltip_text(f"{h_lbl_txt} ({t.get('host_addr') or 'localhost'})")
+            grid.attach(lbl_host, c_pos, r_idx, 1, 1)
+            c_pos += 1
 
         app_hex = get_project_hex(t["app"])
         safe_app = GLib.markup_escape_text(t["app"])
@@ -340,14 +360,14 @@ def populate_tasks_grid(
         act_box.append(btn_toggle)
         act_box.append(btn_abort)
 
-        grid.attach(lbl_app, 0 + col_off, r_idx, 1, 1)
-        grid.attach(lbl_name, 1 + col_off, r_idx, 1, 1)
-        grid.attach(lbl_res, 2 + col_off, r_idx, 1, 1)
-        grid.attach(lbl_st, 3 + col_off, r_idx, 1, 1)
-        grid.attach(pbar, 4 + col_off, r_idx, 1, 1)
-        grid.attach(lbl_rem, 5 + col_off, r_idx, 1, 1)
-        grid.attach(lbl_dl, 6 + col_off, r_idx, 1, 1)
-        grid.attach(act_box, 7 + col_off, r_idx, 1, 1)
+        grid.attach(lbl_app, c_pos + 0, r_idx, 1, 1)
+        grid.attach(lbl_name, c_pos + 1, r_idx, 1, 1)
+        grid.attach(lbl_res, c_pos + 2, r_idx, 1, 1)
+        grid.attach(lbl_st, c_pos + 3, r_idx, 1, 1)
+        grid.attach(pbar, c_pos + 4, r_idx, 1, 1)
+        grid.attach(lbl_rem, c_pos + 5, r_idx, 1, 1)
+        grid.attach(lbl_dl, c_pos + 6, r_idx, 1, 1)
+        grid.attach(act_box, c_pos + 7, r_idx, 1, 1)
 
     container.append(grid)
 

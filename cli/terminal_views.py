@@ -197,7 +197,7 @@ def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes)
     return " ".join(parts)
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None, marked_fleet_hosts=None, fleet_sort="default", fleet_sort_desc=False):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None, marked_fleet_hosts=None, fleet_sort="default", fleet_sort_desc=False, all_hosts_tasks=False, all_hosts_log=False):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -340,17 +340,26 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 ctrl_row_num = len(rows) + 2
                 f_lbl = f"[ /: Filter: {TASK_FILTER_LABELS[tf_mode]} ]"
                 s_lbl = f'[ \\: "{truncate(clean_tq, 10)}" ]' if clean_tq else "[ \\: Search ]"
+                scope_lbl = "[ A: All Hosts ]" if all_hosts_tasks else "[ A: Active ]"
                 total_all = len(all_tasks or [])
                 has_tf = tf_mode != "all" or bool(clean_tq)
                 cnt_lbl = f"({len(shown)}/{total_all})" if has_tf else f"({total_all})"
                 f_col = CYAN if tf_mode == "all" else YELLOW
                 s_col = YELLOW if clean_tq else CYAN
+                sc_col = accent if all_hosts_tasks else CYAN
                 hitboxes.append((ctrl_row_num, ctrl_row_num, 3, 3 + len(f_lbl) - 1, "CYCLE_TASK_FILTER"))
                 c_srch = 3 + len(f_lbl) + 2
                 hitboxes.append((ctrl_row_num, ctrl_row_num, c_srch, c_srch + len(s_lbl) - 1, "TASK_SEARCH"))
-                rows.append(
-                    f"{BOLD}{f_col}{f_lbl}{RESET}  {BOLD}{s_col}{s_lbl}{RESET}  {GRAY}{cnt_lbl}{RESET}"
-                )
+                if host_count > 1:
+                    c_sc = c_srch + len(s_lbl) + 2
+                    hitboxes.append((ctrl_row_num, ctrl_row_num, c_sc, c_sc + len(scope_lbl) - 1, "TOGGLE_ALL_HOSTS_TASKS"))
+                    rows.append(
+                        f"{BOLD}{f_col}{f_lbl}{RESET}  {BOLD}{s_col}{s_lbl}{RESET}  {BOLD}{sc_col}{scope_lbl}{RESET}  {GRAY}{cnt_lbl}{RESET}"
+                    )
+                else:
+                    rows.append(
+                        f"{BOLD}{f_col}{f_lbl}{RESET}  {BOLD}{s_col}{s_lbl}{RESET}  {GRAY}{cnt_lbl}{RESET}"
+                    )
                 if marked_set:
                     b_line = f"Marked {len(marked_set)} task(s): Spc Pause/Resume │ r Resume │ x Abort │ * Clear"
                     rows.append(f"{BOLD}{YELLOW}{truncate(b_line, target_w)}{RESET}")
@@ -424,15 +433,20 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 else:
                     win_sz = window_size if window_size is not None else 25
                     start, end, sel_idx, _ = compute_scroll_window(len(shown), selected_row, win_sz, scroll_offset)
+                    show_host_col = bool(all_hosts_tasks)
+                    host_w = 13 if show_host_col else 0
                     res_w = 11 if show_res_col else 0
-                    show_dl_col = target_w >= 122
+                    show_dl_col = target_w >= (136 if show_host_col else 122)
                     dl_w = 12 if show_dl_col else 0
-                    all_name_w = max(16, target_w - 81 - (res_w + 1 if show_res_col else 0) - (dl_w + 1 if show_dl_col else 0))
+                    all_name_w = max(14, target_w - 81 - (host_w + 1 if show_host_col else 0) - (res_w + 1 if show_res_col else 0) - (dl_w + 1 if show_dl_col else 0))
                     hdr_row_num = len(rows) + 2
-                    all_cols = [
+                    all_cols = []
+                    if show_host_col:
+                        all_cols.append(("HOST", host_w, "left", "host"))
+                    all_cols.extend([
                         ("APPLICATION", 21, "left", "app"),
                         ("TASK NAME", all_name_w, "left", "name"),
-                    ]
+                    ])
                     if show_res_col:
                         all_cols.append(("RESOURCES", res_w, "left", None))
                     all_cols.extend([
@@ -448,7 +462,11 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     rows.append(None)
                     for r_i in range(start, end):
                         t = shown[r_i]
-                        t_key = (t.get("project_url", ""), t.get("name", ""))
+                        t_key = (
+                            (t.get("host_idx", 0), t.get("project_url", ""), t.get("name", ""))
+                            if show_host_col
+                            else (t.get("project_url", ""), t.get("name", ""))
+                        )
                         is_marked = t_key in marked_set
                         if is_marked:
                             sel = f"{BOLD}{YELLOW}✓{RESET}"
@@ -456,8 +474,15 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             sel = f"{BOLD}{accent}▸{RESET}"
                         else:
                             sel = " "
+                        host_part = ""
+                        if show_host_col:
+                            h_txt = truncate(t.get("host_name") or "Localhost", host_w - 1)
+                            host_part = f"{BOLD}{accent}{h_txt:<{host_w - 1}}{RESET} "
+                            app_w_inner = 21
+                        else:
+                            app_w_inner = 20
                         app_lbl = t.get("app_display") or format_app_label(t["app"], t.get("ver_num"))
-                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(app_lbl, 19):<20}{RESET}"
+                        app_col = f"{BOLD}{get_app_color(t['app'])}{truncate(app_lbl, 19):<{app_w_inner}}{RESET}"
                         name_col = f"{WHITE}{truncate(t['name'], all_name_w - 1):<{all_name_w}}{RESET}"
                         res_part = ""
                         if show_res_col:
@@ -477,7 +502,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             dl_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else GRAY)
                             dl_part = f" {dl_col}{truncate(dl_s, dl_w):>{dl_w}}{RESET}"
                         rows.append(
-                            f"{sel}{app_col} {name_col}{res_part} {st_col}{t['state_label']:<16}{RESET} "
+                            f"{sel}{host_part}{app_col} {name_col}{res_part} {st_col}{t['state_label']:<16}{RESET} "
                             f"{bar} {rem_col}{rem_txt:>11}{RESET}{dl_part}"
                         )
                     if len(shown) > win_sz:
@@ -664,6 +689,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         btn_txt = f"[ m: {filter_lbl} ]"
         search_txt = f'[ M: "{truncate(clean_query, 10)}" ]' if clean_query else "[ M: Search ]"
         export_txt = "[ e: Export ]"
+        log_scope_txt = "[ L: All Hosts ]" if all_hosts_log else "[ L: Active ]"
         has_log_filter = norm_filter != "all" or bool(clean_query)
         cnt_txt = f"({len(filtered_msgs)}/{len(messages)})" if has_log_filter else f"({len(messages)})"
         log_row_num = len(rows) + 2
@@ -675,10 +701,20 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         hitboxes.append((log_row_num, log_row_num, c_export, c_export + len(export_txt) - 1, "LOG_EXPORT"))
         btn_col = CYAN if norm_filter == "all" else (YELLOW if norm_filter == "warn" else RED)
         s_col = YELLOW if clean_query else CYAN
-        rows.append(
-            f"{BOLD}{WHITE}{hdr_left}{RESET}{BOLD}{btn_col}{btn_txt}{RESET}  "
-            f"{BOLD}{s_col}{search_txt}{RESET}  {BOLD}{CYAN}{export_txt}{RESET}  {GRAY}{cnt_txt}{RESET}"
-        )
+        if host_count > 1:
+            c_lsc = c_export + len(export_txt) + 2
+            hitboxes.append((log_row_num, log_row_num, c_lsc, c_lsc + len(log_scope_txt) - 1, "TOGGLE_ALL_HOSTS_LOG"))
+            lsc_col = accent if all_hosts_log else CYAN
+            rows.append(
+                f"{BOLD}{WHITE}{hdr_left}{RESET}{BOLD}{btn_col}{btn_txt}{RESET}  "
+                f"{BOLD}{s_col}{search_txt}{RESET}  {BOLD}{CYAN}{export_txt}{RESET}  "
+                f"{BOLD}{lsc_col}{log_scope_txt}{RESET}  {GRAY}{cnt_txt}{RESET}"
+            )
+        else:
+            rows.append(
+                f"{BOLD}{WHITE}{hdr_left}{RESET}{BOLD}{btn_col}{btn_txt}{RESET}  "
+                f"{BOLD}{s_col}{search_txt}{RESET}  {BOLD}{CYAN}{export_txt}{RESET}  {GRAY}{cnt_txt}{RESET}"
+            )
 
         if not filtered_msgs:
             q_hint = f" & '{clean_query}'" if clean_query else ""
@@ -701,8 +737,16 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 sev = resolve_message_severity(m)
                 body_color = sev_colors[sev]
                 badge = severity_badge(sev)
-                proj_tag = truncate(m["project"], 20)
-                prefix = f"{GRAY}{m['time']}{RESET} {BOLD}{p_color}{proj_tag:<20}{RESET} {GRAY}│{RESET} {body_color}{badge}{RESET} "
+                if m.get("host_name"):
+                    h_tag = truncate(m["host_name"], 12)
+                    proj_tag = truncate(m["project"], 15)
+                    prefix = (
+                        f"{GRAY}{m['time']}{RESET} {BOLD}{accent}[{h_tag:<12}]{RESET} "
+                        f"{BOLD}{p_color}{proj_tag:<15}{RESET} {GRAY}│{RESET} {body_color}{badge}{RESET} "
+                    )
+                else:
+                    proj_tag = truncate(m["project"], 20)
+                    prefix = f"{GRAY}{m['time']}{RESET} {BOLD}{p_color}{proj_tag:<20}{RESET} {GRAY}│{RESET} {body_color}{badge}{RESET} "
                 avail = max(20, box_w - visible_width(prefix))
                 rows.append(f"{prefix}{body_color}{truncate(m['body'], avail)}{RESET}")
 

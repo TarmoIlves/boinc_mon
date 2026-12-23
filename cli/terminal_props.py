@@ -43,7 +43,10 @@ def show_task_properties(task):
     p_cls = task.get("plan_class") or ""
     app_meta = ", ".join(p for p in (f"v{ver_s}" if ver_s else "", p_cls) if p)
     app_line = f"{task.get('app', 'Unknown')} ({app_meta})" if app_meta else task.get("app", "Unknown")
-    rows = [
+    rows = []
+    if task.get("host_name"):
+        rows.append(("Host", f"{task['host_name']} ({task.get('host_addr') or 'localhost'})"))
+    rows.extend([
         ("Application", app_line),
         ("Task Name", task.get("name", "")),
         ("Workunit Name", task.get("wu_name", "")),
@@ -58,7 +61,7 @@ def show_task_properties(task):
         ("Report Deadline", task.get("deadline", "N/A")),
         ("Slot / PID", f"Slot {task.get('slot', '-')}  |  PID {task.get('pid', '-')}"),
         ("Memory (RSS / Swap)", f"{task.get('wss_mb', 0.0):.1f} MB  /  {task.get('swap_mb', 0.0):.1f} MB"),
-    ]
+    ])
     print("\033[2J\033[H", end="")
     print(f"{BOLD}{CYAN}ℹ TASK PROPERTIES{RESET}\n")
     for k, v in rows:

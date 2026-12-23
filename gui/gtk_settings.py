@@ -184,7 +184,10 @@ class SettingsDialog(Gtk.Window):
         hosts_box.set_margin_bottom(12)
 
         lbl_hosts_tip = Gtk.Label(
-            label="Tip: Leave Host blank for default local BOINC (port 31416), or use host:port (e.g. 127.0.0.1:31418) for extra instances.",
+            label=(
+                "Tip: Leave Host blank for default local BOINC (31416), or use host:port (e.g. 127.0.0.1:31418). "
+                "Enable Tunnel for encrypted RPC over SSH; set Jump (user@bastion[:port]) to hop through a bastion host."
+            ),
             xalign=0,
             wrap=True,
         )
@@ -205,10 +208,12 @@ class SettingsDialog(Gtk.Window):
                 h.get("ssh_user") or "",
                 h.get("ssh_port", 22),
                 h.get("ssh_enabled", True),
+                h.get("ssh_tunnel", False),
+                h.get("ssh_jump") or "",
             )
 
         btn_add_host = Gtk.Button(label="+ Add Host")
-        btn_add_host.connect("clicked", lambda *_: self._add_host_row("", "", "", "", 22, True))
+        btn_add_host.connect("clicked", lambda *_: self._add_host_row("", "", "", "", 22, True, False, ""))
         hosts_box.append(btn_add_host)
         notebook.append_page(hosts_box, Gtk.Label(label="Hosts"))
 
@@ -264,20 +269,29 @@ class SettingsDialog(Gtk.Window):
         if not self._updating_preset:
             self.dd_preset.set_selected(self.preset_names.index("Custom"))
 
-    def _add_host_row(self, name, host, passwd, ssh_user="", ssh_port=22, ssh_enabled=True):
+    def _add_host_row(self, name, host, passwd, ssh_user="", ssh_port=22, ssh_enabled=True, ssh_tunnel=False, ssh_jump=""):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         e_name = Gtk.Entry(placeholder_text="Name", text=name, hexpand=True)
         e_host = Gtk.Entry(placeholder_text="Host[:port] (blank=local)", text=host, hexpand=True)
         e_host.set_tooltip_text("Hostname or IP, optionally with :port (e.g. 127.0.0.1:31418 for a second BOINC instance)")
         e_pass = Gtk.Entry(placeholder_text="RPC Passwd", text=passwd, visibility=False, hexpand=True)
-        e_user = Gtk.Entry(placeholder_text="SSH User", text=ssh_user, width_chars=10)
+        e_user = Gtk.Entry(placeholder_text="SSH User", text=ssh_user, width_chars=9)
         e_port = Gtk.Entry(placeholder_text="22", text=str(ssh_port or 22), width_chars=5)
+        e_jump = Gtk.Entry(placeholder_text="Jump (user@bastion)", text=ssh_jump, width_chars=14)
+        e_jump.set_tooltip_text(
+            "Optional SSH Jump/Bastion host (user@bastion[:port]).\n"
+            "With SSH checked: ProxyJump (-J) for both tunnel & telemetry.\n"
+            "With SSH unchecked + Tunnel checked: forwards bastion -> LAN host:31416 (for Windows LAN hosts without SSH)."
+        )
         chk_ssh = Gtk.CheckButton(label="SSH", active=bool(ssh_enabled))
+        chk_ssh.set_tooltip_text("Collect remote hardware telemetry via SSH")
+        chk_tun = Gtk.CheckButton(label="Tunnel", active=bool(ssh_tunnel))
+        chk_tun.set_tooltip_text("Forward BOINC RPC port encrypted through an OpenSSH tunnel")
         btn_del = Gtk.Button(label="✕")
-        item = (row, e_name, e_host, e_pass, e_user, e_port, chk_ssh)
+        item = (row, e_name, e_host, e_pass, e_user, e_port, e_jump, chk_ssh, chk_tun)
         self.host_entries.append(item)
         btn_del.connect("clicked", lambda *_: self._remove_row(self.host_rows_box, self.host_entries, item))
-        for w in (e_name, e_host, e_pass, e_user, e_port, chk_ssh, btn_del):
+        for w in (e_name, e_host, e_pass, e_user, e_port, e_jump, chk_ssh, chk_tun, btn_del):
             row.append(w)
         self.host_rows_box.append(row)
 
@@ -300,20 +314,26 @@ class SettingsDialog(Gtk.Window):
 
     def _save_and_close(self, *_):
         new_hosts = []
-        for _, e_name, e_host, e_pass, e_user, e_port, chk_ssh in self.host_entries:
+        for _, e_name, e_host, e_pass, e_user, e_port, e_jump, chk_ssh, chk_tun in self.host_entries:
             n = e_name.get_text().strip()
             h = e_host.get_text().strip() or None
             p = e_pass.get_text().strip() or None
             u = e_user.get_text().strip() or None
+            j = e_jump.get_text().strip() or None
             try:
                 port = max(1, min(65535, int(e_port.get_text().strip() or 22)))
             except ValueError:
                 port = 22
             if n:
-                new_hosts.append({
+                entry = {
                     "name": n, "host": h, "passwd": p,
                     "ssh_user": u, "ssh_port": port, "ssh_enabled": chk_ssh.get_active(),
-                })
+                }
+                if chk_tun.get_active():
+                    entry["ssh_tunnel"] = True
+                if j:
+                    entry["ssh_jump"] = j
+                new_hosts.append(entry)
         if not new_hosts:
             new_hosts = [{"name": "Localhost", "host": None, "passwd": None, "ssh_user": None, "ssh_port": 22, "ssh_enabled": True}]
 

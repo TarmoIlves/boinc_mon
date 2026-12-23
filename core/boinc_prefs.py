@@ -6,6 +6,7 @@ import socket
 import threading
 import time
 import xml.etree.ElementTree as ET
+from core import ssh_tunnel
 from core.boinc_rpc import DATA_DIRS, find_local_passwd
 
 DAY_NAMES = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
@@ -329,8 +330,9 @@ def _rpc_call(host_cfg, cwd, request_xml, timeout=4.0):
     raw_host = (host_cfg.get("host") if isinstance(host_cfg, dict) else None) or "127.0.0.1"
     passwd = (host_cfg.get("passwd") if isinstance(host_cfg, dict) else None) or cwd or find_local_passwd() or ""
     h_name, port = parse_rpc_host_port(raw_host)
+    conn_host, conn_port = ssh_tunnel.resolve_rpc_endpoint(h_name, port, host_cfg=host_cfg, timeout=timeout)
 
-    key = (h_name, port, passwd)
+    key = (conn_host, conn_port, passwd)
 
     pooled = _pop_rpc_socket(key)
     if pooled is not None:
@@ -342,7 +344,7 @@ def _rpc_call(host_cfg, cwd, request_xml, timeout=4.0):
         except (OSError, EOFError, ConnectionError):
             _close_socket(pooled)
 
-    sock = _connect_and_auth(h_name, port, passwd, timeout)
+    sock = _connect_and_auth(conn_host, conn_port, passwd, timeout)
     try:
         reply = _send_recv(sock, request_xml)
     except Exception:

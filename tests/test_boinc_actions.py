@@ -203,6 +203,44 @@ class TestBoincActions(unittest.TestCase):
         self.assertEqual(res2, "Attached Einstein@Home")
         self.assertEqual(mock_att2.call_args[0][1], "user@example.com")
 
+    def test_multi_host_project_attach_and_host_selection_parser(self):
+        import boinc_watch
+
+        self.assertEqual(boinc_watch.parse_host_selection("", 3, active_idx=1), [1])
+        self.assertEqual(boinc_watch.parse_host_selection("all", 3, active_idx=0), [0, 1, 2])
+        self.assertEqual(boinc_watch.parse_host_selection("3,1,3", 3, active_idx=0), [2, 0])
+        self.assertIsNone(boinc_watch.parse_host_selection("9", 3, active_idx=0))
+
+        hosts = [
+            {"name": "Local", "host": None, "passwd": None},
+            {"name": "Rig2", "host": "10.0.0.2", "passwd": "p2"},
+            {"name": "Rig3", "host": "10.0.0.3", "passwd": "p3"},
+        ]
+
+        def fake_attach(url, key, cwd=None, host=None, passwd=None, project_name=""):
+            if host is None:
+                return True, "OK"
+            if host == "10.0.0.2":
+                return False, "Already attached to project"
+            return False, "Connection refused"
+
+        with patch("core.boinc_actions.lookup_account", return_value=(True, "authkey32")) as mock_lu, \
+             patch("core.boinc_actions.attach_project", side_effect=fake_attach) as mock_ap:
+            ok, summary, key, res = boinc_actions.attach_with_credentials_multi(
+                hosts, "https://proj.example/", "u@example.com", "pw", project_name="ProjX"
+            )
+
+        self.assertFalse(ok)
+        self.assertEqual(key, "authkey32")
+        mock_lu.assert_called_once()
+        self.assertEqual(mock_ap.call_count, 3)
+        self.assertEqual(res["ok_count"], 1)
+        self.assertEqual(res["already_count"], 1)
+        self.assertEqual(res["fail_count"], 1)
+        self.assertIn("1 attached", summary)
+        self.assertIn("1 already attached", summary)
+        self.assertIn("1 failed", summary)
+
     def test_tui_shutdown_client_confirm_and_reload_prefs(self):
         import io
         from contextlib import redirect_stdout

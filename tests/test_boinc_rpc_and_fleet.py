@@ -923,6 +923,51 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         by_tasks_desc = fleet_poller.sort_fleet_rows(rows, "tasks", True)
         self.assertEqual([r["name"] for r in by_tasks_desc], ["Gamma", "Zeta", "Beta", "Alpha"])
 
+    def test_poll_fleet_tasks_and_messages_merge_and_search(self):
+        hosts = [
+            {"name": "Ryzen-01", "host": "10.0.0.1", "passwd": "p1"},
+            {"name": "Server-02", "host": "10.0.0.2", "passwd": "p2"},
+            {"name": "Offline-03", "host": "10.0.0.3", "passwd": "p3"},
+        ]
+
+        def fake_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
+            if host == "10.0.0.1":
+                return ([{"name": "wu_a", "app": "PPS", "project": "PrimeGrid", "project_url": "https://pg/", "state_key": "running", "state_label": "Running", "fraction": 0.5, "remaining": "0:10:00", "remaining_sec": 600, "elapsed_sec": 100, "cpu_sec": 90, "deadline_ts": 0}], None)
+            if host == "10.0.0.2":
+                return ([{"name": "wu_b", "app": "SRBase", "project": "SRBase", "project_url": "https://sr/", "state_key": "queued", "state_label": "Queued", "fraction": 0.0, "remaining": "0:20:00", "remaining_sec": 1200, "elapsed_sec": 0, "cpu_sec": 0, "deadline_ts": 0}], None)
+            return (None, "Timeout")
+
+        with patch.object(boinc_rpc, "get_all_tasks", side_effect=fake_tasks):
+            combined, online_c, total_c = fleet_poller.poll_fleet_tasks(hosts)
+        self.assertEqual((online_c, total_c), (2, 3))
+        self.assertEqual(len(combined), 2)
+        by_host = boinc_rpc.filter_and_sort_tasks(combined, sort_key="host", sort_desc=True)
+        self.assertEqual([t["host_name"] for t in by_host], ["Server-02", "Ryzen-01"])
+        q_host = boinc_rpc.filter_and_sort_tasks(combined, query="ryzen")
+        self.assertEqual([t["name"] for t in q_host], ["wu_a"])
+
+        def fake_msgs(cwd=None, host=None, passwd=None, limit=60):
+            if host == "10.0.0.1":
+                return [
+                    {"seq": 10, "ts": 1000.0, "time": "10:00:00", "project": "PrimeGrid", "priority": "1", "severity": "ok", "body": "Finished task"},
+                    {"seq": 11, "ts": 3000.0, "time": "10:33:20", "project": "PrimeGrid", "priority": "2", "severity": "error", "body": "Computation error"},
+                ]
+            if host == "10.0.0.2":
+                return [
+                    {"seq": 1, "ts": 2000.0, "time": "10:16:40", "project": "SRBase", "priority": "1", "severity": "info", "body": "Starting work"},
+                ]
+            return []
+
+        with patch.object(boinc_rpc, "get_messages", side_effect=fake_msgs):
+            merged = fleet_poller.poll_fleet_messages(hosts, limit=50)
+        self.assertEqual([m["host_name"] for m in merged], ["Ryzen-01", "Server-02", "Ryzen-01"])
+        filtered = boinc_rpc.filter_messages(merged, mode="all", query="server-02")
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["project"], "SRBase")
+        exported = boinc_rpc.format_messages_text(merged)
+        self.assertIn("[Ryzen-01", exported)
+        self.assertIn("[Server-02", exported)
+
 
 if __name__ == "__main__":
     unittest.main()

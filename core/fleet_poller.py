@@ -120,6 +120,75 @@ def poll_fleet(hosts, data_dir=None, custom_prefixes=None):
         return [f.result() for f in futures]
 
 
+def poll_fleet_tasks(hosts, data_dir=None, custom_prefixes=None):
+    """Aggregate tasks across all configured online hosts concurrently (BoincTasks-style)."""
+    if not hosts:
+        return [], 0, 0
+
+    def _one(idx, h_cfg):
+        h_name = h_cfg.get("name") or h_cfg.get("host") or "Localhost"
+        h_addr = h_cfg.get("host")
+        h_pass = h_cfg.get("passwd")
+        tasks, err = boinc_rpc.get_all_tasks(
+            cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_prefixes
+        )
+        if err or tasks is None:
+            return False, []
+        annotated = []
+        for t in tasks:
+            item = dict(t)
+            item["host_idx"] = idx
+            item["host_name"] = h_name
+            item["host_addr"] = h_addr
+            item["host_passwd"] = h_pass
+            annotated.append(item)
+        return True, annotated
+
+    with ThreadPoolExecutor(max_workers=min(8, len(hosts))) as pool:
+        futures = [pool.submit(_one, idx, h) for idx, h in enumerate(hosts)]
+        combined = []
+        online = 0
+        for f in futures:
+            ok, items = f.result()
+            if ok:
+                online += 1
+                combined.extend(items)
+    return combined, online, len(hosts)
+
+
+def poll_fleet_messages(hosts, data_dir=None, limit=80):
+    """Merge chronological BOINC Event Log messages across all configured hosts."""
+    if not hosts:
+        return []
+    lim = max(10, int(limit or 80))
+    per_host = max(25, lim)
+
+    def _one(idx, h_cfg):
+        h_name = h_cfg.get("name") or h_cfg.get("host") or "Localhost"
+        msgs = boinc_rpc.get_messages(
+            cwd=data_dir,
+            host=h_cfg.get("host"),
+            passwd=h_cfg.get("passwd"),
+            limit=per_host,
+        )
+        out = []
+        for m in (msgs or []):
+            item = dict(m)
+            item["host_idx"] = idx
+            item["host_name"] = h_name
+            out.append(item)
+        return out
+
+    with ThreadPoolExecutor(max_workers=min(8, len(hosts))) as pool:
+        futures = [pool.submit(_one, idx, h) for idx, h in enumerate(hosts)]
+        merged = []
+        for f in futures:
+            merged.extend(f.result())
+
+    merged.sort(key=lambda m: (float(m.get("ts") or 0.0), int(m.get("seq") or 0), int(m.get("host_idx") or 0)))
+    return merged[-lim:]
+
+
 def summarize_fleet(fleet_rows):
     """Compute shared Fleet Overview aggregate totals (tasks, RAC, GPU power, RAC/W, alerts)."""
     rows = list(fleet_rows or [])

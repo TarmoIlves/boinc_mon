@@ -6,7 +6,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info, update_check
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, update_check
 from core.notifications import NotificationTracker
 from core.version import APP_VERSION, open_url
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
@@ -26,7 +26,7 @@ from gui.gtk_props import (
 )
 from gui.gtk_projects import ProjectsPanel
 from gui.gtk_settings import SettingsDialog
-from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid
+from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid, task_selection_key
 from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
@@ -63,6 +63,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._last_notice_poll = {}
         self._all_task_filter = "all"
         self._all_task_query = ""
+        self._all_hosts_tasks_mode = False
+        self._all_hosts_tasks_meta = (0, 0)
         self._selected_all_tasks = set()
         self._force_quit = False
         self._closing = False
@@ -283,7 +285,6 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         tasks_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, vexpand=True)
         tasks_card.add_css_class("card-box")
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
-        self.stack.connect("notify::visible-child-name", lambda *_: self._poll_async())
         self._tab_switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START)
         tasks_card.append(self._tab_switcher)
 
@@ -304,14 +305,19 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.dd_task_filter.connect("notify::selected", self._on_all_task_filter_changed)
 
         self.e_task_search = Gtk.SearchEntry()
-        self.e_task_search.set_placeholder_text("Search tasks / project...")
-        self.e_task_search.set_size_request(210, -1)
-        self.e_task_search.set_tooltip_text("Filter All Tasks by app, task name, project, or resource")
+        self.e_task_search.set_placeholder_text("Search tasks / project / host...")
+        self.e_task_search.set_size_request(220, -1)
+        self.e_task_search.set_tooltip_text("Filter All Tasks by host, app, task name, project, or resource")
         self.e_task_search.connect("search-changed", self._on_all_task_search_changed)
+
+        self.btn_all_hosts_tasks = Gtk.ToggleButton(label="🌐 All Computers", visible=False)
+        self.btn_all_hosts_tasks.add_css_class("mini-btn")
+        self.btn_all_hosts_tasks.set_tooltip_text("Show tasks from all online configured computers in one unified table")
+        self.btn_all_hosts_tasks.connect("toggled", self._on_all_hosts_tasks_toggled)
 
         self.lbl_all_count = Gtk.Label(label="", xalign=1, hexpand=True)
         self.lbl_all_count.add_css_class("muted")
-        for w in (lbl_af, self.dd_task_filter, self.e_task_search, self.lbl_all_count):
+        for w in (lbl_af, self.dd_task_filter, self.e_task_search, self.btn_all_hosts_tasks, self.lbl_all_count):
             all_bar.append(w)
         all_page.append(all_bar)
 
@@ -346,7 +352,11 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         sc_xfer.set_child(self.transfers_box)
         self.stack.add_titled(sc_xfer, "transfers", "File Transfers")
 
-        self.fleet_panel = FleetPanel(self._jump_to_host, self._on_fleet_bulk_action)
+        self.fleet_panel = FleetPanel(
+            self._jump_to_host,
+            self._on_fleet_bulk_action,
+            on_attach_hosts=lambda indices: self.projects_panel._open_attach_dialog(preselected_indices=indices),
+        )
         self.stack.add_titled(self.fleet_panel, "fleet", "Fleet Overview")
 
         tab_tips = (
@@ -370,7 +380,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.telemetry_panel = TelemetryPanel(on_ssh_unlock=self._prompt_ssh_secret)
         top_pane.append(self.telemetry_panel)
 
-        self.log_panel = EventLogPanel()
+        self.log_panel = EventLogPanel(on_scope_changed=lambda *_: self._poll_async())
 
         self.main_paned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
         self.main_paned.set_start_child(top_pane)
@@ -382,6 +392,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         main_box.append(self.main_paned)
 
         sys_info.get_cpu_usage()
+        self.stack.connect("notify::visible-child-name", lambda *_: self._poll_async())
         if self.cfg.get("tray_enabled", True):
             self.tray.start()
         self._poll_async()
@@ -525,6 +536,12 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.telemetry_panel.reset()
         self.log_panel.reset()
 
+    def _on_all_hosts_tasks_toggled(self, btn):
+        self._all_hosts_tasks_mode = bool(btn.get_active())
+        self._selected_all_tasks.clear()
+        self._update_batch_bar()
+        self._poll_async()
+
     def _on_all_task_filter_changed(self, *_):
         f_idx = self.dd_task_filter.get_selected()
         if 0 <= f_idx < len(boinc_rpc.TASK_FILTER_MODES):
@@ -562,9 +579,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._render_all_tasks()
 
     def _on_batch_task_action(self, action):
+        inc_host = self._all_hosts_tasks_mode
         chosen = [
             t for t in self._last_all_tasks
-            if (t.get("project_url", ""), t.get("name", "")) in self._selected_all_tasks
+            if task_selection_key(t, include_host=inc_host) in self._selected_all_tasks
         ]
         if not chosen:
             self._clear_task_selection()
@@ -580,13 +598,26 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _run_batch_task_action(self, items, action):
         active, _ = self._active_host()
-        h_addr, h_pass = active.get("host"), active.get("passwd")
+        def_addr, def_pass = active.get("host"), active.get("passwd")
+        grouped = {}
+        for t in items:
+            ha = t["host_addr"] if "host_addr" in t else def_addr
+            hp = t["host_passwd"] if "host_passwd" in t else def_pass
+            grouped.setdefault((ha, hp), []).append(t)
 
         def worker():
-            ok_cnt, fail_cnt, msg = boinc_actions.batch_task_action(
-                items, action, cwd=self.data_dir, host=h_addr, passwd=h_pass
-            )
-            GLib.idle_add(self._on_batch_task_done, fail_cnt == 0, msg)
+            tot_ok = 0
+            tot_fail = 0
+            last_msg = ""
+            for (h_addr, h_pass), h_items in grouped.items():
+                ok_cnt, fail_cnt, msg = boinc_actions.batch_task_action(
+                    h_items, action, cwd=self.data_dir, host=h_addr, passwd=h_pass
+                )
+                tot_ok += ok_cnt
+                tot_fail += fail_cnt
+                last_msg = msg
+            summary = last_msg if len(grouped) == 1 else f"{action.title()}: {tot_ok} OK, {tot_fail} failed across {len(grouped)} host(s)"
+            GLib.idle_add(self._on_batch_task_done, tot_fail == 0, summary)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -610,7 +641,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.running_panel.update(shown, sort_state=(s_key, s_desc))
 
     def _render_all_tasks(self):
-        valid_keys = {(t.get("project_url", ""), t.get("name", "")) for t in self._last_all_tasks}
+        inc_host = self._all_hosts_tasks_mode
+        valid_keys = {task_selection_key(t, include_host=inc_host) for t in self._last_all_tasks}
         self._selected_all_tasks.intersection_update(valid_keys)
         self._update_batch_bar()
 
@@ -619,10 +651,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         shown = boinc_rpc.filter_and_sort_tasks(
             self._last_all_tasks, self._all_task_filter, s_key, s_desc, query=self._all_task_query
         )
+        host_suffix = ""
+        if inc_host:
+            on_c, tot_c = self._all_hosts_tasks_meta
+            host_suffix = f" across {on_c}/{tot_c} host(s)"
         if self._all_task_filter != "all" or self._all_task_query:
-            self.lbl_all_count.set_text(f"Showing {len(shown)}/{total}")
+            self.lbl_all_count.set_text(f"Showing {len(shown)}/{total}{host_suffix}")
         else:
-            self.lbl_all_count.set_text(f"{total} task(s)" if total else "")
+            self.lbl_all_count.set_text(f"{total} task(s){host_suffix}" if total else (f"0 tasks{host_suffix}" if inc_host else ""))
         populate_tasks_grid(
             self.all_tasks_box,
             shown,
@@ -632,6 +668,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             selected_keys=self._selected_all_tasks,
             on_toggle_select=self._on_toggle_task_select,
             on_toggle_all=self._on_toggle_all_tasks,
+            show_host=inc_host,
         )
 
     def _active_host(self):
@@ -860,14 +897,23 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.tray.stop()
         self._apply_theme()
         self._restart_timer()
+        boinc_prefs.close_all_rpc_sockets()
+        ssh_tunnel.close_all_tunnels()
         self._sync_host_dropdown()
         self._reset_panels()
         self._poll_async()
 
     def _prompt_ssh_secret(self, host_cfg):
-        host = ssh_telemetry.strip_host_port(host_cfg.get("host") or "")
-        user = host_cfg.get("ssh_user") or ""
-        port = int(host_cfg.get("ssh_port") or 22)
+        bastion_only = bool(host_cfg.get("ssh_jump")) and not bool(host_cfg.get("ssh_enabled", True))
+        if bastion_only:
+            j_user, j_host, j_port = ssh_tunnel.parse_jump_spec(host_cfg.get("ssh_jump"))
+            host = j_host
+            user = j_user or host_cfg.get("ssh_user") or ""
+            port = int(j_port or host_cfg.get("ssh_port") or 22)
+        else:
+            host = ssh_telemetry.strip_host_port(host_cfg.get("host") or "")
+            user = host_cfg.get("ssh_user") or ""
+            port = int(host_cfg.get("ssh_port") or 22)
         target = f"{user}@{host}" if user else host
         dlg = Gtk.Window(title="SSH Authentication", transient_for=self, modal=True, default_width=400)
         dlg.set_titlebar(Gtk.HeaderBar())
@@ -900,11 +946,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         dlg.present()
         entry.grab_focus()
 
-    def _run_action(self, fn, *args, btn=None):
+    def _run_action(self, fn, *args, btn=None, host_override=None):
         if btn is not None:
             btn.set_sensitive(False)
-        active, _ = self._active_host()
-        h_addr, h_pass = active.get("host"), active.get("passwd")
+        if host_override is not None:
+            h_addr, h_pass = host_override
+        else:
+            active, _ = self._active_host()
+            h_addr, h_pass = active.get("host"), active.get("passwd")
 
         def worker():
             ok, msg = fn(*args, cwd=self.data_dir, host=h_addr, passwd=h_pass)
@@ -961,14 +1010,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if action == "properties":
             TaskPropertiesDialog(self, task).present()
             return
+        h_ov = (task["host_addr"], task.get("host_passwd")) if "host_addr" in task else None
         if action == "abort":
             AbortTaskConfirmDialog(
                 self,
                 task,
-                lambda t: self._run_action(boinc_actions.task_action, t["project_url"], t["name"], "abort"),
+                lambda t, ov=h_ov: self._run_action(
+                    boinc_actions.task_action, t["project_url"], t["name"], "abort", host_override=ov
+                ),
             ).present()
             return
-        self._run_action(boinc_actions.task_action, task["project_url"], task["name"], action)
+        self._run_action(boinc_actions.task_action, task["project_url"], task["name"], action, host_override=h_ov)
 
     def _on_retry_transfer(self, ft):
         self._run_action(boinc_actions.retry_transfer, ft["project_url"], ft["name"])
@@ -1014,50 +1066,74 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         custom_pfx = self.cfg.get("custom_prefixes")
         msg_limit = max(int(self.cfg.get("message_count", 6)), 60)
         visible_tab = self.stack.get_visible_child_name() or "running"
+        all_hosts_cfg = list(self.cfg.get("hosts", []))
+        multi_tasks = self._all_hosts_tasks_mode and host_count > 1 and visible_tab == "all"
+        log_panel = getattr(self, "log_panel", None)
+        multi_log = bool(log_panel is not None and log_panel.is_all_hosts_mode() and host_count > 1)
 
         def worker():
-            fleet_rows = (
-                fleet_poller.poll_fleet(
-                    self.cfg.get("hosts", []), data_dir=self.data_dir, custom_prefixes=custom_pfx
+            try:
+                fleet_rows = (
+                    fleet_poller.poll_fleet(
+                        all_hosts_cfg, data_dir=self.data_dir, custom_prefixes=custom_pfx
+                    )
+                    if visible_tab == "fleet"
+                    else None
                 )
-                if visible_tab == "fleet"
-                else None
-            )
-            all_tasks, err = boinc_rpc.get_all_tasks(
-                cwd=self.data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
-            )
-            projects = boinc_rpc.get_projects(cwd=self.data_dir, host=h_addr, passwd=h_pass) if not err else []
-            cc_status = (
-                boinc_rpc.get_cc_status(cwd=self.data_dir, host=h_addr, passwd=h_pass)
-                if not err
-                else {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
-            )
-            transfers = (
-                boinc_rpc.get_file_transfers(cwd=self.data_dir, host=h_addr, passwd=h_pass)
-                if (not err and visible_tab == "transfers")
-                else []
-            )
-            messages = (
-                boinc_rpc.get_messages(cwd=self.data_dir, host=h_addr, passwd=h_pass, limit=msg_limit)
-                if not err
-                else []
-            )
-            h_key = h_addr or "localhost"
-            now_mono = time.monotonic()
-            if not err and (now_mono - self._last_notice_poll.get(h_key, 0.0)) >= 30.0:
-                notices, n_err = boinc_rpc.get_notices(cwd=self.data_dir, host=h_addr, passwd=h_pass)
-                if not n_err and notices is not None:
-                    self._last_notices[h_key] = notices
-                self._last_notice_poll[h_key] = now_mono
-            hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
-            GLib.idle_add(
-                self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, err
-            )
+                all_tasks, err = boinc_rpc.get_all_tasks(
+                    cwd=self.data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
+                )
+                fleet_tasks_bundle = (
+                    fleet_poller.poll_fleet_tasks(
+                        all_hosts_cfg, data_dir=self.data_dir, custom_prefixes=custom_pfx
+                    )
+                    if multi_tasks
+                    else None
+                )
+                projects = boinc_rpc.get_projects(cwd=self.data_dir, host=h_addr, passwd=h_pass) if not err else []
+                cc_status = (
+                    boinc_rpc.get_cc_status(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+                    if not err
+                    else {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
+                )
+                transfers = (
+                    boinc_rpc.get_file_transfers(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+                    if (not err and visible_tab == "transfers")
+                    else []
+                )
+                if multi_log:
+                    messages = fleet_poller.poll_fleet_messages(
+                        all_hosts_cfg, data_dir=self.data_dir, limit=max(msg_limit, 100)
+                    )
+                else:
+                    messages = (
+                        boinc_rpc.get_messages(cwd=self.data_dir, host=h_addr, passwd=h_pass, limit=msg_limit)
+                        if not err
+                        else []
+                    )
+                h_key = h_addr or "localhost"
+                now_mono = time.monotonic()
+                if not err and (now_mono - self._last_notice_poll.get(h_key, 0.0)) >= 30.0:
+                    notices, n_err = boinc_rpc.get_notices(cwd=self.data_dir, host=h_addr, passwd=h_pass)
+                    if not n_err and notices is not None:
+                        self._last_notices[h_key] = notices
+                    self._last_notice_poll[h_key] = now_mono
+                hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
+                GLib.idle_add(
+                    self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, err
+                )
+            except Exception as exc:
+                GLib.idle_add(
+                    self._update_ui,
+                    active, host_count, visible_tab,
+                    {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                    [], [], [], [], None, None, None, f"Poll error: {exc}",
+                )
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, err):
+    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, err):
         self._fetching = False
         if self._closing:
             return False
@@ -1066,12 +1142,28 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             GLib.idle_add(self._poll_async)
 
         self._sync_host_dropdown()
+        self.btn_all_hosts_tasks.set_visible(host_count > 1)
+        if host_count <= 1 and self._all_hosts_tasks_mode:
+            self.btn_all_hosts_tasks.set_active(False)
+        self.log_panel.set_multi_host_available(host_count > 1)
 
         h_key = active.get("host") or "localhost"
         if err:
             self.lbl_stats.set_text(err)
             self.lbl_stats.add_css_class("status-err")
             self.lbl_stats.set_tooltip_text(None)
+            if visible_tab == "all" and fleet_tasks_bundle is not None:
+                f_tasks, on_c, tot_c = fleet_tasks_bundle
+                self._last_all_tasks = list(f_tasks or [])
+                self._all_hosts_tasks_meta = (on_c, tot_c)
+                self._render_all_tasks()
+            if self.log_panel.is_all_hosts_mode() and messages:
+                self.log_panel.update(messages, host_name="All Hosts")
+            if active.get("ssh_tunnel") and "ssh authentication required" in str(err).lower():
+                t_key = (ssh_telemetry.strip_host_port(active.get("host")), active.get("ssh_user"), active.get("ssh_port", 22), active.get("ssh_jump"))
+                if t_key not in self._prompted_ssh_hosts:
+                    self._prompted_ssh_hosts.add(t_key)
+                    self._prompt_ssh_secret(active)
             if self.cfg.get("notify_host_offline", True):
                 off_alert = self._notif_tracker.check_host_online(h_key, active["name"], False, err)
                 if off_alert is not None:
@@ -1179,7 +1271,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._last_running_tasks = list(running)
             self._render_running_tasks()
         elif visible_tab == "all":
-            self._last_all_tasks = list(all_tasks or [])
+            if fleet_tasks_bundle is not None:
+                f_tasks, on_c, tot_c = fleet_tasks_bundle
+                self._last_all_tasks = list(f_tasks or [])
+                self._all_hosts_tasks_meta = (on_c, tot_c)
+            else:
+                self._last_all_tasks = list(all_tasks or [])
+                self._all_hosts_tasks_meta = (1, host_count)
             self._render_all_tasks()
         elif visible_tab == "transfers":
             populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer, self._on_abort_transfer)
@@ -1212,6 +1310,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             if h_key not in self._prompted_ssh_hosts:
                 self._prompted_ssh_hosts.add(h_key)
                 self._prompt_ssh_secret(active)
-        self.log_panel.update(messages, host_name=active["name"])
+        log_title = "All Hosts" if self.log_panel.is_all_hosts_mode() else active["name"]
+        self.log_panel.update(messages, host_name=log_title)
         return False
 

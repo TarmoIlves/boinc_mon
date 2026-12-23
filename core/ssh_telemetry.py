@@ -244,10 +244,11 @@ def _ensure_askpass():
     return path
 
 
-def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=None):
+def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=None, ssh_jump=None):
     """Build OS-appropriate OpenSSH invocation (ControlMaster on POSIX, direct on Windows)."""
     plat = platform_name or sys.platform
     clean_host = strip_host_port(host)
+    jump = (ssh_jump or "").strip()
     cmd = ["ssh"]
     if plat != "win32":
         eff_uid = uid if uid is not None else getattr(os, "getuid", lambda: 0)()
@@ -256,6 +257,8 @@ def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=Non
             "-o", f"ControlPath=/tmp/boinc_mon_{eff_uid}_%C",
             "-o", "ControlPersist=300",
         ])
+    if jump:
+        cmd.extend(["-J", jump])
     cmd.extend([
         "-o", f"ConnectTimeout={max(2, int(timeout))}",
         "-o", "StrictHostKeyChecking=accept-new",
@@ -293,10 +296,11 @@ def _error_snapshot(err_msg):
         "gpus": [], "source": "remote", "ssh_error": err_msg,
     }
 
-def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
+def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0, ssh_jump=None):
     clean_host = strip_host_port(host)
     user = (ssh_user or "").strip() or getpass.getuser()
     port = int(ssh_port or 22)
+    jump = (ssh_jump or "").strip() or None
     key = (clean_host.lower(), user, port)
 
     env = os.environ.copy()
@@ -306,7 +310,7 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
     env.setdefault("DISPLAY", ":0")
 
     _ACTIVE_TARGETS.add((clean_host, user, port))
-    cmd = build_ssh_command(clean_host, user, port, timeout=timeout)
+    cmd = build_ssh_command(clean_host, user, port, timeout=timeout, ssh_jump=jump)
     run_kwargs = {
         "input": _REMOTE_PROBE,
         "capture_output": True,
@@ -360,8 +364,13 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0):
     }
 
 def close_all_sockets():
-    """Gracefully stop ControlMaster SSH mux processes and wipe session secrets."""
+    """Gracefully stop ControlMaster SSH mux processes, tunnels, and wipe session secrets."""
     global _WIN_ASKPASS_PATH
+    try:
+        from core import ssh_tunnel
+        ssh_tunnel.close_all_tunnels()
+    except Exception:
+        pass
     _SESSION_SECRETS.clear()
     if sys.platform == "win32":
         _ACTIVE_TARGETS.clear()

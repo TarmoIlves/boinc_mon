@@ -10,17 +10,24 @@ from gui.gtk_props import ProjectPropertiesDialog
 from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size
 
 class AttachProjectDialog(Gtk.Window):
-    def __init__(self, parent, cfg, active_host, data_dir, on_done):
+    def __init__(self, parent, cfg, active_host, data_dir, on_done, preselected_indices=None):
+        hosts = list((cfg or {}).get("hosts") or [])
+        if not hosts:
+            hosts = [active_host or {"name": "Localhost", "host": None, "passwd": None}]
         host_name = (active_host or {}).get("name", "Host")
-        super().__init__(title=f"Attach BOINC Project — {host_name}", transient_for=parent, modal=True)
-        self.set_default_size(*scale_dialog_size(cfg, 620, 480))
+        title = "Attach BOINC Project" if len(hosts) > 1 else f"Attach BOINC Project — {host_name}"
+        super().__init__(title=title, transient_for=parent, modal=True)
+        base_h = 540 if len(hosts) > 1 else 480
+        self.set_default_size(*scale_dialog_size(cfg, 640, base_h))
         self.set_titlebar(Gtk.HeaderBar())
         self.cfg = cfg
-        self.active_host = active_host or {}
+        self.hosts = hosts
+        self.active_host = active_host or hosts[0]
         self.data_dir = data_dir
         self.on_done = on_done
         self.directory = []
         self._busy = False
+        self._host_checks = []
 
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect(
@@ -102,6 +109,47 @@ class AttachProjectDialog(Gtk.Window):
         self.chk_save.set_active(True)
         grid.attach(self.chk_save, 1, 8, 2, 1)
 
+        if len(self.hosts) > 1:
+            active_idx = 0
+            a_addr = self.active_host.get("host")
+            a_name = self.active_host.get("name")
+            for i, h in enumerate(self.hosts):
+                if h.get("host") == a_addr and h.get("name") == a_name:
+                    active_idx = i
+                    break
+            pre_set = set(preselected_indices) if preselected_indices else {active_idx}
+
+            tgt_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            tgt_card.add_css_class("card-box")
+            tgt_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            lbl_tgt = Gtk.Label(label="TARGET HOSTS", xalign=0, hexpand=True)
+            lbl_tgt.add_css_class("section-title")
+            btn_all = Gtk.Button(label="All Hosts")
+            btn_all.add_css_class("mini-btn")
+            btn_all.connect("clicked", lambda *_: self._set_all_hosts(True))
+            btn_act = Gtk.Button(label="Active Only")
+            btn_act.add_css_class("mini-btn")
+            btn_act.connect("clicked", lambda *_, ai=active_idx: self._set_only_host(ai))
+            for w in (lbl_tgt, btn_all, btn_act):
+                tgt_hdr.append(w)
+            tgt_card.append(tgt_hdr)
+
+            flow = Gtk.FlowBox()
+            flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            flow.set_column_spacing(10)
+            flow.set_row_spacing(4)
+            flow.set_max_children_per_line(3)
+            flow.set_homogeneous(False)
+            for idx, h in enumerate(self.hosts):
+                h_lbl = h.get("name") or h.get("host") or "Localhost"
+                chk = Gtk.CheckButton(label=h_lbl, active=(idx in pre_set))
+                chk.set_tooltip_text(h.get("host") or "localhost")
+                chk.connect("toggled", lambda *_: self._sync_submit_label())
+                flow.append(chk)
+                self._host_checks.append((idx, chk))
+            tgt_card.append(flow)
+            root.append(tgt_card)
+
         self.lbl_status = Gtk.Label(label="", xalign=0, wrap=True)
         self.lbl_status.add_css_class("muted")
         root.append(self.lbl_status)
@@ -125,7 +173,33 @@ class AttachProjectDialog(Gtk.Window):
         root.append(btn_bar)
 
         self._sync_auth_fields()
+        self._sync_submit_label()
         self._load_directory(force=False)
+
+    def _set_all_hosts(self, checked):
+        for _idx, chk in self._host_checks:
+            chk.set_active(bool(checked))
+        self._sync_submit_label()
+
+    def _set_only_host(self, target_idx):
+        for idx, chk in self._host_checks:
+            chk.set_active(idx == target_idx)
+        self._sync_submit_label()
+
+    def _selected_target_hosts(self):
+        if not self._host_checks:
+            return [self.active_host]
+        return [self.hosts[idx] for idx, chk in self._host_checks if chk.get_active()]
+
+    def _sync_submit_label(self):
+        if not self._host_checks:
+            self.btn_ok.set_label("Attach Project")
+            return
+        cnt = sum(1 for _idx, chk in self._host_checks if chk.get_active())
+        if cnt <= 1:
+            self.btn_ok.set_label("Attach Project")
+        else:
+            self.btn_ok.set_label(f"Attach to {cnt} Hosts")
 
     def _sync_auth_fields(self):
         mode = self.dd_auth_mode.get_selected()
@@ -195,22 +269,30 @@ class AttachProjectDialog(Gtk.Window):
             self._set_status("Please select a project or enter a Project URL.", "status-err")
             return
 
+        targets = self._selected_target_hosts()
+        if not targets:
+            self._set_status("Please select at least one target host.", "status-err")
+            return
+
         mode = self.dd_auth_mode.get_selected()
         proj_name = self._resolve_proj_name(url)
-        h_addr, h_pass = self.active_host.get("host"), self.active_host.get("passwd")
+        n_tgt = len(targets)
 
         if mode == 2:
             key = self.e_key.get_text().strip()
             if not key:
                 self._set_status("Please enter your 32-character Account Key.", "status-err")
                 return
-            self._set_busy(True, "Attaching project...")
+            self._set_busy(
+                True,
+                f"Attaching project to {n_tgt} host(s)..." if n_tgt > 1 else "Attaching project...",
+            )
 
             def worker_key():
-                ok, msg = boinc_actions.attach_project(
-                    url, key, cwd=self.data_dir, host=h_addr, passwd=h_pass, project_name=proj_name
+                res = boinc_actions.attach_project_multi(
+                    targets, url, key, cwd=self.data_dir, project_name=proj_name
                 )
-                GLib.idle_add(self._on_finished, ok, msg, url, proj_name, key, "")
+                GLib.idle_add(self._on_finished, res["fail_count"] == 0, res["summary"], url, proj_name, key, "", res)
 
             threading.Thread(target=worker_key, daemon=True).start()
             return
@@ -223,10 +305,16 @@ class AttachProjectDialog(Gtk.Window):
             return
 
         is_create = mode == 1
-        self._set_busy(True, "Creating project account & attaching..." if is_create else "Signing in to project server...")
+        busy_txt = (
+            f"Creating account & attaching to {n_tgt} host(s)..."
+            if (is_create and n_tgt > 1)
+            else ("Creating project account & attaching..." if is_create else (f"Signing in & attaching to {n_tgt} host(s)..." if n_tgt > 1 else "Signing in to project server..."))
+        )
+        self._set_busy(True, busy_txt)
 
         def worker_creds():
-            ok, msg, auth_key = boinc_actions.attach_with_credentials(
+            ok, msg, auth_key, res = boinc_actions.attach_with_credentials_multi(
+                targets,
                 url,
                 email,
                 pw,
@@ -234,10 +322,8 @@ class AttachProjectDialog(Gtk.Window):
                 user_name=uname,
                 project_name=proj_name,
                 cwd=self.data_dir,
-                host=h_addr,
-                passwd=h_pass,
             )
-            GLib.idle_add(self._on_finished, ok, msg, url, proj_name, auth_key, email)
+            GLib.idle_add(self._on_finished, ok, msg, url, proj_name, auth_key, email, res)
 
         threading.Thread(target=worker_creds, daemon=True).start()
 
@@ -248,14 +334,10 @@ class AttachProjectDialog(Gtk.Window):
         if status_msg:
             self._set_status(status_msg, "muted")
 
-    def _on_finished(self, ok, msg, url, proj_name, auth_key, used_email=""):
+    def _on_finished(self, ok, msg, url, proj_name, auth_key, used_email="", multi_res=None):
         self._set_busy(False)
-        if not ok:
-            self._set_status(f"Attach failed: {msg}", "status-err")
-            return False
-
         cfg_changed = False
-        if used_email and self.cfg.get("last_attach_email") != used_email:
+        if used_email and auth_key and self.cfg.get("last_attach_email") != used_email:
             self.cfg["last_attach_email"] = used_email
             cfg_changed = True
         if self.chk_save.get_active() and auth_key:
@@ -266,8 +348,20 @@ class AttachProjectDialog(Gtk.Window):
         if cfg_changed:
             config_manager.save_config(self.cfg)
 
+        if not ok:
+            detail_lines = [msg]
+            if multi_res and multi_res.get("results"):
+                for r in multi_res["results"]:
+                    if not r["ok"]:
+                        detail_lines.append(f"• {r['name']}: {r['msg']}")
+            self._set_status("\n".join(detail_lines[:5]), "status-err")
+            if multi_res and (multi_res.get("ok_count", 0) > 0 or multi_res.get("already_count", 0) > 0):
+                if self.on_done is not None:
+                    self.on_done(True, msg)
+            return False
+
         if self.on_done is not None:
-            self.on_done(True, f"Attached {proj_name}")
+            self.on_done(True, msg or f"Attached {proj_name}")
         self.close()
         return False
 class DetachConfirmDialog(Gtk.Window):
@@ -370,10 +464,17 @@ class ProjectsPanel(Gtk.Box):
         self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.append(self.container)
 
-    def _open_attach_dialog(self, *_):
+    def _open_attach_dialog(self, *_ , preselected_indices=None):
         root = self.get_root()
         active_host = self.get_active_host() if self.get_active_host is not None else {"name": "Localhost", "host": None, "passwd": None}
-        AttachProjectDialog(root, self.get_cfg(), active_host, self.data_dir, self.on_attach_done).present()
+        AttachProjectDialog(
+            root,
+            self.get_cfg(),
+            active_host,
+            self.data_dir,
+            self.on_attach_done,
+            preselected_indices=preselected_indices,
+        ).present()
 
     def _confirm_detach(self, proj):
         root = self.get_root()

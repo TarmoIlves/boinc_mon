@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import socket
 import time
@@ -383,4 +384,193 @@ def attach_with_credentials(
         project_name=project_name,
     )
     return att_ok, att_msg, auth_key
+
+
+def _is_already_attached_msg(msg):
+    low = (msg or "").lower()
+    return "already attached" in low
+
+
+def attach_project_multi(hosts, project_url, account_key, cwd=None, project_name=""):
+    """Attach a BOINC project across multiple hosts concurrently using one account key."""
+    targets = list(hosts or [])
+    if not targets:
+        return {
+            "total": 0,
+            "ok_count": 0,
+            "already_count": 0,
+            "fail_count": 0,
+            "results": [],
+            "summary": "No target hosts selected",
+        }
+    url = (project_url or "").strip()
+    key = (account_key or "").strip()
+    if not url or not key:
+        return {
+            "total": len(targets),
+            "ok_count": 0,
+            "already_count": 0,
+            "fail_count": len(targets),
+            "results": [],
+            "summary": "Project URL and Account Key are required",
+        }
+
+    def _one(h):
+        h_name = h.get("name") or h.get("host") or "Localhost"
+        ok, msg = attach_project(
+            url,
+            key,
+            cwd=cwd,
+            host=h.get("host"),
+            passwd=h.get("passwd"),
+            project_name=project_name,
+        )
+        already = (not ok) and _is_already_attached_msg(msg)
+        if already:
+            ok = True
+            msg = "Already attached"
+        return {
+            "name": h_name,
+            "host": h.get("host") or "localhost",
+            "ok": ok,
+            "already": already,
+            "msg": msg or ("Attached" if ok else "Failed"),
+        }
+
+    if len(targets) == 1:
+        results = [_one(targets[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+            results = list(pool.map(_one, targets))
+
+    already_cnt = sum(1 for r in results if r["already"])
+    ok_cnt = sum(1 for r in results if r["ok"] and not r["already"])
+    fail_cnt = sum(1 for r in results if not r["ok"])
+    p_lbl = (project_name or url).strip()
+    parts = []
+    if ok_cnt:
+        parts.append(f"{ok_cnt} attached")
+    if already_cnt:
+        parts.append(f"{already_cnt} already attached")
+    if fail_cnt:
+        parts.append(f"{fail_cnt} failed")
+    summary = f"{p_lbl}: {', '.join(parts) or 'no changes'} ({len(targets)} host(s))"
+    return {
+        "total": len(targets),
+        "ok_count": ok_cnt,
+        "already_count": already_cnt,
+        "fail_count": fail_cnt,
+        "results": results,
+        "summary": summary,
+    }
+
+
+def attach_with_credentials_multi(
+    hosts,
+    project_url,
+    email,
+    password,
+    create=False,
+    user_name="",
+    project_name="",
+    cwd=None,
+    max_wait_sec=20.0,
+    poll_interval=0.35,
+):
+    """Resolve authenticator once on the first reachable target host, then attach all targets."""
+    targets = list(hosts or [])
+    if not targets:
+        return False, "No target hosts selected", "", {
+            "total": 0, "ok_count": 0, "already_count": 0, "fail_count": 0, "results": [], "summary": "No target hosts selected"
+        }
+
+    if len(targets) == 1:
+        h = targets[0]
+        ok, msg, auth_key = attach_with_credentials(
+            project_url,
+            email,
+            password,
+            create=create,
+            user_name=user_name,
+            project_name=project_name,
+            cwd=cwd,
+            host=h.get("host"),
+            passwd=h.get("passwd"),
+            max_wait_sec=max_wait_sec,
+            poll_interval=poll_interval,
+        )
+        already = (not ok) and _is_already_attached_msg(msg)
+        if already:
+            ok = True
+            msg = "Already attached"
+        res = {
+            "total": 1,
+            "ok_count": 1 if (ok and not already) else 0,
+            "already_count": 1 if already else 0,
+            "fail_count": 0 if ok else 1,
+            "results": [{
+                "name": h.get("name") or h.get("host") or "Localhost",
+                "host": h.get("host") or "localhost",
+                "ok": ok,
+                "already": already,
+                "msg": msg or ("Attached" if ok else "Failed"),
+            }],
+            "summary": msg,
+        }
+        return ok, msg, auth_key, res
+
+    auth_key = ""
+    last_err = "Unable to reach any selected host"
+    for h in targets:
+        if create:
+            ok, res = create_account(
+                project_url,
+                email,
+                password,
+                user_name=user_name,
+                cwd=cwd,
+                host=h.get("host"),
+                passwd=h.get("passwd"),
+                max_wait_sec=max_wait_sec,
+                poll_interval=poll_interval,
+            )
+        else:
+            ok, res = lookup_account(
+                project_url,
+                email,
+                password,
+                cwd=cwd,
+                host=h.get("host"),
+                passwd=h.get("passwd"),
+                max_wait_sec=max_wait_sec,
+                poll_interval=poll_interval,
+            )
+        if ok and res:
+            auth_key = res
+            break
+        last_err = res or last_err
+        # Stop retrying other hosts on definitive credential/account errors
+        low_e = last_err.lower()
+        if any(tok in low_e for tok in ("password", "email", "no account", "already exists", "invalid")):
+            break
+
+    if not auth_key:
+        return False, last_err, "", {
+            "total": len(targets),
+            "ok_count": 0,
+            "already_count": 0,
+            "fail_count": len(targets),
+            "results": [],
+            "summary": last_err,
+        }
+
+    multi_res = attach_project_multi(
+        targets,
+        project_url,
+        auth_key,
+        cwd=cwd,
+        project_name=project_name,
+    )
+    ok_overall = multi_res["fail_count"] == 0
+    return ok_overall, multi_res["summary"], auth_key, multi_res
 

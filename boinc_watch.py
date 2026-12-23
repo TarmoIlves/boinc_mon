@@ -28,7 +28,7 @@ from cli.terminal_props import (
     show_update_screen,
 )
 from cli.terminal_views import TABS, build_dashboard
-from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, sys_info, update_check
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, update_check
 from core.prefixes import get_official_boinc_projects
 
 MODE_CYCLE = ["auto", "always", "never"]
@@ -64,7 +64,31 @@ def _cooked_input(fd, old_settings, prompt_fn):
         if fd is not None:
             tty.setcbreak(fd)
 
-def _prompt_attach(cfg, data_dir, h_addr, h_pass):
+def parse_host_selection(choice, host_count, active_idx=0):
+    """Parse TUI target-host selection ('', 'all', '*', or '1,3') into ordered 0-based indices."""
+    if host_count <= 0:
+        return []
+    raw = (choice or "").strip().lower()
+    if not raw:
+        return [active_idx % host_count]
+    if raw in ("all", "*"):
+        return list(range(host_count))
+    picked = []
+    seen = set()
+    for tok in raw.replace(",", " ").split():
+        if not tok.isdigit():
+            return None
+        num = int(tok)
+        if not (1 <= num <= host_count):
+            return None
+        idx = num - 1
+        if idx not in seen:
+            seen.add(idx)
+            picked.append(idx)
+    return picked or None
+
+
+def _prompt_attach(cfg, data_dir, h_addr, h_pass, active_idx=0):
     print(f"{BOLD}{CYAN}⚡ ATTACH BOINC PROJECT{RESET}\n")
     saved = cfg.get("saved_projects", [])
     if saved:
@@ -117,6 +141,29 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
     if not url:
         return "Invalid selection"
 
+    hosts = list(cfg.get("hosts") or [{"name": "Localhost", "host": h_addr, "passwd": h_pass}])
+    target_hosts = [hosts[active_idx % len(hosts)]]
+    if len(hosts) > 1:
+        print(f"\n{BOLD}{WHITE}Target Hosts:{RESET}")
+        for h_i, h in enumerate(hosts, 1):
+            cur_tag = f" {GREEN}[active]{RESET}" if (h_i - 1) == (active_idx % len(hosts)) else ""
+            print(f"  {CYAN}[{h_i}]{RESET} {WHITE}{h.get('name') or h.get('host') or 'Localhost'}{RESET}{cur_tag}")
+        t_choice = input(
+            f"{WHITE}Attach to hosts ([Enter]=active, 'all', or e.g. 1,3): {RESET}"
+        ).strip()
+        picked = parse_host_selection(t_choice, len(hosts), active_idx=active_idx)
+        if not picked:
+            return "Invalid host selection"
+        target_hosts = [hosts[i] for i in picked]
+
+    def _print_multi_results(res):
+        if len(target_hosts) > 1 and res.get("results"):
+            print()
+            for r in res["results"]:
+                tag = f"{CYAN}SKIP{RESET}" if r["already"] else (f"{GREEN}OK  {RESET}" if r["ok"] else f"{RED}ERR {RESET}")
+                print(f"  [{tag}] {r['name']}: {r['msg']}")
+            input(f"\n{BOLD}{res['summary']}{RESET}\n{GRAY}Press Enter to return...{RESET}")
+
     def _maybe_save_key(auth_key):
         if not auth_key:
             return
@@ -128,10 +175,11 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
             config_manager.save_config(cfg)
 
     if key:
-        ok, msg = boinc_actions.attach_project(
-            url, key, cwd=data_dir, host=h_addr, passwd=h_pass, project_name=proj_name
+        res = boinc_actions.attach_project_multi(
+            target_hosts, url, key, cwd=data_dir, project_name=proj_name
         )
-        return f"Attached {proj_name}" if ok else f"Err: {msg}"
+        _print_multi_results(res)
+        return res["summary"] if len(target_hosts) > 1 else (f"Attached {proj_name}" if res["fail_count"] == 0 else f"Err: {res['results'][0]['msg']}")
 
     print(f"\n{BOLD}{WHITE}Authentication for {CYAN}{proj_name}{RESET}:")
     print(f"  {CYAN}[1]{RESET} Sign In (Email & Password)")
@@ -145,13 +193,13 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
         key = input(f"{WHITE}Account Key for {CYAN}{proj_name}{WHITE}: {RESET}").strip()
         if not key:
             return "Cancelled"
-        ok, msg = boinc_actions.attach_project(
-            url, key, cwd=data_dir, host=h_addr, passwd=h_pass, project_name=proj_name
+        res = boinc_actions.attach_project_multi(
+            target_hosts, url, key, cwd=data_dir, project_name=proj_name
         )
-        if ok:
+        if res["ok_count"] > 0 or res["already_count"] > 0:
             _maybe_save_key(key)
-            return f"Attached {proj_name}"
-        return f"Err: {msg}"
+        _print_multi_results(res)
+        return res["summary"] if len(target_hosts) > 1 else (f"Attached {proj_name}" if res["fail_count"] == 0 else f"Err: {res['results'][0]['msg']}")
 
     if mode not in ("", "1", "2"):
         return "Invalid selection"
@@ -170,8 +218,9 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
         return "Cancelled"
     uname = input(f"{WHITE}Username (blank = email prefix): {RESET}").strip() if is_create else ""
 
-    print(f"\n{GRAY}{'Creating account & attaching' if is_create else 'Signing in to project server'}...{RESET}")
-    ok, msg, auth_key = boinc_actions.attach_with_credentials(
+    print(f"\n{GRAY}{'Creating account & attaching' if is_create else 'Signing in & attaching'} ({len(target_hosts)} host(s))...{RESET}")
+    ok, msg, auth_key, res = boinc_actions.attach_with_credentials_multi(
+        target_hosts,
         url,
         email,
         pw,
@@ -179,10 +228,8 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
         user_name=uname,
         project_name=proj_name,
         cwd=data_dir,
-        host=h_addr,
-        passwd=h_pass,
     )
-    if not ok:
+    if not auth_key:
         print(f"  {RED}Attach failed: {msg}{RESET}")
         input(f"\n{CYAN}Press Enter to return...{RESET}")
         return f"Err: {msg}"
@@ -191,7 +238,10 @@ def _prompt_attach(cfg, data_dir, h_addr, h_pass):
         cfg["last_attach_email"] = email
         config_manager.save_config(cfg)
     _maybe_save_key(auth_key)
-    return f"Attached {proj_name}"
+    _print_multi_results(res)
+    if len(target_hosts) > 1:
+        return res["summary"]
+    return f"Attached {proj_name}" if ok else f"Err: {msg}"
 
 def _prompt_abort_task(task, data_dir, h_addr, h_pass):
     print(f"{BOLD}{RED}✕ ABORT WORKUNIT{RESET}\n")
@@ -208,16 +258,29 @@ def _prompt_abort_tasks_batch(tasks, data_dir, h_addr, h_pass):
         return "No tasks marked"
     print(f"{BOLD}{RED}✕ ABORT {len(items)} MARKED WORKUNIT(S){RESET}\n")
     for t in items[:8]:
-        print(f"  {GRAY}•{RESET} {WHITE}{t['name']}{RESET}")
+        h_pfx = f"[{t['host_name']}] " if t.get("host_name") else ""
+        print(f"  {GRAY}•{RESET} {WHITE}{h_pfx}{t['name']}{RESET}")
     if len(items) > 8:
         print(f"  {GRAY}... and {len(items) - 8} more{RESET}")
     confirm = input(f"\n{YELLOW}Abort all {len(items)} marked task(s)? Progress will be lost [y/N]: {RESET}").strip().lower()
     if confirm not in ("y", "yes"):
         return "Cancelled"
-    _ok_cnt, _fail_cnt, summary = boinc_actions.batch_task_action(
-        items, "abort", cwd=data_dir, host=h_addr, passwd=h_pass
-    )
-    return summary
+    grouped = {}
+    for t in items:
+        ta = t["host_addr"] if "host_addr" in t else h_addr
+        tp = t["host_passwd"] if "host_passwd" in t else h_pass
+        grouped.setdefault((ta, tp), []).append(t)
+    tot_ok = 0
+    tot_fail = 0
+    last_summary = ""
+    for (ta, tp), h_items in grouped.items():
+        ok_c, fail_c, summary = boinc_actions.batch_task_action(
+            h_items, "abort", cwd=data_dir, host=ta, passwd=tp
+        )
+        tot_ok += ok_c
+        tot_fail += fail_c
+        last_summary = summary
+    return last_summary if len(grouped) == 1 else f"Abort: {tot_ok} OK, {tot_fail} failed across {len(grouped)} host(s)"
 
 def _prompt_abort_transfer(ft, data_dir, h_addr, h_pass):
     print(f"{BOLD}{RED}✕ ABORT FILE TRANSFER{RESET}\n")
@@ -267,9 +330,16 @@ def _prompt_detach(projects, data_dir, h_addr, h_pass):
     return f"Detached {target['name']}" if ok else f"Err: {msg}"
 
 def _prompt_ssh_cli(host_cfg):
-    host = ssh_telemetry.strip_host_port(host_cfg.get("host") or "")
-    user = host_cfg.get("ssh_user") or ""
-    port = int(host_cfg.get("ssh_port") or 22)
+    bastion_only = bool(host_cfg.get("ssh_jump")) and not bool(host_cfg.get("ssh_enabled", True))
+    if bastion_only:
+        j_user, j_host, j_port = ssh_tunnel.parse_jump_spec(host_cfg.get("ssh_jump"))
+        host = j_host
+        user = j_user or host_cfg.get("ssh_user") or ""
+        port = int(j_port or host_cfg.get("ssh_port") or 22)
+    else:
+        host = ssh_telemetry.strip_host_port(host_cfg.get("host") or "")
+        user = host_cfg.get("ssh_user") or ""
+        port = int(host_cfg.get("ssh_port") or 22)
     target = f"{user}@{host}" if user else host
     print(f"{BOLD}{CYAN}🔑 SSH AUTHENTICATION REQUIRED{RESET}\n")
     sec = getpass.getpass(f"{WHITE}Password or key passphrase for {CYAN}{target}{WHITE} (blank to skip): {RESET}")
@@ -350,11 +420,13 @@ def main():
     task_query = ""
     marked_tasks = set()
     marked_fleet_hosts = set()
+    all_hosts_tasks = False
+    all_hosts_log = False
     fleet_sort = ("default", False)
     task_sorts = {0: ("default", False), 1: ("default", False)}
     tab_sort_cols = {
         0: ("default", "app", "name", "progress", "elapsed", "cpu", "remaining", "deadline"),
-        1: ("default", "app", "name", "state", "progress", "remaining", "deadline"),
+        1: ("default", "host", "app", "name", "state", "progress", "remaining", "deadline"),
     }
     notice = ""
     prompted_ssh_hosts = set()
@@ -412,11 +484,19 @@ def main():
                 if (not err and active_tab == 2)
                 else []
             )
-            messages = (
-                boinc_rpc.get_messages(cwd=data_dir, host=h_addr, passwd=h_pass, limit=msg_limit)
-                if not err
-                else []
-            )
+            if len(hosts) <= 1:
+                all_hosts_tasks = False
+                all_hosts_log = False
+            if all_hosts_log and len(hosts) > 1:
+                messages = fleet_poller.poll_fleet_messages(
+                    hosts, data_dir=data_dir, limit=max(msg_limit, 100)
+                )
+            else:
+                messages = (
+                    boinc_rpc.get_messages(cwd=data_dir, host=h_addr, passwd=h_pass, limit=msg_limit)
+                    if not err
+                    else []
+                )
             h_key = h_addr or "localhost"
             now_mono = time.monotonic()
             if not err and (now_mono - last_notice_poll.get(h_key, 0.0)) >= 30.0:
@@ -437,15 +517,27 @@ def main():
             if fleet_rows is not None:
                 valid_fids = {r["idx"] for r in fleet_rows}
                 marked_fleet_hosts.intersection_update(valid_fids)
+            if all_hosts_tasks and active_tab == 1 and len(hosts) > 1:
+                disp_all_tasks, _on_c, _tot_c = fleet_poller.poll_fleet_tasks(
+                    hosts, data_dir=data_dir, custom_prefixes=custom_pfx
+                )
+            else:
+                disp_all_tasks = all_tasks or []
+
+            def _tkey(t):
+                if all_hosts_tasks and active_tab == 1:
+                    return (t.get("host_idx", 0), t.get("project_url", ""), t.get("name", ""))
+                return (t.get("project_url", ""), t.get("name", ""))
+
             running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
-            valid_task_keys = {(t.get("project_url", ""), t.get("name", "")) for t in (all_tasks or [])}
+            valid_task_keys = {_tkey(t) for t in disp_all_tasks}
             marked_tasks.intersection_update(valid_task_keys)
             tf_mode = boinc_rpc.TASK_FILTER_MODES[task_filter_idx]
             ts_mode, ts_desc = task_sorts.get(active_tab, ("default", False))
             if active_tab == 0:
                 tab_items = boinc_rpc.filter_and_sort_tasks(running_tasks, "all", ts_mode, ts_desc)
             elif active_tab == 1:
-                tab_items = boinc_rpc.filter_and_sort_tasks(all_tasks or [], tf_mode, ts_mode, ts_desc, query=task_query)
+                tab_items = boinc_rpc.filter_and_sort_tasks(disp_all_tasks, tf_mode, ts_mode, ts_desc, query=task_query)
             elif active_tab == 2:
                 tab_items = transfers
             else:
@@ -464,7 +556,8 @@ def main():
             sys.stdout.write("\033[2J\033[H")
             print(
                 build_dashboard(
-                    all_tasks, projects, transfers, messages, hw, cc_status,
+                    disp_all_tasks if (active_tab == 1 and all_hosts_tasks) else all_tasks,
+                    projects, transfers, messages, hw, cc_status,
                     active, host_idx, len(hosts), active_tab, cfg, err, notice,
                     selected_row, fleet_rows, scroll_offset=scroll_offset, window_size=window_size,
                     log_filter=boinc_rpc.LOG_FILTER_MODES[log_filter_idx],
@@ -479,6 +572,8 @@ def main():
                     marked_fleet_hosts=marked_fleet_hosts,
                     fleet_sort=fleet_sort[0],
                     fleet_sort_desc=fleet_sort[1],
+                    all_hosts_tasks=(all_hosts_tasks and len(hosts) > 1),
+                    all_hosts_log=(all_hosts_log and len(hosts) > 1),
                 )
             )
             sys.stdout.flush()
@@ -488,6 +583,12 @@ def main():
                 h_key = (ssh_telemetry.strip_host_port(active.get("host")), active.get("ssh_user"), active.get("ssh_port", 22))
                 if h_key not in prompted_ssh_hosts:
                     prompted_ssh_hosts.add(h_key)
+                    notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
+                    continue
+            if err and active.get("ssh_tunnel") and "ssh authentication required" in str(err).lower():
+                t_key = (ssh_telemetry.strip_host_port(active.get("host")), active.get("ssh_user"), active.get("ssh_port", 22), active.get("ssh_jump"))
+                if t_key not in prompted_ssh_hosts:
+                    prompted_ssh_hosts.add(t_key)
                     notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
                     continue
 
@@ -546,9 +647,20 @@ def main():
                 selected_row = 0
                 scroll_offset = 0
                 notice = f"Task search: '{task_query}'" if task_query else "Task search cleared"
+            elif action == "TOGGLE_ALL_HOSTS_TASKS" and len(hosts) > 1:
+                all_hosts_tasks = not all_hosts_tasks
+                if all_hosts_tasks:
+                    active_tab = 1
+                selected_row = 0
+                scroll_offset = 0
+                marked_tasks.clear()
+                notice = "All Tasks: All Computers" if all_hosts_tasks else "All Tasks: Active Host"
+            elif action == "TOGGLE_ALL_HOSTS_LOG" and len(hosts) > 1:
+                all_hosts_log = not all_hosts_log
+                notice = "Event Log: All Hosts" if all_hosts_log else "Event Log: Active Host"
             elif action == "TASK_MARK_TOGGLE" and active_tab == 1 and tab_items:
                 item = tab_items[selected_row]
-                t_key = (item.get("project_url", ""), item.get("name", ""))
+                t_key = _tkey(item)
                 if t_key in marked_tasks:
                     marked_tasks.remove(t_key)
                 else:
@@ -561,7 +673,7 @@ def main():
                     notice = "Cleared task marks"
                 else:
                     for it in tab_items:
-                        marked_tasks.add((it.get("project_url", ""), it.get("name", "")))
+                        marked_tasks.add(_tkey(it))
                     notice = f"Marked {len(marked_tasks)} task(s)"
             elif action == "TASK_MARK_TOGGLE" and active_tab == 3 and tab_items:
                 h_id = tab_items[selected_row]["idx"]
@@ -579,24 +691,48 @@ def main():
                     for it in tab_items:
                         marked_fleet_hosts.add(it["idx"])
                     notice = f"Marked {len(marked_fleet_hosts)} host(s)"
-            elif action == "TASK_BATCH_RESUME" and active_tab == 1 and marked_tasks and not err:
-                chosen = [t for t in (all_tasks or []) if (t.get("project_url", ""), t.get("name", "")) in marked_tasks]
-                _ok_c, _f_c, notice = boinc_actions.batch_task_action(
-                    chosen, "resume", cwd=data_dir, host=h_addr, passwd=h_pass
-                )
+            elif action == "TASK_BATCH_RESUME" and active_tab == 1 and marked_tasks and (not err or all_hosts_tasks):
+                chosen = [t for t in disp_all_tasks if _tkey(t) in marked_tasks]
+                grouped = {}
+                for t in chosen:
+                    ta = t["host_addr"] if "host_addr" in t else h_addr
+                    tp = t["host_passwd"] if "host_passwd" in t else h_pass
+                    grouped.setdefault((ta, tp), []).append(t)
+                tot_ok = tot_fail = 0
+                last_msg = ""
+                for (ta, tp), h_items in grouped.items():
+                    ok_c, fail_c, last_msg = boinc_actions.batch_task_action(
+                        h_items, "resume", cwd=data_dir, host=ta, passwd=tp
+                    )
+                    tot_ok += ok_c
+                    tot_fail += fail_c
+                notice = last_msg if len(grouped) == 1 else f"Resume: {tot_ok} OK, {tot_fail} failed across {len(grouped)} host(s)"
                 marked_tasks.clear()
-            elif action == "ROW_TOGGLE" and tab_items and not err:
+            elif action == "ROW_TOGGLE" and tab_items and (not err or (active_tab == 1 and all_hosts_tasks) or active_tab == 3):
                 item = tab_items[selected_row]
                 if active_tab == 1 and marked_tasks:
-                    chosen = [t for t in (all_tasks or []) if (t.get("project_url", ""), t.get("name", "")) in marked_tasks]
+                    chosen = [t for t in disp_all_tasks if _tkey(t) in marked_tasks]
                     batch_act = "resume" if chosen and all(t.get("suspended") for t in chosen) else "suspend"
-                    _ok_c, _f_c, notice = boinc_actions.batch_task_action(
-                        chosen, batch_act, cwd=data_dir, host=h_addr, passwd=h_pass
-                    )
+                    grouped = {}
+                    for t in chosen:
+                        ta = t["host_addr"] if "host_addr" in t else h_addr
+                        tp = t["host_passwd"] if "host_passwd" in t else h_pass
+                        grouped.setdefault((ta, tp), []).append(t)
+                    tot_ok = tot_fail = 0
+                    last_msg = ""
+                    for (ta, tp), h_items in grouped.items():
+                        ok_c, fail_c, last_msg = boinc_actions.batch_task_action(
+                            h_items, batch_act, cwd=data_dir, host=ta, passwd=tp
+                        )
+                        tot_ok += ok_c
+                        tot_fail += fail_c
+                    notice = last_msg if len(grouped) == 1 else f"{batch_act.title()}: {tot_ok} OK, {tot_fail} failed across {len(grouped)} host(s)"
                     marked_tasks.clear()
                 elif active_tab in (0, 1):
                     act = "resume" if item.get("suspended") else "suspend"
-                    ok, msg = boinc_actions.task_action(item["project_url"], item["name"], act, cwd=data_dir, host=h_addr, passwd=h_pass)
+                    ta = item["host_addr"] if "host_addr" in item else h_addr
+                    tp = item["host_passwd"] if "host_passwd" in item else h_pass
+                    ok, msg = boinc_actions.task_action(item["project_url"], item["name"], act, cwd=data_dir, host=ta, passwd=tp)
                     notice = f"{act.title()}d {item['name'][:24]}" if ok else f"Err: {msg}"
                 elif active_tab == 2:
                     ok, msg = boinc_actions.retry_transfer(item["project_url"], item["name"], cwd=data_dir, host=h_addr, passwd=h_pass)
@@ -607,19 +743,21 @@ def main():
                     selected_row = 0
                     marked_tasks.clear()
                     prompted_ssh_hosts.clear()
-            elif action == "ROW_ABORT" and tab_items and active_tab in (0, 1) and not err:
+            elif action == "ROW_ABORT" and tab_items and active_tab in (0, 1) and (not err or (active_tab == 1 and all_hosts_tasks)):
                 if active_tab == 1 and marked_tasks:
-                    chosen = [t for t in (all_tasks or []) if (t.get("project_url", ""), t.get("name", "")) in marked_tasks]
+                    chosen = [t for t in disp_all_tasks if _tkey(t) in marked_tasks]
                     notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_tasks_batch(chosen, data_dir, h_addr, h_pass))
                     if notice != "Cancelled":
                         marked_tasks.clear()
                 else:
                     item = tab_items[selected_row]
-                    notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, h_addr, h_pass))
+                    ta = item["host_addr"] if "host_addr" in item else h_addr
+                    tp = item["host_passwd"] if "host_passwd" in item else h_pass
+                    notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, ta, tp))
             elif action == "ROW_ABORT" and tab_items and active_tab == 2 and not err:
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_transfer(item, data_dir, h_addr, h_pass))
-            elif action == "ROW_PROPS" and tab_items and active_tab in (0, 1) and not err:
+            elif action == "ROW_PROPS" and tab_items and active_tab in (0, 1) and (not err or (active_tab == 1 and all_hosts_tasks)):
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: show_task_properties(item))
             elif action == "ROW_PROPS" and tab_items and active_tab == 3:
@@ -678,7 +816,7 @@ def main():
             elif action == "READ_CC_CFG" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: prompt_cc_config(active, data_dir))
             elif action == "ATTACH_PROJECT" and not err:
-                notice = _cooked_input(fd, old_settings, lambda: _prompt_attach(cfg, data_dir, h_addr, h_pass))
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_attach(cfg, data_dir, h_addr, h_pass, active_idx=host_idx))
             elif action == "DETACH_PROJECT" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_detach(projects, data_dir, h_addr, h_pass))
             elif action == "CYCLE_THEME":

@@ -28,10 +28,11 @@ def _make_fleet_col_header(title, align, expand, sort_key=None, sort_state=("def
 
 
 class FleetPanel(Gtk.ScrolledWindow):
-    def __init__(self, on_select_host, on_bulk_action=None):
+    def __init__(self, on_select_host, on_bulk_action=None, on_attach_hosts=None):
         super().__init__(vexpand=True)
         self.on_select_host = on_select_host
         self.on_bulk_action = on_bulk_action
+        self.on_attach_hosts = on_attach_hosts
         self._widgets = {}
         self._hdr_btns = {}
         self._grid = None
@@ -249,7 +250,16 @@ class FleetPanel(Gtk.ScrolledWindow):
 
                 for w in (btn_upd, btn_xfer, self._dd_target, self._dd_mode, btn_apply):
                     self._bulk_controls.append(w)
-                for w in (btn_upd, btn_xfer, sep, self._dd_target, self._dd_mode, btn_apply, self._lbl_scope, self._btn_clear_sel):
+                bar_widgets = [btn_upd, btn_xfer]
+                if self.on_attach_hosts is not None:
+                    btn_att = Gtk.Button(label="+ Attach Project")
+                    btn_att.add_css_class("mini-btn")
+                    btn_att.set_tooltip_text("Attach a BOINC project across checked hosts (or all online hosts)")
+                    btn_att.connect("clicked", lambda *_: self.on_attach_hosts(self._target_online_indices()))
+                    self._bulk_controls.append(btn_att)
+                    bar_widgets.append(btn_att)
+                bar_widgets.extend([sep, self._dd_target, self._dd_mode, btn_apply, self._lbl_scope, self._btn_clear_sel])
+                for w in bar_widgets:
                     bar.append(w)
                 self.container.append(bar)
 

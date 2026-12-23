@@ -971,6 +971,54 @@ class TestCliAndConfig(unittest.TestCase):
         widths = {terminal_theme.visible_width(ln) for ln in dash.splitlines()}
         self.assertEqual(len(widths), 1, f"Inconsistent TUI box widths: {widths}")
 
+    def test_tui_all_computers_tasks_and_event_log_box_alignment(self):
+        import json
+
+        hosts = [
+            {"name": "Ryzen-01", "host": None},
+            {"name": "Server-02", "host": "10.0.0.2"},
+        ]
+        tasks = [
+            {
+                "host_idx": 0, "host_name": "Ryzen-01", "host_addr": None, "host_passwd": None,
+                "app": "PPS", "ver_num": "145", "ver_str": "1.45", "name": "wu_ryzen_1",
+                "project": "PrimeGrid", "project_url": "https://pg/", "resources": "1 CPU",
+                "resources_short": "1 CPU", "state_key": "running", "state_label": "Running",
+                "suspended": False, "fraction": 0.45, "elapsed": "0:10:00", "cpu": "0:09:50",
+                "remaining": "0:12:00", "deadline_ts": 0, "deadline_short": "N/A",
+            },
+            {
+                "host_idx": 1, "host_name": "Server-02", "host_addr": "10.0.0.2", "host_passwd": "pw",
+                "app": "SRBase", "ver_num": "201", "ver_str": "2.01", "name": "wu_srv_2",
+                "project": "SRBase", "project_url": "https://sr/", "resources": "1 NVIDIA GPU",
+                "resources_short": "1NV", "state_key": "queued", "state_label": "Queued",
+                "suspended": False, "fraction": 0.0, "elapsed": "0:00:00", "cpu": "0:00:00",
+                "remaining": "0:30:00", "deadline_ts": 0, "deadline_short": "N/A",
+            },
+        ]
+        msgs = [
+            {"seq": 1, "ts": 100.0, "time": "11:00:01", "host_name": "Ryzen-01", "project": "PrimeGrid", "priority": "1", "severity": "ok", "body": "Completed task"},
+            {"seq": 2, "ts": 200.0, "time": "11:00:05", "host_name": "Server-02", "project": "SRBase", "priority": "4", "severity": "warn", "body": "Deferring comms"},
+        ]
+        cfg = json.loads(json.dumps(config_manager.DEFAULT_CONFIG))
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((120, 36))):
+            dash = terminal_views.build_dashboard(
+                tasks, [], [], msgs, None,
+                {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                hosts[0], 0, len(hosts), 1, cfg, None,
+                all_hosts_tasks=True,
+                all_hosts_log=True,
+                task_sort="host",
+                task_sort_desc=False,
+            )
+        self.assertIn("[ A: All Hosts ]", dash)
+        self.assertIn("[ L: All Hosts ]", dash)
+        self.assertIn("HOST ▲", dash)
+        self.assertIn("[Ryzen-01", dash)
+        self.assertIn("[Server-02", dash)
+        widths = {terminal_theme.visible_width(ln) for ln in dash.splitlines()}
+        self.assertEqual(len(widths), 1, f"Inconsistent All-Computers TUI box widths: {widths}")
+
 
 if __name__ == "__main__":
     unittest.main()

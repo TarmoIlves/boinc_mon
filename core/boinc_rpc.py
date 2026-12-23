@@ -70,7 +70,7 @@ TASK_FILTER_LABELS = {
     "error": "Error",
 }
 
-TASK_SORT_MODES = ("default", "app", "name", "state", "progress", "elapsed", "cpu", "remaining", "deadline")
+TASK_SORT_MODES = ("default", "host", "app", "name", "state", "progress", "elapsed", "cpu", "remaining", "deadline")
 TASK_SORT_DEFAULT_DESC = {
     "progress": True,
     "elapsed": True,
@@ -290,6 +290,7 @@ def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_de
         filtered = []
         for t in out:
             hay = (
+                f"{t.get('host_name', '')} {t.get('host_addr', '')} "
                 f"{t.get('app', '')} {t.get('ver_str', '')} {t.get('plan_class', '')} "
                 f"{t.get('name', '')} {t.get('wu_name', '')} "
                 f"{t.get('project', '')} {t.get('project_url', '')} "
@@ -301,7 +302,9 @@ def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_de
 
     s_mode = (sort_key or "default").strip().lower()
     rev = bool(sort_desc)
-    if s_mode == "app":
+    if s_mode == "host":
+        out.sort(key=lambda t: ((t.get("host_name") or "").lower(), (t.get("app") or "").lower(), (t.get("name") or "").lower()), reverse=rev)
+    elif s_mode == "app":
         out.sort(key=lambda t: ((t.get("app") or "").lower(), (t.get("name") or "").lower()), reverse=rev)
     elif s_mode == "name":
         out.sort(key=lambda t: (t.get("name") or "").lower(), reverse=rev)
@@ -392,7 +395,7 @@ def filter_messages(messages, mode="all", query=""):
             continue
         if q:
             haystack = (
-                f"{m.get('time', '')} {m.get('project', '')} "
+                f"{m.get('host_name', '')} {m.get('time', '')} {m.get('project', '')} "
                 f"{severity_badge(sev)} {m.get('body', '')}"
             ).lower()
             if q not in haystack:
@@ -410,7 +413,11 @@ def format_messages_text(messages):
         ts = m.get("time") or "--:--:--"
         proj = (m.get("project") or "BOINC")[:24]
         body = m.get("body") or ""
-        lines.append(f"{ts} {proj:<24} | {badge} {body}")
+        h_name = (m.get("host_name") or "").strip()
+        if h_name:
+            lines.append(f"{ts} [{h_name[:14]:<14}] {proj:<20} | {badge} {body}")
+        else:
+            lines.append(f"{ts} {proj:<24} | {badge} {body}")
     return ("\n".join(lines) + "\n") if lines else ""
 
 
@@ -985,10 +992,12 @@ def get_messages(cwd=None, host=None, passwd=None, limit=6):
         project = (msg_el.findtext("project") or "").strip() or "BOINC"
         body = (msg_el.findtext("body") or "").strip()
         severity = classify_message_severity(pri_raw, body)
-        ts_str = _format_epoch(msg_el.findtext("time"), "%H:%M:%S")
+        ts_raw = to_float(msg_el.findtext("time"), 0.0)
+        ts_str = _format_epoch(ts_raw, "%H:%M:%S")
 
         cache.append({
             "seq": seq,
+            "ts": ts_raw,
             "time": ts_str if ts_str != "N/A" else "--:--:--",
             "project": project,
             "priority": priority,

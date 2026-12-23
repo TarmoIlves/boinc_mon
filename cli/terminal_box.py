@@ -117,8 +117,10 @@ def read_input(timeout):
         return "PREV_HOST"
     if data == b"H":
         return "SELECT_HOST"
-    if data in (b"\x1b[C", b"\x1bOC", b"l", b"L"):
+    if data in (b"\x1b[C", b"\x1bOC", b"l"):
         return "NEXT_HOST"
+    if data == b"L":
+        return "TOGGLE_ALL_HOSTS_LOG"
     if data in (b"\x1b[A", b"\x1bOA", b"k", b"K"):
         return "ROW_UP"
     if data in (b"\x1b[B", b"\x1bOB", b"j", b"J"):
@@ -183,8 +185,10 @@ def read_input(timeout):
         return "CYCLE_GPU"
     if data == b"G":
         return "STATISTICS"
-    if data in (b"a", b"A"):
+    if data == b"a":
         return "ATTACH_PROJECT"
+    if data == b"A":
+        return "TOGGLE_ALL_HOSTS_TASKS"
     if data == b"d":
         return "DETACH_PROJECT"
     if data == b"D":

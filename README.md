@@ -15,8 +15,8 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
 ## Features
 
 - **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core over direct persistent TCP GUI RPC (port `31416` XML, zero `boinccmd` runtime dependency).
-- **Multi-Host Management & Fleet Overview**: Switch seamlessly between local and remote BOINC nodes (`◀` / `▶` or arrow keys) or monitor all configured nodes at once in the **Fleet** tab (live CPU vs GPU running task split, CPU/GPU/Net modes, combined RAC, total GPU power & `RAC/W` efficiency, temps, host alert indicators, and fleet-wide bulk actions across online hosts: Update Projects, Retry Transfers, and Set CPU/GPU/Net mode).
-- **Remote OS Hardware Telemetry (SSH)**: Monitors CPU load, physical cores/threads, active CPU frequency, uptime, RAM usage, color-coded CPU/GPU temperatures, VRAM, GPU power draw, fan speed, core clock, and GPU model on local and remote Linux/macOS hosts via `ControlMaster` SSH multiplexing (and Windows OpenSSH from Windows clients). Supports SSH keys, passphrase-protected keys, and standard SSH passwords (`SSH_ASKPASS`). Local Windows hosts report CPU usage, cores/threads, frequency, uptime, RAM, and NVIDIA GPU telemetry natively via Win32 APIs and `nvidia-smi`.
+- **Multi-Host Management, Fleet Overview & All-Computers Views**: Switch seamlessly between local and remote BOINC nodes via the header pull-down menu or `◀`/`▶` (`Ctrl+←`/`Ctrl+→`, TUI `H`), monitor all nodes in the sortable **Fleet** tab (running/queued/suspended task counts, CPU vs GPU split, CPU/GPU/Net modes, combined RAC, total GPU power & `RAC/W`, temps, host alerts, and checkbox-targeted bulk actions), toggle **🌐 All Computers** in *All Tasks* (TUI `A`) or **🌐 All Hosts** in *Event Log* (TUI `L`) for BoincTasks-style unified multi-host views, and attach a BOINC project across all or selected hosts in a single step.
+- **Encrypted RPC over SSH Tunnel, ProxyJump & Remote OS Telemetry**: Forward BOINC GUI RPC securely over the internet via built-in OpenSSH local port forwarding (`Tunnel` + optional `Jump` bastion host, supporting both `-J` ProxyJump to SSH-capable LAN hosts and bastion-to-LAN forwarding to non-SSH Windows LAN machines). Monitors CPU load, physical cores/threads, active CPU frequency, uptime, RAM usage, color-coded CPU/GPU temperatures, VRAM, GPU power draw, fan speed, core clock, and GPU model on local and remote Linux/macOS hosts via `ControlMaster` SSH multiplexing (and Windows OpenSSH from Windows clients). Local Windows hosts report CPU usage, cores/threads, frequency, uptime, RAM, NVIDIA GPU telemetry natively via Win32 APIs + `nvidia-smi`, and optional CPU temperature via LibreHardwareMonitor / OpenHardwareMonitor WMI when running.
 - **Full Project & Task Control**:
   - Attach projects from the official BOINC directory or custom URLs via **Sign In (Email & Password)**, **Create New Account**, or **32-char Account Key** (automatically remembering your last email and saved project keys), plus detach, update, suspend/resume, toggle *No New Tasks*, and **Reset Project** (with confirmation in both GTK 4 and TUI).
   - Suspend, resume, or abort individual or **multi-selected batches** of tasks and file transfers (with confirmation dialog in both GTK 4 and TUI); retry deferred file transfers; filter *All Tasks* by state and free-text/project search; view `<resources>` (CPU/GPU allocation); sort *Running* and *All Tasks* via clickable `▲`/`▼` column headers; scroll long lists smoothly in the TUI.
@@ -56,9 +56,24 @@ Download the latest release assets from [GitHub Releases](https://github.com/Tar
 >
 > **Graphics renderer:** On Windows, `boinc-mon.exe` uses the Cairo renderer (`GSK_RENDERER=cairo`) by default for maximum compatibility (including older Intel HD Graphics) and zero GPU/VRAM overhead on crunching rigs. Set `BOINC_MON_RENDERER=gl` or `vulkan` if you want to override it.
 
-### Linux — Option 1: Debian / Ubuntu / Linux Mint (`.deb` Package — Recommended)
+### Linux — Option 1: Debian / Ubuntu / Linux Mint APT Repository (Auto-Updates — Recommended)
 
-Download `boinc-mon_<version>_all.deb` from [GitHub Releases](https://github.com/TarmoIlves/boinc_mon/releases) and install with `apt` (automatically installs GTK 4 bindings, desktop menu entry, lightning icon, and both `boinc-gtk` & `boinc-watch` commands):
+Add the GPG-signed [TarmoIlves APT Repository](https://github.com/TarmoIlves/apt-repo) once to install and receive automatic updates via `sudo apt upgrade` (installs GTK 4 bindings, desktop menu entry, icon, and both `boinc-gtk` & `boinc-watch`):
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+curl -fsSL https://tarmoilves.github.io/apt-repo/public.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/tarmoilves-apt.gpg
+sudo tee /etc/apt/sources.list.d/tarmoilves.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://tarmoilves.github.io/apt-repo
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/tarmoilves-apt.gpg
+EOF
+sudo apt update && sudo apt install boinc-mon
+```
+
+Or download `boinc-mon_<version>_all.deb` manually from [GitHub Releases](https://github.com/TarmoIlves/boinc_mon/releases):
 
 ```bash
 sudo apt install ./boinc-mon_*_all.deb

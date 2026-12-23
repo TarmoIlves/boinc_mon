@@ -122,6 +122,11 @@ def load_config():
         merged["hosts"] = DEFAULT_CONFIG["hosts"]
     if not isinstance(merged.get("saved_projects"), list):
         merged["saved_projects"] = []
+    try:
+        from core import ssh_tunnel
+        ssh_tunnel.register_hosts(merged.get("hosts", []))
+    except Exception:
+        pass
     return merged
 
 def save_config(cfg):
@@ -129,4 +134,9 @@ def save_config(cfg):
     os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
+    try:
+        from core import ssh_tunnel
+        ssh_tunnel.register_hosts((cfg or {}).get("hosts", []))
+    except Exception:
+        pass
 

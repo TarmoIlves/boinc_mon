@@ -177,13 +177,15 @@ class TelemetryPanel(Gtk.Box):
             lbl_gname.set_tooltip_text(g_model if g_model else None)
 
 class EventLogPanel(Gtk.Box):
-    def __init__(self):
+    def __init__(self, on_scope_changed=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
         self.add_css_class("card-box")
         self._last_sig = None
         self._filter_mode = "all"
         self._search_query = ""
         self._host_name = "Localhost"
+        self._all_hosts_mode = False
+        self._on_scope_changed = on_scope_changed
         self._all_messages = []
         self._feedback_timer = None
 
@@ -195,10 +197,15 @@ class EventLogPanel(Gtk.Box):
         self.lbl_feedback = Gtk.Label(label="", xalign=1)
         self.lbl_feedback.add_css_class("muted")
 
+        self.btn_all_hosts = Gtk.ToggleButton(label="🌐 All Hosts", visible=False)
+        self.btn_all_hosts.add_css_class("mini-btn")
+        self.btn_all_hosts.set_tooltip_text("Merge Event Log messages chronologically across all configured hosts")
+        self.btn_all_hosts.connect("toggled", self._on_all_hosts_toggled)
+
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.set_placeholder_text("Search log...")
         self.search_entry.set_size_request(190, -1)
-        self.search_entry.set_tooltip_text("Filter Event Log by text (project, body, time)")
+        self.search_entry.set_tooltip_text("Filter Event Log by text (host, project, body, time)")
         self.search_entry.connect("search-changed", self._on_search_changed)
 
         self.dd_filter = Gtk.DropDown.new_from_strings([LOG_FILTER_LABELS[m] for m in LOG_FILTER_MODES])
@@ -213,7 +220,7 @@ class EventLogPanel(Gtk.Box):
         self.btn_save.set_tooltip_text("Export Event Log (visible or full) to a text file")
         self.btn_save.connect("clicked", self._on_save_clicked)
 
-        for w in (lbl_m, self.lbl_count, self.lbl_feedback, self.search_entry, self.dd_filter, self.btn_copy, self.btn_save):
+        for w in (lbl_m, self.lbl_count, self.lbl_feedback, self.btn_all_hosts, self.search_entry, self.dd_filter, self.btn_copy, self.btn_save):
             hdr.append(w)
         self.append(hdr)
 
@@ -244,6 +251,20 @@ class EventLogPanel(Gtk.Box):
             return False
 
         self._feedback_timer = GLib.timeout_add(3000, clear)
+
+    def set_multi_host_available(self, available):
+        self.btn_all_hosts.set_visible(bool(available))
+        if not available and self._all_hosts_mode:
+            self.btn_all_hosts.set_active(False)
+
+    def is_all_hosts_mode(self):
+        return bool(self._all_hosts_mode)
+
+    def _on_all_hosts_toggled(self, btn):
+        self._all_hosts_mode = bool(btn.get_active())
+        self._last_sig = None
+        if self._on_scope_changed is not None:
+            self._on_scope_changed(self._all_hosts_mode)
 
     def _on_search_changed(self, entry):
         self._search_query = entry.get_text().strip()
@@ -361,8 +382,9 @@ class EventLogPanel(Gtk.Box):
         msg_sig = (
             self._filter_mode,
             self._search_query,
+            self._all_hosts_mode,
             len(self._all_messages),
-            tuple((m.get("seq"), m.get("body")) for m in shown),
+            tuple((m.get("host_name"), m.get("seq"), m.get("body")) for m in shown),
         )
         if msg_sig == self._last_sig:
             return
@@ -391,6 +413,7 @@ class EventLogPanel(Gtk.Box):
                 buf.apply_tag(tag, start_it, it_pos)
 
         t_time = get_tag("log_time", "#8fa6bf")
+        t_host = get_tag("log_host", "#38bdf8", bold=True)
         t_sep = get_tag("log_sep", "#64748b")
         t_info = get_tag("log_info", "#f0f4f8")
         t_ok = get_tag("log_ok", "#4ade80")
@@ -419,7 +442,11 @@ class EventLogPanel(Gtk.Box):
             body_tag = sev_tags[sev]
             badge = severity_badge(sev)
             insert_tagged(it, f"{m['time']} ", t_time)
-            insert_tagged(it, f"{proj[:20]:<20}", t_proj)
+            if m.get("host_name"):
+                insert_tagged(it, f"[{m['host_name'][:14]:<14}] ", t_host)
+                insert_tagged(it, f"{proj[:16]:<16}", t_proj)
+            else:
+                insert_tagged(it, f"{proj[:20]:<20}", t_proj)
             insert_tagged(it, " │ ", t_sep)
             insert_tagged(it, f"{badge} {m['body']}", body_tag)
 

@@ -96,6 +96,7 @@ class TestWindowsPlatformLayer(unittest.TestCase):
             patch.object(sys_info, "_get_windows_cpu_topology", return_value=(4, 8)),
             patch.object(sys_info, "_get_windows_cpu_freq_ghz", return_value=2.4),
             patch.object(sys_info, "_get_windows_uptime_str", return_value="3h 15m"),
+            patch.object(sys_info, "_get_windows_cpu_temp", return_value=67.5),
             patch.object(sys_info, "get_nvidia_gpus", return_value=[]),
         ):
             snap = sys_info.get_system_snapshot({"host": None})
@@ -104,8 +105,44 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         self.assertEqual(snap["cpu_threads"], 8)
         self.assertAlmostEqual(snap["cpu_freq_ghz"], 2.4)
         self.assertEqual(snap["uptime_str"], "3h 15m")
-        self.assertIsNone(snap["cpu_temp"])
+        self.assertAlmostEqual(snap["cpu_temp"], 67.5)
         self.assertEqual(snap["source"], "local")
+
+    def test_windows_lhm_ohm_cpu_temp_selection_and_backoff(self):
+        # AMD Ryzen 7950X3D sensors prefer Core (Tctl/Tdie)
+        amd_sensors = [
+            {"Name": "CCD1 (Tdie)", "Identifier": "/amdcpu/0/temperature/3", "Value": 64.2},
+            {"Name": "Core (Tctl/Tdie)", "Identifier": "/amdcpu/0/temperature/2", "Value": 71.8},
+            {"Name": "GPU Core", "Identifier": "/gpu-nvidia/0/temperature/0", "Value": 80.0},
+        ]
+        self.assertAlmostEqual(sys_info._select_win_cpu_temp(amd_sensors), 71.8)
+
+        # Intel CPU Package sensor
+        intel_sensors = [
+            {"Name": "CPU Core #1", "Identifier": "/intelcpu/0/temperature/0", "Value": 55.0},
+            {"Name": "CPU Package", "Identifier": "/intelcpu/0/temperature/4", "Value": 61.5},
+        ]
+        self.assertAlmostEqual(sys_info._select_win_cpu_temp(intel_sensors), 61.5)
+
+        # Out-of-range or non-CPU sensors return None
+        self.assertIsNone(sys_info._select_win_cpu_temp([{"Name": "GPU Core", "Identifier": "/gpu/0/temp/0", "Value": 60.0}]))
+        self.assertIsNone(sys_info._select_win_cpu_temp([{"Name": "CPU Package", "Identifier": "/intelcpu/0/temp/0", "Value": 0.0}]))
+
+        # Backoff when LHM/OHM is not running avoids repeated PowerShell spawns
+        sys_info._win_lhm_state.update({"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0})
+        with patch.object(sys_info.subprocess, "check_output", return_value="") as mock_co:
+            self.assertIsNone(sys_info._get_windows_cpu_temp(now=100.0))
+            self.assertIsNone(sys_info._get_windows_cpu_temp(now=110.0))
+            self.assertEqual(mock_co.call_count, 1)
+
+        # Single JSON object response (PowerShell ConvertTo-Json omits list brackets for 1 item)
+        single_json = '{"Name":"Core (Tctl/Tdie)","Identifier":"/amdcpu/0/temperature/2","Value":68.5}'
+        with patch.object(sys_info.subprocess, "check_output", return_value=single_json) as mock_co:
+            self.assertAlmostEqual(sys_info._get_windows_cpu_temp(now=200.0), 68.5)
+            # Cached for 4s
+            self.assertAlmostEqual(sys_info._get_windows_cpu_temp(now=202.0), 68.5)
+            self.assertEqual(mock_co.call_count, 1)
+        sys_info._win_lhm_state.update({"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0})
 
     def test_ssh_command_and_askpass_windows_vs_posix(self):
         win_cmd = ssh_telemetry.build_ssh_command("10.0.0.5", "tarmo", 2222, timeout=4.0, platform_name="win32")
@@ -211,6 +248,55 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         with open(os.path.join(root, "packaging", "windows", "boinc_gtk.spec"), encoding="utf-8") as f:
             spec_txt = f.read()
         self.assertIn("ca-bundle.crt", spec_txt)
+
+    def test_ssh_tunnel_direct_proxyjump_and_bastion_to_lan(self):
+        from core import ssh_tunnel
+
+        self.assertEqual(ssh_tunnel.parse_jump_spec("alice@bastion.example.com:2222"), ("alice", "bastion.example.com", 2222))
+        self.assertEqual(ssh_tunnel.parse_jump_spec("bastion.local"), (None, "bastion.local", None))
+        self.assertEqual(ssh_tunnel.parse_jump_spec("bob@[::1]:2200"), ("bob", "::1", 2200))
+
+        # 1. Direct encrypted tunnel over public internet
+        cmd_dir = ssh_tunnel.build_tunnel_command("pub.example.com", 31416, 49152, ssh_user="tarmo", ssh_port=2222)
+        self.assertIn("-N", cmd_dir)
+        self.assertIn("127.0.0.1:49152:127.0.0.1:31416", cmd_dir)
+        self.assertNotIn("-J", cmd_dir)
+        self.assertEqual(cmd_dir[-2:], ["2222", "tarmo@pub.example.com"])
+
+        # 2. ProxyJump (-J) through bastion to Linux LAN host
+        cmd_jmp = ssh_tunnel.build_tunnel_command(
+            "192.168.1.50", 31418, 49153, ssh_user="lanuser", ssh_port=22, ssh_jump="tarmo@bastion.example.com:2222"
+        )
+        self.assertIn("-J", cmd_jmp)
+        self.assertIn("tarmo@bastion.example.com:2222", cmd_jmp)
+        self.assertIn("127.0.0.1:49153:127.0.0.1:31418", cmd_jmp)
+        self.assertEqual(cmd_jmp[-1], "lanuser@192.168.1.50")
+
+        # 3. Bastion-to-LAN forward (no SSH on Windows LAN host: ssh_enabled=False)
+        cmd_win_lan = ssh_tunnel.build_tunnel_command(
+            "192.168.1.60", 31416, 49154, ssh_user="fallback", ssh_port=22,
+            ssh_jump="tarmo@bastion.example.com:2222", bastion_forward_only=True,
+        )
+        self.assertNotIn("-J", cmd_win_lan)
+        self.assertIn("127.0.0.1:49154:192.168.1.60:31416", cmd_win_lan)
+        self.assertEqual(cmd_win_lan[-2:], ["2222", "tarmo@bastion.example.com"])
+
+        # 4. Telemetry SSH command also propagates -J jump host
+        tel_cmd = ssh_telemetry.build_ssh_command("192.168.1.50", "lanuser", 22, platform_name="win32", ssh_jump="tarmo@bastion.example.com")
+        self.assertIn("-J", tel_cmd)
+        self.assertIn("tarmo@bastion.example.com", tel_cmd)
+
+        # 5. Registry routing resolves bastion-only vs direct cleanly
+        ssh_tunnel.register_hosts([
+            {"name": "WinLAN", "host": "192.168.1.60", "ssh_enabled": False, "ssh_tunnel": True, "ssh_jump": "tarmo@bastion.example.com"},
+            {"name": "PlainLAN", "host": "192.168.1.10", "ssh_enabled": True, "ssh_tunnel": False},
+        ])
+        self.assertEqual(ssh_tunnel.resolve_rpc_endpoint("192.168.1.10", 31416), ("192.168.1.10", 31416))
+        with patch.object(ssh_tunnel, "ensure_tunnel", return_value=51234) as mock_et:
+            ep = ssh_tunnel.resolve_rpc_endpoint("192.168.1.60", 31416)
+        self.assertEqual(ep, ("127.0.0.1", 51234))
+        self.assertTrue(mock_et.call_args.kwargs["bastion_forward_only"])
+        ssh_tunnel.register_hosts([])
 
 
 if __name__ == "__main__":

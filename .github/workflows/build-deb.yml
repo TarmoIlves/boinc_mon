@@ -53,3 +53,15 @@ jobs:
         run: |
           TAG="${{ github.event.release.tag_name }}"
           gh release upload "$TAG" dist/boinc-mon_*_all.deb --clobber
+
+      - name: Notify shared APT repository (optional instant dispatch)
+        if: github.event_name == 'release' && env.APT_DISPATCH_TOKEN != ''
+        env:
+          APT_DISPATCH_TOKEN: ${{ secrets.APT_REPO_DISPATCH_TOKEN }}
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${APT_DISPATCH_TOKEN}" \
+            https://api.github.com/repos/TarmoIlves/apt-repo/dispatches \
+            -d "{\"event_type\":\"publish-deb\",\"client_payload\":{\"source_repo\":\"${{ github.repository }}\",\"tag\":\"${TAG}\"}}"

@@ -1,15 +1,18 @@
 import ctypes
 import glob
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from core.ssh_telemetry import fetch_remote_snapshot, format_uptime, is_local_host
 
 _prev_cpu_times = None
 _prev_win_cpu_times = None
 _cached_cpu_topology = None
+_win_lhm_state = {"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0}
 
 
 def _subprocess_kwargs():
@@ -497,19 +500,111 @@ def get_all_gpus():
         return get_nvidia_gpus()
     return get_amd_gpus() + get_nvidia_gpus()
 
+def _select_win_cpu_temp(sensors):
+    """Pick the best CPU package/Tctl/Tdie temperature from LHM/OHM WMI sensor rows.
+
+    Each item is a dict or (name, identifier, value) tuple. Returns float °C or None.
+    """
+    valid = []
+    for item in (sensors or []):
+        if isinstance(item, dict):
+            name = str(item.get("Name") or item.get("name") or "")
+            ident = str(item.get("Identifier") or item.get("identifier") or "")
+            raw_v = item.get("Value") if "Value" in item else item.get("value")
+        elif isinstance(item, (tuple, list)) and len(item) >= 3:
+            name, ident, raw_v = str(item[0] or ""), str(item[1] or ""), item[2]
+        else:
+            continue
+        try:
+            val = float(raw_v)
+        except (TypeError, ValueError):
+            continue
+        if not (5.0 < val < 130.0):
+            continue
+        low_id = ident.lower()
+        low_name = name.lower()
+        if "cpu" not in low_id and "cpu" not in low_name and "tctl" not in low_name and "tdie" not in low_name and "ccd" not in low_name:
+            continue
+        valid.append((low_name, low_id, val))
+
+    if not valid:
+        return None
+
+    for kw in ("tctl/tdie", "tdie", "tctl", "cpu package", "package", "core max", "core average", "ccd"):
+        matches = [v for (nm, _id, v) in valid if kw in nm]
+        if matches:
+            return max(matches)
+    return max(v for (_nm, _id, v) in valid)
+
+
+def _get_windows_cpu_temp(now=None):
+    """Optionally read CPU temperature on Windows from LibreHardwareMonitor / OpenHardwareMonitor WMI.
+
+    Requires zero bundled drivers: only queries WMI if LHM/OHM is already running,
+    caching unavailable status for 60s and readings for 4s to avoid polling overhead.
+    """
+    ts = time.monotonic() if now is None else float(now)
+    if _win_lhm_state["available"] is False and ts < _win_lhm_state["next_probe"]:
+        return None
+    if _win_lhm_state["available"] is True and (ts - _win_lhm_state["ts"]) < 4.0:
+        return _win_lhm_state["temp"]
+
+    ps_script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$res=$null;"
+        "foreach($ns in 'root\\LibreHardwareMonitor','root\\OpenHardwareMonitor'){"
+        "$s=Get-CimInstance -Namespace $ns -ClassName Sensor "
+        "-Filter \"SensorType='Temperature' AND Identifier LIKE '%cpu%'\" 2>$null;"
+        "if($s){$res=@($s | Select-Object Name,Identifier,Value);break}"
+        "}"
+        "if($res){$res | ConvertTo-Json -Compress}"
+    )
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            stderr=subprocess.DEVNULL,
+            timeout=2.5,
+            text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).strip()
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0})
+        return None
+
+    if not out:
+        _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0})
+        return None
+
+    try:
+        parsed = json.loads(out)
+        if isinstance(parsed, dict):
+            parsed = [parsed]
+        temp = _select_win_cpu_temp(parsed)
+    except (ValueError, TypeError):
+        temp = None
+
+    if temp is not None:
+        _win_lhm_state.update({"temp": temp, "ts": ts, "available": True, "next_probe": ts})
+        return temp
+
+    _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0})
+    return None
+
+
 def get_system_snapshot(host_cfg=None):
     """Return structured, UI-agnostic hardware telemetry for local or remote hosts."""
     if isinstance(host_cfg, str):
-        host, ssh_user, ssh_port = host_cfg, None, 22
+        host, ssh_user, ssh_port, ssh_jump = host_cfg, None, 22, None
     elif isinstance(host_cfg, dict):
         host = host_cfg.get("host", "localhost")
         ssh_user = host_cfg.get("ssh_user")
         ssh_port = host_cfg.get("ssh_port", 22)
+        ssh_jump = host_cfg.get("ssh_jump")
     else:
-        host, ssh_user, ssh_port = "localhost", None, 22
+        host, ssh_user, ssh_port, ssh_jump = "localhost", None, 22, None
 
     if not is_local_host(host):
-        return fetch_remote_snapshot(host, ssh_user=ssh_user, ssh_port=ssh_port)
+        return fetch_remote_snapshot(host, ssh_user=ssh_user, ssh_port=ssh_port, ssh_jump=ssh_jump)
 
     if sys.platform == "win32":
         cpu_pct, load_str = _get_windows_cpu_usage()
@@ -525,7 +620,7 @@ def get_system_snapshot(host_cfg=None):
             "mem_pct": mem_pct,
             "mem_used_gb": used_gb,
             "mem_total_gb": total_gb,
-            "cpu_temp": None,
+            "cpu_temp": _get_windows_cpu_temp(),
             "gpus": get_all_gpus(),
             "source": "local",
             "ssh_error": None,
