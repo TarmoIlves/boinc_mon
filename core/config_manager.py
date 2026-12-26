@@ -159,6 +159,9 @@ DEFAULT_CONFIG = {
     "latest_known_version": "",
     "latest_known_url": "",
     "dismissed_update_version": "",
+    "history_enabled": True,
+    "history_retention_days": 30,
+    "history_max_entries": 5000,
     "theme": {
         "preset": "Xed Cobalt",
         "bg_hex": "#001b33",

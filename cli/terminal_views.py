@@ -18,6 +18,12 @@ from core.boinc_rpc import (
 )
 from core.fleet_poller import sort_fleet_rows, summarize_fleet
 from core.ssh_telemetry import format_cores_threads
+from core.task_history import (
+    HISTORY_STATUS_LABELS,
+    filter_and_sort_history,
+    fmt_completed_short,
+    summarize_history,
+)
 from core.version import APP_VERSION
 from cli.terminal_box import (
     compute_scroll_window,
@@ -53,7 +59,7 @@ from cli.terminal_theme import (
     visible_width,
 )
 
-TABS = ["1: Running", "2: All Tasks", "3: Transfers", "4: Fleet"]
+TABS = ["1: Running", "2: All Tasks", "3: Transfers", "4: Fleet", "5: History"]
 
 def _pad_ansi(colored_str, target_width):
     pad = max(0, target_width - visible_width(colored_str))
@@ -209,7 +215,7 @@ def _row_text(item):
     return item[0] if isinstance(item, tuple) else item
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None, marked_fleet_hosts=None, fleet_sort="default", fleet_sort_desc=False, all_hosts_tasks=False, all_hosts_log=False, all_hosts_transfers=False):
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None, marked_fleet_hosts=None, fleet_sort="default", fleet_sort_desc=False, all_hosts_tasks=False, all_hosts_log=False, all_hosts_transfers=False, history_entries=None, history_status_filter="all", history_query="", history_all_hosts=True, history_sort="completed", history_sort_desc=True):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
@@ -265,8 +271,9 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         tab_hints = {
             0: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Pause │ x Abort │ Ent Info │ q Quit",
             1: "? Help │ / Filter │ \\ Search │ +/* Mark │ Spc Pause │ x Abort │ q Quit",
-            2: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Retry │ x Abort │ 1-4 Tab │ q Quit",
-            3: "? Help │ ↑/↓ Host │ Ent Open │ f Bulk Actions │ 1-4 Tab │ q Quit",
+            2: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Retry │ x Abort │ 1-5 Tab │ q Quit",
+            3: "? Help │ ↑/↓ Host │ Ent Open │ f Bulk Actions │ 1-5 Tab │ q Quit",
+            4: "? Help │ / Status │ \\ Search │ o Sort │ e Export │ x Clear │ q Quit",
         }
         help_line = tab_hints.get(active_tab, tab_hints[0])
         hitboxes.append((3, 3, 3, 8, "HELP"))
@@ -332,15 +339,15 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
         cursor_col = 3
         for idx, t_label in enumerate(TABS):
             if idx == active_tab:
-                styled = f"{BOLD}{accent}[ {t_label} ]{RESET}"
+                styled = f"{BOLD}{accent}[{t_label}]{RESET}"
             else:
-                styled = f"{GRAY}  {t_label}  {RESET}"
-            plain_w = len(t_label) + 4
+                styled = f"{GRAY} {t_label} {RESET}"
+            plain_w = len(t_label) + 2
             tab_parts.append(styled)
             hitboxes.append((tab_row_num, tab_row_num, cursor_col, cursor_col + plain_w - 1, f"TAB_{idx}"))
-            cursor_col += plain_w + 2
+            cursor_col += plain_w + 1
 
-        rows.append("  ".join(tab_parts))
+        rows.append(" ".join(tab_parts))
         rows.append(None)
         if active_tab in (0, 1):
             ts_mode = (task_sort or "default").strip().lower()
@@ -729,11 +736,161 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             alt_bg,
                         )
                     )
+        elif active_tab == 4:
+            all_hist = list(history_entries or [])
+            hs_mode = (history_status_filter or "all").strip().lower()
+            if hs_mode not in HISTORY_STATUS_LABELS:
+                hs_mode = "all"
+            clean_hq = (history_query or "").strip()
+            h_scope = "all" if (history_all_hosts or host_count <= 1) else (active_host.get("name") or active_host.get("host") or "Localhost")
+            shown_hist = filter_and_sort_history(
+                all_hist,
+                host_filter=h_scope,
+                status_filter=hs_mode,
+                query=clean_hq,
+                sort_key=history_sort,
+                sort_desc=history_sort_desc,
+            )
+            h_stats = summarize_history(shown_hist)
+            t_err_s = f", {RED}{h_stats['today_errors']} err{RESET}" if h_stats["today_errors"] else ""
+            w_err_s = f", {RED}{h_stats['week_errors']} err{RESET}" if h_stats["week_errors"] else ""
+            sum_plain_prefix = (
+                f"Today: {h_stats['today_completed']} ok"
+                + (f", {h_stats['today_errors']} err" if h_stats["today_errors"] else "")
+                + f" │ 7d: {h_stats['week_completed']} ok"
+                + (f", {h_stats['week_errors']} err" if h_stats["week_errors"] else "")
+                + f" │ {len(shown_hist)}/{len(all_hist)}"
+            )
+            if len(sum_plain_prefix) <= target_w:
+                rows.append(
+                    f"{BOLD}{WHITE}Today:{RESET} {GREEN}{h_stats['today_completed']} ok{RESET}{t_err_s} "
+                    f"{GRAY}│{RESET} {BOLD}{WHITE}7d:{RESET} {GREEN}{h_stats['week_completed']} ok{RESET}{w_err_s} "
+                    f"{GRAY}│ {len(shown_hist)}/{len(all_hist)}{RESET}"
+                )
+            else:
+                rows.append(f"{WHITE}{truncate(sum_plain_prefix, target_w)}{RESET}")
+
+            ctrl_row_num = len(rows) + 2
+            sf_lbl = f"[/: {HISTORY_STATUS_LABELS[hs_mode]}]"
+            sq_lbl = f'[\\: "{truncate(clean_hq, 8)}"]' if clean_hq else "[\\: Search]"
+            exp_lbl = "[e: Export]"
+            clr_lbl = "[x: Clear]"
+            sc_lbl = "[A: All]" if history_all_hosts else "[A: Active]"
+            sf_col = CYAN if hs_mode == "all" else YELLOW
+            sq_col = YELLOW if clean_hq else CYAN
+            sc_col = accent if history_all_hosts else CYAN
+
+            c_pos = 3
+            hitboxes.append((ctrl_row_num, ctrl_row_num, c_pos, c_pos + len(sf_lbl) - 1, "CYCLE_TASK_FILTER"))
+            c_pos += len(sf_lbl) + 1
+            hitboxes.append((ctrl_row_num, ctrl_row_num, c_pos, c_pos + len(sq_lbl) - 1, "TASK_SEARCH"))
+            c_pos += len(sq_lbl) + 1
+            hitboxes.append((ctrl_row_num, ctrl_row_num, c_pos, c_pos + len(exp_lbl) - 1, "HISTORY_EXPORT"))
+            c_pos += len(exp_lbl) + 1
+            hitboxes.append((ctrl_row_num, ctrl_row_num, c_pos, c_pos + len(clr_lbl) - 1, "HISTORY_CLEAR"))
+            c_pos += len(clr_lbl) + 1
+            if host_count > 1:
+                hitboxes.append((ctrl_row_num, ctrl_row_num, c_pos, c_pos + len(sc_lbl) - 1, "TOGGLE_ALL_HOSTS_TASKS"))
+                rows.append(
+                    f"{BOLD}{sf_col}{sf_lbl}{RESET} {BOLD}{sq_col}{sq_lbl}{RESET} "
+                    f"{BOLD}{CYAN}{exp_lbl}{RESET} {BOLD}{RED}{clr_lbl}{RESET} {BOLD}{sc_col}{sc_lbl}{RESET}"
+                )
+            else:
+                rows.append(
+                    f"{BOLD}{sf_col}{sf_lbl}{RESET} {BOLD}{sq_col}{sq_lbl}{RESET} "
+                    f"{BOLD}{CYAN}{exp_lbl}{RESET} {BOLD}{RED}{clr_lbl}{RESET}"
+                )
+            rows.append(None)
+
+            if not shown_hist:
+                msg = (
+                    "No completed tasks recorded yet (finished/failed tasks appear automatically)."
+                    if not all_hist
+                    else "No history entries match the active filter/search."
+                )
+                rows.append(f"{GRAY}{truncate(msg, target_w)}{RESET}")
+            else:
+                show_host_col = history_all_hosts and host_count > 1 and target_w >= 96
+                show_cpu_col = target_w >= 116
+                host_w = 12 if show_host_col else 0
+                app_w = 16 if target_w >= 96 else 13
+                st_w = 11
+                el_w = 9
+                cpu_w = 9 if show_cpu_col else 0
+                ts_w = 12
+                fixed_w = (
+                    (host_w + 1 if show_host_col else 0)
+                    + app_w + 1
+                    + st_w + 1
+                    + el_w + 1
+                    + (cpu_w + 1 if show_cpu_col else 0)
+                    + ts_w + 2
+                )
+                task_w = max(12, target_w - fixed_w)
+
+                hdr_row_num = len(rows) + 2
+                h_cols = []
+                if show_host_col:
+                    h_cols.append(("HOST", host_w, "left", "host"))
+                h_cols.extend([
+                    ("APP", app_w, "left", "app"),
+                    ("TASK", task_w, "left", "name"),
+                    ("STATUS", st_w, "left", "status"),
+                    ("ELAPSED", el_w, "right", "elapsed"),
+                ])
+                if show_cpu_col:
+                    h_cols.append(("CPU", cpu_w, "right", "cpu"))
+                h_cols.append(("COMPLETED", ts_w, "right", "completed"))
+                rows.append(
+                    _build_sortable_header(h_cols, history_sort, history_sort_desc, accent, hdr_row_num, hitboxes)
+                )
+                rows.append(None)
+
+                w_start, w_end, sel_eff, _ = compute_scroll_window(
+                    len(shown_hist), selected_row, window_size or len(shown_hist), scroll_offset
+                )
+                if w_start > 0:
+                    rows.append(f"{GRAY}▲ {w_start} newer record(s) above (↑ / PgUp){RESET}")
+                from core.boinc_rpc import fmt_seconds
+                for r_i in range(w_start, w_end):
+                    rec = shown_hist[r_i]
+                    sel = f"{BOLD}{accent}▸{RESET}" if r_i == sel_eff else " "
+                    r_num = len(rows) + 2
+                    hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+
+                    parts = []
+                    if show_host_col:
+                        h_lbl = truncate(rec.get("host_name", "Local"), host_w - 1)
+                        parts.append(f"{BOLD}{accent}{h_lbl:<{host_w - 1}}{RESET}")
+                        app_cell_w = app_w
+                    else:
+                        app_cell_w = app_w - 1
+                    app_color = get_app_color(rec.get("project") or rec.get("app") or "Unknown")
+                    app_lbl = truncate(rec.get("app_display") or rec.get("app") or "Unknown", app_cell_w)
+                    parts.append(f"{BOLD}{app_color}{app_lbl:<{app_cell_w}}{RESET}")
+                    t_lbl = truncate(rec.get("name", ""), task_w)
+                    parts.append(f"{WHITE}{t_lbl:<{task_w}}{RESET}")
+
+                    st_key = rec.get("status", "completed")
+                    st_col = RED if st_key == "error" else (YELLOW if st_key == "aborted" else GREEN)
+                    st_txt = truncate(rec.get("status_label", "Completed"), st_w)
+                    parts.append(f"{st_col}{st_txt:<{st_w}}{RESET}")
+
+                    el_txt = truncate(fmt_seconds(rec.get("elapsed_sec", 0.0)), el_w)
+                    parts.append(f"{CYAN}{el_txt:>{el_w}}{RESET}")
+                    if show_cpu_col:
+                        cpu_txt = truncate(fmt_seconds(rec.get("cpu_sec", 0.0)), cpu_w)
+                        parts.append(f"{GRAY}{cpu_txt:>{cpu_w}}{RESET}")
+                    ts_txt = truncate(fmt_completed_short(rec.get("completed_ts")), ts_w)
+                    parts.append(f"{GRAY}{ts_txt:>{ts_w}}{RESET}")
+                    rows.append(_zebra_row(f"{sel}{' '.join(parts)}", r_i, alt_bg))
+                if w_end < len(shown_hist):
+                    rows.append(f"{GRAY}▼ {len(shown_hist) - w_end} older record(s) below (↓ / PgDn){RESET}")
 
     rows.append(None)
     rows.extend(format_hardware_lines(hw, active_host, target_w=target_w))
 
-    if messages:
+    if messages and int(cfg.get("message_count", 6)) > 0:
         rows.append(None)
         norm_filter = (log_filter or "all").strip().lower()
         if norm_filter not in LOG_FILTER_LABELS:

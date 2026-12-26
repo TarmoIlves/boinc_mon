@@ -4,7 +4,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk
-from core import config_manager, ssh_telemetry
+from core import config_manager, ssh_telemetry, task_history
 from gui.gtk_theme import (
     DEFAULT_LOG_FONT_SIZE,
     DEFAULT_UI_FONT_SCALE,
@@ -64,6 +64,7 @@ class SettingsDialog(Gtk.Window):
         left_grid.attach(Gtk.Label(label="Event Log Lines:", xalign=0), 0, 2, 1, 1)
         self.spin_msgs = Gtk.SpinButton.new_with_range(0, 50, 1)
         self.spin_msgs.set_value(cfg.get("message_count", 6))
+        self.spin_msgs.set_tooltip_text("Visible Event Log height in lines (0 hides the Event Log panel)")
         left_grid.attach(self.spin_msgs, 1, 2, 1, 1)
 
         left_grid.attach(Gtk.Label(label="RPC Timeout (seconds):", xalign=0), 0, 3, 1, 1)
@@ -167,13 +168,39 @@ class SettingsDialog(Gtk.Window):
         right_box.append(temp_row)
 
         right_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        lbl_upd = Gtk.Label(label="UPDATES", xalign=0)
+        lbl_upd = Gtk.Label(label="UPDATES & TASK HISTORY", xalign=0)
         lbl_upd.add_css_class("section-title")
         right_box.append(lbl_upd)
 
         self.chk_check_updates = Gtk.CheckButton(label="Check for updates on startup (once every 24h)")
         self.chk_check_updates.set_active(bool(cfg.get("check_updates", True)))
         right_box.append(self.chk_check_updates)
+
+        self.chk_history = Gtk.CheckButton(label="Record completed / failed task history locally")
+        self.chk_history.set_active(bool(cfg.get("history_enabled", True)))
+        right_box.append(self.chk_history)
+
+        hist_days, hist_max = task_history.clamp_history_settings(
+            cfg.get("history_retention_days", task_history.DEFAULT_RETENTION_DAYS),
+            cfg.get("history_max_entries", task_history.DEFAULT_MAX_ENTRIES),
+        )
+        hist_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hist_row.set_margin_start(24)
+        hist_row.append(Gtk.Label(label="Keep:"))
+        self.spin_hist_days = Gtk.SpinButton.new_with_range(
+            task_history.MIN_RETENTION_DAYS, task_history.MAX_RETENTION_DAYS, 1
+        )
+        self.spin_hist_days.set_value(hist_days)
+        hist_row.append(self.spin_hist_days)
+        hist_row.append(Gtk.Label(label="days   Max:"))
+        self.spin_hist_max = Gtk.SpinButton.new_with_range(
+            task_history.MIN_MAX_ENTRIES, task_history.MAX_MAX_ENTRIES, 500
+        )
+        self.spin_hist_max.set_value(hist_max)
+        hist_row.append(self.spin_hist_max)
+        hist_row.set_sensitive(self.chk_history.get_active())
+        self.chk_history.connect("toggled", lambda b: hist_row.set_sensitive(b.get_active()))
+        right_box.append(hist_row)
 
         gen_cols.append(left_grid)
         gen_cols.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
@@ -439,6 +466,12 @@ class SettingsDialog(Gtk.Window):
         self.cfg["temp_alert_cpu_c"] = int(self.spin_temp_cpu.get_value())
         self.cfg["temp_alert_gpu_c"] = int(self.spin_temp_gpu.get_value())
         self.cfg["check_updates"] = self.chk_check_updates.get_active()
+        self.cfg["history_enabled"] = self.chk_history.get_active()
+        h_days, h_max = task_history.clamp_history_settings(
+            self.spin_hist_days.get_value(), self.spin_hist_max.get_value()
+        )
+        self.cfg["history_retention_days"] = h_days
+        self.cfg["history_max_entries"] = h_max
         self.cfg["theme"]["preset"] = self.preset_names[self.dd_preset.get_selected()]
         self.cfg["theme"]["bg_hex"] = self._rgba_to_hex(self.btn_bg.get_rgba())
         self.cfg["theme"]["accent_hex"] = self._rgba_to_hex(self.btn_acc.get_rgba())

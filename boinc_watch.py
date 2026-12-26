@@ -14,6 +14,9 @@ from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs, prompt_proxy_settings
 from cli.terminal_props import (
+    prompt_clear_history,
+    prompt_history_export,
+    prompt_history_search,
     prompt_log_export,
     prompt_log_search,
     prompt_project_properties,
@@ -21,6 +24,7 @@ from cli.terminal_props import (
     prompt_task_search,
     show_disk_usage,
     show_help_screen,
+    show_history_properties,
     show_host_properties,
     show_notices,
     show_statistics,
@@ -28,7 +32,7 @@ from cli.terminal_props import (
     show_update_screen,
 )
 from cli.terminal_views import TABS, build_dashboard
-from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, update_check
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, task_history, update_check
 from core.prefixes import get_official_boinc_projects
 
 MODE_CYCLE = ["auto", "always", "never"]
@@ -423,6 +427,10 @@ def main():
     all_hosts_tasks = False
     all_hosts_transfers = False
     all_hosts_log = False
+    history_status_idx = 0
+    history_query = ""
+    history_all_hosts = True
+    history_sort = ("completed", True)
     fleet_sort = ("default", False)
     task_sorts = {0: ("default", False), 1: ("default", False)}
     tab_sort_cols = {
@@ -474,6 +482,18 @@ def main():
             all_tasks, err = boinc_rpc.get_all_tasks(
                 cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
             )
+            hist_enabled = bool(cfg.get("history_enabled", True))
+            hist_days = cfg.get("history_retention_days", 30)
+            hist_max = cfg.get("history_max_entries", 5000)
+            if not err and all_tasks is not None:
+                task_history.record_poll(
+                    active.get("name") or h_addr or "Localhost",
+                    h_addr,
+                    all_tasks,
+                    enabled=hist_enabled,
+                    retention_days=hist_days,
+                    max_entries=hist_max,
+                )
             projects = boinc_rpc.get_projects(cwd=data_dir, host=h_addr, passwd=h_pass) if not err else []
             cc_status = (
                 boinc_rpc.get_cc_status(cwd=data_dir, host=h_addr, passwd=h_pass)
@@ -527,8 +547,35 @@ def main():
                 disp_all_tasks, _on_c, _tot_c = fleet_poller.poll_fleet_tasks(
                     hosts, data_dir=data_dir, custom_prefixes=custom_pfx
                 )
+                if disp_all_tasks:
+                    task_history.record_fleet_tasks(
+                        disp_all_tasks,
+                        enabled=hist_enabled,
+                        retention_days=hist_days,
+                        max_entries=hist_max,
+                    )
             else:
                 disp_all_tasks = all_tasks or []
+
+            all_history = (
+                task_history.get_history(retention_days=hist_days, max_entries=hist_max)
+                if active_tab == 4
+                else []
+            )
+            hs_mode = task_history.HISTORY_STATUS_FILTERS[history_status_idx]
+            h_scope = "all" if (history_all_hosts or len(hosts) <= 1) else (active.get("name") or h_addr or "Localhost")
+            filtered_history = (
+                task_history.filter_and_sort_history(
+                    all_history,
+                    host_filter=h_scope,
+                    status_filter=hs_mode,
+                    query=history_query,
+                    sort_key=history_sort[0],
+                    sort_desc=history_sort[1],
+                )
+                if active_tab == 4
+                else []
+            )
 
             def _tkey(t):
                 if all_hosts_tasks and active_tab == 1:
@@ -546,11 +593,13 @@ def main():
                 tab_items = boinc_rpc.filter_and_sort_tasks(disp_all_tasks, tf_mode, ts_mode, ts_desc, query=task_query)
             elif active_tab == 2:
                 tab_items = transfers
-            else:
+            elif active_tab == 3:
                 tab_items = fleet_poller.sort_fleet_rows(fleet_rows or [], fleet_sort[0], fleet_sort[1])
+            else:
+                tab_items = filtered_history
 
             term_rows = shutil.get_terminal_size((120, 36)).lines
-            window_size = max(8, min(30, term_rows - 20)) if active_tab in (0, 1, 2) else None
+            window_size = max(8, min(30, term_rows - 20)) if active_tab in (0, 1, 2, 4) else None
             if window_size is not None:
                 _, _, selected_row, scroll_offset = compute_scroll_window(
                     len(tab_items), selected_row, window_size, scroll_offset
@@ -581,6 +630,12 @@ def main():
                     all_hosts_tasks=(all_hosts_tasks and len(hosts) > 1),
                     all_hosts_log=(all_hosts_log and len(hosts) > 1),
                     all_hosts_transfers=(all_hosts_transfers and len(hosts) > 1),
+                    history_entries=all_history,
+                    history_status_filter=hs_mode,
+                    history_query=history_query,
+                    history_all_hosts=history_all_hosts,
+                    history_sort=history_sort[0],
+                    history_sort_desc=history_sort[1],
                 )
             )
             sys.stdout.flush()
@@ -654,6 +709,11 @@ def main():
                 selected_row = 0
                 scroll_offset = 0
                 notice = f"Task search: '{task_query}'" if task_query else "Task search cleared"
+            elif action == "TASK_SEARCH" and active_tab == 4:
+                history_query = _cooked_input(fd, old_settings, lambda: prompt_history_search(history_query))
+                selected_row = 0
+                scroll_offset = 0
+                notice = f"History search: '{history_query}'" if history_query else "History search cleared"
             elif action == "TOGGLE_ALL_HOSTS_TRANSFERS" and len(hosts) > 1:
                 all_hosts_transfers = not all_hosts_transfers
                 active_tab = 2
@@ -666,6 +726,11 @@ def main():
                     selected_row = 0
                     scroll_offset = 0
                     notice = "File Transfers: All Computers" if all_hosts_transfers else "File Transfers: Active Host"
+                elif active_tab == 4:
+                    history_all_hosts = not history_all_hosts
+                    selected_row = 0
+                    scroll_offset = 0
+                    notice = "History: All Hosts" if history_all_hosts else f"History: {active.get('name') or 'Active Host'}"
                 else:
                     all_hosts_tasks = not all_hosts_tasks
                     if all_hosts_tasks:
@@ -788,6 +853,25 @@ def main():
                 active_tab = 0
                 selected_row = 0
                 prompted_ssh_hosts.clear()
+            elif action == "ROW_PROPS" and tab_items and active_tab == 4:
+                item = tab_items[selected_row]
+                notice = _cooked_input(fd, old_settings, lambda: show_history_properties(item))
+            elif action in ("HISTORY_CLEAR", "ROW_ABORT") and active_tab == 4:
+                clear_scope = None if (history_all_hosts or len(hosts) <= 1) else (active.get("name") or h_addr or "Localhost")
+                notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: prompt_clear_history(len(all_history), host_scope=clear_scope),
+                )
+                selected_row = 0
+                scroll_offset = 0
+            elif action == "HISTORY_EXPORT" or (action == "LOG_EXPORT" and active_tab == 4):
+                has_hf = (hs_mode != "all") or bool(history_query) or (not history_all_hosts and len(hosts) > 1)
+                notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: prompt_history_export(filtered_history, all_history, has_filter=has_hf),
+                )
             elif action == "HOST_PROPS" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_host_properties(active, data_dir))
             elif action == "DISK_USAGE" and not err:
@@ -869,10 +953,17 @@ def main():
                     lambda: prompt_log_export(messages, lf_mode, log_query, active),
                 )
             elif action == "CYCLE_TASK_FILTER":
-                task_filter_idx = (task_filter_idx + 1) % len(boinc_rpc.TASK_FILTER_MODES)
-                selected_row = 0
-                scroll_offset = 0
-                notice = f"Task filter: {boinc_rpc.TASK_FILTER_LABELS[boinc_rpc.TASK_FILTER_MODES[task_filter_idx]]}"
+                if active_tab == 4:
+                    history_status_idx = (history_status_idx + 1) % len(task_history.HISTORY_STATUS_FILTERS)
+                    selected_row = 0
+                    scroll_offset = 0
+                    nxt_h = task_history.HISTORY_STATUS_FILTERS[history_status_idx]
+                    notice = f"History status: {task_history.HISTORY_STATUS_LABELS[nxt_h]}"
+                else:
+                    task_filter_idx = (task_filter_idx + 1) % len(boinc_rpc.TASK_FILTER_MODES)
+                    selected_row = 0
+                    scroll_offset = 0
+                    notice = f"Task filter: {boinc_rpc.TASK_FILTER_LABELS[boinc_rpc.TASK_FILTER_MODES[task_filter_idx]]}"
             elif action and action.startswith("SORT_") and active_tab in (0, 1):
                 col = action[5:]
                 cur_k, cur_d = task_sorts[active_tab]
@@ -923,6 +1014,29 @@ def main():
                     fleet_sort = (cur_k, nd)
                     selected_row = 0
                     notice = f"Fleet sort: {cur_k.title()} {'▼' if nd else '▲'}"
+            elif action and action.startswith("SORT_") and active_tab == 4:
+                col = action[5:]
+                nk, nd = task_history.next_history_sort(history_sort[0], history_sort[1], col)
+                history_sort = (nk, nd)
+                selected_row = 0
+                scroll_offset = 0
+                notice = f"History sort: {nk.title()} {'▼' if nd else '▲'}"
+            elif action == "CYCLE_TASK_SORT" and active_tab == 4:
+                cols = task_history.HISTORY_SORT_MODES
+                cur_k = history_sort[0]
+                idx = (cols.index(cur_k) + 1) % len(cols) if cur_k in cols else 0
+                nk, nd = task_history.next_history_sort("__none__", False, cols[idx])
+                history_sort = (nk, nd)
+                selected_row = 0
+                scroll_offset = 0
+                notice = f"History sort: {nk.title()} {'▼' if nd else '▲'}"
+            elif action == "TOGGLE_TASK_SORT_DIR" and active_tab == 4:
+                cur_k, cur_d = history_sort
+                nd = not cur_d
+                history_sort = (cur_k, nd)
+                selected_row = 0
+                scroll_offset = 0
+                notice = f"History sort: {cur_k.title()} {'▼' if nd else '▲'}"
             elif action == "SSH_AUTH" and h_addr:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_ssh_cli(active))
             elif action == "COMPUTING_PREFS":

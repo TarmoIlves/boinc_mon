@@ -6,7 +6,7 @@ HELP_SECTIONS = (
         (
             ("◀ / ▶  or  Ctrl+← / Ctrl+→", "Switch active BOINC host (h / l in TUI, ← / → or Ctrl+← / Ctrl+→ in GTK 4)"),
             ("H  /  Host Pull-Down Menu", "Jump directly to any configured host (click host dropdown in GTK 4, H or click host in TUI)"),
-            ("1 – 4  (or Ctrl+1–4 / Tab)", "Switch tab: Running, All Tasks, Transfers, Fleet Overview"),
+            ("1 – 5  (or Ctrl+1–5 / Tab)", "Switch tab: Running, All Tasks, Transfers, Fleet Overview, Task History"),
             ("F5  /  Ctrl+R  (GTK 4)", "Refresh active host status immediately"),
             ("↑ / ↓  or  j / k", "Move row selection in TUI task, transfer, or fleet lists"),
             ("PgUp / PgDn  or  Wheel", "Scroll long task or transfer lists in TUI"),
@@ -60,6 +60,17 @@ HELP_SECTIONS = (
             ("Update Projects", "Trigger project update on every project across targeted online hosts"),
             ("Retry Transfers", "Retry all transfers + send network_available to targeted online hosts"),
             ("Set CPU / GPU / Net Mode", "Apply Auto, Always, or Never mode across targeted online hosts"),
+        ),
+    ),
+    (
+        "Completed Task History (Tab 5)",
+        (
+            ("5  (or Ctrl+5)", "Open Completed Task History (local JSONL log of finished/failed/aborted tasks)"),
+            ("/  /  \\  /  A", "Filter by status (All/Completed/Error/Aborted), search text, or toggle All/Active host"),
+            ("o  /  O  (or Click Column)", "Sort History by Completed, Host, Project, App, Task, Status, Elapsed, or CPU"),
+            ("Enter  /  v  (or ℹ button)", "Inspect full completed task details (exit code, elapsed/CPU time, efficiency)"),
+            ("e  (or 💾 Export)", "Export filtered or full task history to CSV or JSON"),
+            ("x  /  Delete  (or 🗑 Clear)", "Clear stored task history (all or selected host, with confirmation)"),
         ),
     ),
     (

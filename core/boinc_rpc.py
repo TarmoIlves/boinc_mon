@@ -872,6 +872,11 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
         state_key, state_label = _classify_task_state(
             active_state, task_state, suspended_gui, ready_report
         )
+        try:
+            exit_status = int(float(rtag("exit_status", "0")))
+        except ValueError:
+            exit_status = 0
+        completed_ts = to_float(rtag("completed_time", "0"), 0.0)
         rem_sec = to_float(rtag("estimated_cpu_time_remaining", "0"))
         deadline_raw = rtag("report_deadline")
         deadline_ts = to_float(deadline_raw, 0.0)
@@ -895,6 +900,9 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "resources_short": compact_resources(resources_raw),
             "state_key": state_key,
             "state_label": state_label,
+            "task_state": task_state,
+            "exit_status": exit_status,
+            "completed_ts": completed_ts,
             "suspended": state_key == "suspended",
             "fraction": max(0.0, min(1.0, frac)),
             "elapsed_sec": elapsed_sec,

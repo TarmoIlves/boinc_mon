@@ -1,7 +1,9 @@
+import datetime
+import os
 import shutil
 from cli.terminal_box import make_progress_bar, truncate
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
-from core import boinc_actions, boinc_rpc, config_manager, update_check
+from core import boinc_actions, boinc_rpc, config_manager, task_history, update_check
 from core.help_text import HELP_SECTIONS
 from core.version import APP_VERSION, RELEASES_URL, get_about_info, open_url
 
@@ -68,6 +70,87 @@ def show_task_properties(task):
         print(f"  {GRAY}{k + ':':<24}{RESET} {WHITE}{v}{RESET}")
     input(f"\n{CYAN}Press Enter to return...{RESET}")
     return ""
+
+
+def show_history_properties(rec):
+    """Display full details for a completed/failed/aborted task history record."""
+    el = float(rec.get("elapsed_sec") or 0.0)
+    cpu = float(rec.get("cpu_sec") or 0.0)
+    eff = f"{(cpu / el) * 100.0:.1f}%" if el > 0.5 else "N/A"
+    rows = [
+        ("Host", f"{rec.get('host_name', 'Localhost')} ({rec.get('host_addr', 'localhost')})"),
+        ("Project", rec.get("project") or "Unknown"),
+        ("Application", rec.get("app_display") or rec.get("app") or "Unknown"),
+        ("Plan Class", rec.get("plan_class") or "-"),
+        ("Task Name", rec.get("name") or "Unknown"),
+        ("Workunit", rec.get("wu_name") or "-"),
+        ("Resources", rec.get("resources") or "1 CPU"),
+        ("Status", f"{rec.get('status_label', 'Completed')} (exit {rec.get('exit_status', 0)})"),
+        ("Elapsed Time", boinc_rpc.fmt_seconds(el)),
+        ("CPU Time", f"{boinc_rpc.fmt_seconds(cpu)}  ({eff} CPU eff.)"),
+        ("Completed", task_history.fmt_completed_full(rec.get("completed_ts"))),
+    ]
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}ℹ COMPLETED TASK HISTORY DETAILS{RESET}\n")
+    for k, v in rows:
+        print(f"  {GRAY}{k + ':':<20}{RESET} {WHITE}{v}{RESET}")
+    input(f"\n{CYAN}Press Enter to return...{RESET}")
+    return ""
+
+
+def prompt_history_search(current_query=""):
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}🔎 SEARCH TASK HISTORY{RESET}\n")
+    if current_query:
+        print(f"  {GRAY}Current query:{RESET} {YELLOW}{current_query}{RESET}\n")
+    print(f"  {GRAY}Matches host, project, app, task name, status, or resources (blank clears).{RESET}")
+    return input(f"  {WHITE}Search text: {RESET}").strip()
+
+
+def prompt_history_export(filtered_entries, all_entries, has_filter=False):
+    if not all_entries:
+        return "No task history to export"
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}💾 EXPORT TASK HISTORY{RESET}\n")
+    print(f"  {WHITE}Filtered:{RESET} {len(filtered_entries)} record(s)   {GRAY}│   Total:{RESET} {len(all_entries)} record(s)\n")
+    fmt_choice = input(f"  {WHITE}Format — [1] CSV (default) / [2] JSON: {RESET}").strip().lower()
+    is_json = fmt_choice in ("2", "json", "j")
+    ext = "json" if is_json else "csv"
+
+    items = filtered_entries if has_filter else all_entries
+    if has_filter:
+        scope = input(f"  {WHITE}Export [f]iltered ({len(filtered_entries)}) or [a]ll ({len(all_entries)})? [F/a]: {RESET}").strip().lower()
+        if scope == "a":
+            items = all_entries
+
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    default_path = os.path.join(os.path.expanduser("~"), f"boinc-task-history-{stamp}.{ext}")
+    path_in = input(f"  {WHITE}Output path [{default_path}]: {RESET}").strip()
+    out_path = os.path.expanduser(path_in) if path_in else default_path
+    try:
+        if is_json or out_path.lower().endswith(".json"):
+            cnt = task_history.export_history_json(items, out_path)
+        else:
+            cnt = task_history.export_history_csv(items, out_path)
+        return f"Exported {cnt} history record(s) to {out_path}"
+    except OSError as exc:
+        return f"Export failed: {exc}"
+
+
+def prompt_clear_history(total_count, host_scope=None):
+    if total_count <= 0:
+        return "Task history is already empty"
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{RED}🗑 CLEAR TASK HISTORY{RESET}\n")
+    if host_scope:
+        print(f"  {WHITE}Clear stored history for host '{host_scope}'?{RESET}")
+    else:
+        print(f"  {WHITE}Clear all {total_count} stored task history record(s)?{RESET}")
+    ans = input(f"\n  {YELLOW}Type 'yes' to confirm (blank cancels): {RESET}").strip().lower()
+    if ans != "yes":
+        return "Cancelled"
+    removed = task_history.clear_history(host_name=host_scope)
+    return f"Cleared {removed} history record(s)"
 
 def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, selected_idx=None):
     if not projects:

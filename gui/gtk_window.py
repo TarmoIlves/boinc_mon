@@ -6,7 +6,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, update_check
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, task_history, update_check
 from core.notifications import NotificationTracker
 from core.version import APP_VERSION, open_url
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
@@ -29,6 +29,7 @@ from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid, task_selection_key
 from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
+from gui.gtk_history import HistoryPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
 from gui.gtk_theme import PRESET_THEMES, build_css, load_css_provider, resolve_theme, style_dialog_window
 from gui.gtk_tray import ICONS_DIR, TrayManager, send_desktop_notification
@@ -407,11 +408,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         )
         self.stack.add_titled(self.fleet_panel, "fleet", "Fleet Overview")
 
+        self.history_panel = HistoryPanel()
+        self.stack.add_titled(self.history_panel, "history", "History")
+
         tab_tips = (
             "Running Tasks — currently executing workunits (1 / Ctrl+1)",
             "All Tasks — full queue with filter, search & batch actions (2 / Ctrl+2)",
             "File Transfers — active & pending uploads/downloads (3 / Ctrl+3)",
             "Fleet Overview — multi-host summary & bulk actions (4 / Ctrl+4)",
+            "Completed Task History — local finished/failed workunit log & export (5 / Ctrl+5)",
         )
         tab_btn = self._tab_switcher.get_first_child()
         for tip in tab_tips:
@@ -438,6 +443,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.main_paned.set_resize_end_child(False)
         self.main_paned.set_shrink_end_child(False)
         main_box.append(self.main_paned)
+        self._apply_log_panel_height()
 
         sys_info.get_cpu_usage()
         self.stack.connect("notify::visible-child-name", lambda *_: self._poll_async())
@@ -833,6 +839,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 Gdk.KEY_2: "all",
                 Gdk.KEY_3: "transfers",
                 Gdk.KEY_4: "fleet",
+                Gdk.KEY_5: "history",
             }
             if keyval in tab_map:
                 self.stack.set_visible_child_name(tab_map[keyval])
@@ -861,6 +868,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             Gdk.KEY_2: "all",
             Gdk.KEY_3: "transfers",
             Gdk.KEY_4: "fleet",
+            Gdk.KEY_5: "history",
         }
         if keyval in tab_map:
             self.stack.set_visible_child_name(tab_map[keyval])
@@ -1036,6 +1044,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             ).present()
         return False
 
+    def _apply_log_panel_height(self):
+        self.log_panel.apply_display_lines(
+            self.cfg.get("message_count", 6),
+            self.cfg.get("log_font_size", 12),
+        )
+        if hasattr(self, "main_paned") and self.main_paned is not None:
+            self.main_paned.set_position(-1)
+
     def _on_settings_saved(self, new_cfg):
         self.cfg = new_cfg
         self._prompted_ssh_hosts.clear()
@@ -1044,6 +1060,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         else:
             self.tray.stop()
         self._apply_theme()
+        self._apply_log_panel_height()
         self._restart_timer()
         boinc_prefs.close_all_rpc_sockets()
         ssh_tunnel.close_all_tunnels()
@@ -1237,6 +1254,18 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 all_tasks, err = boinc_rpc.get_all_tasks(
                     cwd=self.data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
                 )
+                hist_enabled = bool(self.cfg.get("history_enabled", True))
+                hist_days = self.cfg.get("history_retention_days", 30)
+                hist_max = self.cfg.get("history_max_entries", 5000)
+                if not err and all_tasks is not None:
+                    task_history.record_poll(
+                        active.get("name") or h_addr or "Localhost",
+                        h_addr,
+                        all_tasks,
+                        enabled=hist_enabled,
+                        retention_days=hist_days,
+                        max_entries=hist_max,
+                    )
                 fleet_tasks_bundle = (
                     fleet_poller.poll_fleet_tasks(
                         all_hosts_cfg, data_dir=self.data_dir, custom_prefixes=custom_pfx
@@ -1244,6 +1273,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                     if multi_tasks
                     else None
                 )
+                if fleet_tasks_bundle is not None and fleet_tasks_bundle[0]:
+                    task_history.record_fleet_tasks(
+                        fleet_tasks_bundle[0],
+                        enabled=hist_enabled,
+                        retention_days=hist_days,
+                        max_entries=hist_max,
+                    )
                 projects = boinc_rpc.get_projects(cwd=self.data_dir, host=h_addr, passwd=h_pass) if not err else []
                 cc_status = (
                     boinc_rpc.get_cc_status(cwd=self.data_dir, host=h_addr, passwd=h_pass)
@@ -1324,6 +1360,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 self._last_transfers = list(f_xfers or [])
                 self._all_hosts_transfers_meta = (on_c, tot_c)
                 self._render_transfers()
+            if visible_tab == "history":
+                self.history_panel.refresh(self.cfg)
             if self.log_panel.is_all_hosts_mode() and messages:
                 self.log_panel.update(messages, host_name="All Hosts")
             if active.get("ssh_tunnel") and "ssh authentication required" in str(err).lower():
@@ -1455,6 +1493,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 self._last_transfers = list(transfers or [])
                 self._all_hosts_transfers_meta = (1, host_count)
             self._render_transfers()
+        elif visible_tab == "history":
+            self.history_panel.refresh(self.cfg)
         elif visible_tab == "fleet":
             self.fleet_panel.update(fleet_rows, self.host_idx)
             if fleet_rows:

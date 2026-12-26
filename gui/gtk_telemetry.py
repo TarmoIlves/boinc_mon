@@ -225,12 +225,30 @@ class EventLogPanel(Gtk.Box):
         self.append(hdr)
 
         self.scroll = Gtk.ScrolledWindow(vexpand=True)
-        self.scroll.set_min_content_height(180)  # ~10 lines of 12px monospace
+        self.scroll.set_min_content_height(130)
 
         self.view = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.view.add_css_class("log-view")
         self.scroll.set_child(self.view)
         self.append(self.scroll)
+
+    def apply_display_lines(self, lines, log_font_pt=12):
+        """Show/hide Event Log and size its viewport height to match configured Event Log Lines."""
+        try:
+            n_lines = max(0, int(lines))
+        except (TypeError, ValueError):
+            n_lines = 6
+        if n_lines <= 0:
+            self.set_visible(False)
+            return
+        self.set_visible(True)
+        try:
+            pt = max(8.0, min(24.0, float(log_font_pt)))
+        except (TypeError, ValueError):
+            pt = 12.0
+        line_px = max(14, int(round(pt * 1.65)))
+        target_h = min(460, max(44, n_lines * line_px + 8))
+        self.scroll.set_min_content_height(target_h)
 
     def _visible_messages(self):
         return filter_messages(self._all_messages, self._filter_mode, self._search_query)
