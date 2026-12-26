@@ -421,6 +421,7 @@ def main():
     marked_tasks = set()
     marked_fleet_hosts = set()
     all_hosts_tasks = False
+    all_hosts_transfers = False
     all_hosts_log = False
     fleet_sort = ("default", False)
     task_sorts = {0: ("default", False), 1: ("default", False)}
@@ -479,14 +480,19 @@ def main():
                 if not err
                 else {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
             )
-            transfers = (
-                boinc_rpc.get_file_transfers(cwd=data_dir, host=h_addr, passwd=h_pass)
-                if (not err and active_tab == 2)
-                else []
-            )
             if len(hosts) <= 1:
                 all_hosts_tasks = False
+                all_hosts_transfers = False
                 all_hosts_log = False
+            if active_tab == 2:
+                if all_hosts_transfers and len(hosts) > 1:
+                    transfers, _x_on, _x_tot = fleet_poller.poll_fleet_transfers(hosts, data_dir=data_dir)
+                elif not err:
+                    transfers = boinc_rpc.get_file_transfers(cwd=data_dir, host=h_addr, passwd=h_pass)
+                else:
+                    transfers = []
+            else:
+                transfers = []
             if all_hosts_log and len(hosts) > 1:
                 messages = fleet_poller.poll_fleet_messages(
                     hosts, data_dir=data_dir, limit=max(msg_limit, 100)
@@ -574,6 +580,7 @@ def main():
                     fleet_sort_desc=fleet_sort[1],
                     all_hosts_tasks=(all_hosts_tasks and len(hosts) > 1),
                     all_hosts_log=(all_hosts_log and len(hosts) > 1),
+                    all_hosts_transfers=(all_hosts_transfers and len(hosts) > 1),
                 )
             )
             sys.stdout.flush()
@@ -647,14 +654,26 @@ def main():
                 selected_row = 0
                 scroll_offset = 0
                 notice = f"Task search: '{task_query}'" if task_query else "Task search cleared"
-            elif action == "TOGGLE_ALL_HOSTS_TASKS" and len(hosts) > 1:
-                all_hosts_tasks = not all_hosts_tasks
-                if all_hosts_tasks:
-                    active_tab = 1
+            elif action == "TOGGLE_ALL_HOSTS_TRANSFERS" and len(hosts) > 1:
+                all_hosts_transfers = not all_hosts_transfers
+                active_tab = 2
                 selected_row = 0
                 scroll_offset = 0
-                marked_tasks.clear()
-                notice = "All Tasks: All Computers" if all_hosts_tasks else "All Tasks: Active Host"
+                notice = "File Transfers: All Computers" if all_hosts_transfers else "File Transfers: Active Host"
+            elif action == "TOGGLE_ALL_HOSTS_TASKS" and len(hosts) > 1:
+                if active_tab == 2:
+                    all_hosts_transfers = not all_hosts_transfers
+                    selected_row = 0
+                    scroll_offset = 0
+                    notice = "File Transfers: All Computers" if all_hosts_transfers else "File Transfers: Active Host"
+                else:
+                    all_hosts_tasks = not all_hosts_tasks
+                    if all_hosts_tasks:
+                        active_tab = 1
+                    selected_row = 0
+                    scroll_offset = 0
+                    marked_tasks.clear()
+                    notice = "All Tasks: All Computers" if all_hosts_tasks else "All Tasks: Active Host"
             elif action == "TOGGLE_ALL_HOSTS_LOG" and len(hosts) > 1:
                 all_hosts_log = not all_hosts_log
                 notice = "Event Log: All Hosts" if all_hosts_log else "Event Log: Active Host"
@@ -708,7 +727,7 @@ def main():
                     tot_fail += fail_c
                 notice = last_msg if len(grouped) == 1 else f"Resume: {tot_ok} OK, {tot_fail} failed across {len(grouped)} host(s)"
                 marked_tasks.clear()
-            elif action == "ROW_TOGGLE" and tab_items and (not err or (active_tab == 1 and all_hosts_tasks) or active_tab == 3):
+            elif action == "ROW_TOGGLE" and tab_items and (not err or (active_tab == 1 and all_hosts_tasks) or (active_tab == 2 and all_hosts_transfers) or active_tab == 3):
                 item = tab_items[selected_row]
                 if active_tab == 1 and marked_tasks:
                     chosen = [t for t in disp_all_tasks if _tkey(t) in marked_tasks]
@@ -735,7 +754,9 @@ def main():
                     ok, msg = boinc_actions.task_action(item["project_url"], item["name"], act, cwd=data_dir, host=ta, passwd=tp)
                     notice = f"{act.title()}d {item['name'][:24]}" if ok else f"Err: {msg}"
                 elif active_tab == 2:
-                    ok, msg = boinc_actions.retry_transfer(item["project_url"], item["name"], cwd=data_dir, host=h_addr, passwd=h_pass)
+                    ta = item["host_addr"] if "host_addr" in item else h_addr
+                    tp = item["host_passwd"] if "host_passwd" in item else h_pass
+                    ok, msg = boinc_actions.retry_transfer(item["project_url"], item["name"], cwd=data_dir, host=ta, passwd=tp)
                     notice = f"Retried {item['name'][:24]}" if ok else f"Err: {msg}"
                 elif active_tab == 3:
                     host_idx = item["idx"]
@@ -754,9 +775,11 @@ def main():
                     ta = item["host_addr"] if "host_addr" in item else h_addr
                     tp = item["host_passwd"] if "host_passwd" in item else h_pass
                     notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_task(item, data_dir, ta, tp))
-            elif action == "ROW_ABORT" and tab_items and active_tab == 2 and not err:
+            elif action == "ROW_ABORT" and tab_items and active_tab == 2 and (not err or all_hosts_transfers):
                 item = tab_items[selected_row]
-                notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_transfer(item, data_dir, h_addr, h_pass))
+                ta = item["host_addr"] if "host_addr" in item else h_addr
+                tp = item["host_passwd"] if "host_passwd" in item else h_pass
+                notice = _cooked_input(fd, old_settings, lambda: _prompt_abort_transfer(item, data_dir, ta, tp))
             elif action == "ROW_PROPS" and tab_items and active_tab in (0, 1) and (not err or (active_tab == 1 and all_hosts_tasks)):
                 item = tab_items[selected_row]
                 notice = _cooked_input(fd, old_settings, lambda: show_task_properties(item))

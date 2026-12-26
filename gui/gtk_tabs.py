@@ -5,6 +5,7 @@ from gi.repository import GLib, Gtk
 from core.boinc_rpc import format_app_version, format_deadline_short, task_deadline_alert
 from gui.gtk_theme import clear_box, get_project_hex
 
+
 def _make_col_header(title, align, expand, sort_key=None, sort_state=("default", False), on_sort=None):
     if not sort_key or on_sort is None:
         h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
@@ -25,22 +26,52 @@ def _make_col_header(title, align, expand, sort_key=None, sort_state=("default",
     return btn
 
 
-class RunningTasksPanel(Gtk.ScrolledWindow):
+def _make_size_groups(col_specs):
+    """Create one HORIZONTAL Gtk.SizeGroup per non-expanding column (None for expanding cols)."""
+    return [
+        None if expand else Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        for expand in col_specs
+    ]
+
+
+def _append_aligned_row(parent, widgets, size_groups, spacing=12, css_classes=()):
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=spacing)
+    for cls in css_classes:
+        row.add_css_class(cls)
+    for w, sg in zip(widgets, size_groups):
+        if sg is not None:
+            sg.add_widget(w)
+        row.append(w)
+    parent.append(row)
+    return row
+
+
+class RunningTasksPanel(Gtk.Box):
     def __init__(self, on_task_action, on_sort=None):
-        super().__init__(vexpand=True)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4, vexpand=True)
         self.on_task_action = on_task_action
         self.on_sort = on_sort
         self._widgets = {}
         self._hdr_btns = {}
-        self._grid = None
+        self._size_groups = []
+        self._built = False
 
-        self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.set_child(self.container)
+        self.hdr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.append(self.hdr_box)
+
+        self._scroll = Gtk.ScrolledWindow(vexpand=True)
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_overlay_scrolling(True)
+        self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._scroll.set_child(self.container)
+        self.append(self._scroll)
 
     def reset(self):
         self._widgets.clear()
         self._hdr_btns.clear()
-        self._grid = None
+        self._size_groups = []
+        self._built = False
+        clear_box(self.hdr_box)
 
     def update(self, running, sort_state=("default", False)):
         if not running:
@@ -61,20 +92,27 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
             ("DEADLINE", 1, False, "deadline"),
             ("ACTIONS", 0.5, False, None),
         ]
-        if self._grid is None or list(self._widgets.keys()) != keys:
+        if (not self._built) or list(self._widgets.keys()) != keys:
             self._widgets.clear()
             self._hdr_btns.clear()
+            clear_box(self.hdr_box)
             clear_box(self.container)
-            grid = Gtk.Grid(column_spacing=14, row_spacing=6)
-            for col_idx, (title, align, expand, s_key) in enumerate(headers):
+
+            sgs = _make_size_groups([expand for _, _, expand, _ in headers])
+            self._size_groups = sgs
+
+            hdr_widgets = []
+            for title, align, expand, s_key in headers:
                 hdr_w = _make_col_header(title, align, expand, s_key, sort_state, self.on_sort)
-                grid.attach(hdr_w, col_idx, 0, 1, 1)
+                hdr_widgets.append(hdr_w)
                 if s_key:
                     self._hdr_btns[s_key] = (hdr_w, title)
-            grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+            _append_aligned_row(
+                self.hdr_box, hdr_widgets, sgs, spacing=14, css_classes=("table-header-row",)
+            )
+            self.hdr_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
             for idx, t in enumerate(running):
-                r_idx = idx + 2
                 tname = t["name"]
                 app_hex = get_project_hex(t["app"])
                 safe_app = GLib.markup_escape_text(t["app"])
@@ -104,7 +142,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 lbl_res.set_tooltip_text(res_txt)
                 lbl_res.add_css_class("accent" if "gpu" in res_txt.lower() else "muted")
 
-                pbar = Gtk.ProgressBar(show_text=True)
+                pbar = Gtk.ProgressBar(show_text=True, valign=Gtk.Align.CENTER)
                 pbar.set_size_request(175, -1)
 
                 lbl_el = Gtk.Label(xalign=1)
@@ -115,7 +153,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 lbl_dl = Gtk.Label(xalign=1)
                 lbl_dl.add_css_class("muted")
 
-                act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
                 btn_info = Gtk.Button(label="ℹ")
                 btn_info.add_css_class("mini-btn")
                 btn_info.set_tooltip_text("Task Properties")
@@ -132,15 +170,14 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 act_box.append(btn_sus)
                 act_box.append(btn_ab)
 
-                grid.attach(lbl_app, 0, r_idx, 1, 1)
-                grid.attach(lbl_name, 1, r_idx, 1, 1)
-                grid.attach(lbl_res, 2, r_idx, 1, 1)
-                grid.attach(pbar, 3, r_idx, 1, 1)
-                grid.attach(lbl_el, 4, r_idx, 1, 1)
-                grid.attach(lbl_cpu, 5, r_idx, 1, 1)
-                grid.attach(lbl_rem, 6, r_idx, 1, 1)
-                grid.attach(lbl_dl, 7, r_idx, 1, 1)
-                grid.attach(act_box, 8, r_idx, 1, 1)
+                row_classes = ("table-row", "table-row-alt") if (idx % 2 == 1) else ("table-row",)
+                _append_aligned_row(
+                    self.container,
+                    (lbl_app, lbl_name, lbl_res, pbar, lbl_el, lbl_cpu, lbl_rem, lbl_dl, act_box),
+                    sgs,
+                    spacing=14,
+                    css_classes=row_classes,
+                )
 
                 self._widgets[tname] = {
                     "data": t,
@@ -152,8 +189,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                     "dl": lbl_dl,
                 }
 
-            self._grid = grid
-            self.container.append(grid)
+            self._built = True
 
         cur_key, cur_desc = sort_state
         for s_key, (btn, title) in self._hdr_btns.items():
@@ -206,6 +242,7 @@ class RunningTasksPanel(Gtk.ScrolledWindow):
                 w["dl"].add_css_class("muted")
                 w["dl"].set_tooltip_text(tip)
 
+
 def task_selection_key(task, include_host=False):
     if include_host:
         return (task.get("host_idx", 0), task.get("project_url", ""), task.get("name", ""))
@@ -222,15 +259,17 @@ def populate_tasks_grid(
     on_toggle_select=None,
     on_toggle_all=None,
     show_host=False,
+    header_container=None,
 ):
     clear_box(container)
+    if header_container is not None:
+        clear_box(header_container)
     if not tasks:
+        container._col_size_groups = []
         container.append(Gtk.Label(label="No tasks matching current filter.", xalign=0))
         return
 
     use_select = selected_keys is not None and on_toggle_select is not None
-    col_off = 1 if use_select else 0
-    grid = Gtk.Grid(column_spacing=12, row_spacing=6)
     headers = []
     if show_host:
         headers.append(("HOST", 0, False, "host"))
@@ -244,6 +283,12 @@ def populate_tasks_grid(
         ("DEADLINE", 1, False, "deadline"),
         ("ACTIONS", 0.5, False, None),
     ])
+
+    col_expands = ([False] if use_select else []) + [expand for _, _, expand, _ in headers]
+    sgs = _make_size_groups(col_expands)
+    container._col_size_groups = sgs
+
+    hdr_widgets = []
     if use_select:
         visible_keys = [task_selection_key(t, include_host=show_host) for t in tasks]
         all_checked = bool(visible_keys) and all(k in selected_keys for k in visible_keys)
@@ -251,31 +296,30 @@ def populate_tasks_grid(
         chk_all.set_tooltip_text("Select / deselect all visible tasks")
         if on_toggle_all is not None:
             chk_all.connect("toggled", lambda b, ks=visible_keys: on_toggle_all(ks, b.get_active()))
-        grid.attach(chk_all, 0, 0, 1, 1)
+        hdr_widgets.append(chk_all)
 
-    for col_idx, (title, align, expand, s_key) in enumerate(headers):
-        hdr_w = _make_col_header(title, align, expand, s_key, sort_state, on_sort)
-        grid.attach(hdr_w, col_idx + col_off, 0, 1, 1)
+    for title, align, expand, s_key in headers:
+        hdr_widgets.append(_make_col_header(title, align, expand, s_key, sort_state, on_sort))
 
-    grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers) + col_off, 1)
+    hdr_target = header_container if header_container is not None else container
+    _append_aligned_row(hdr_target, hdr_widgets, sgs, spacing=12, css_classes=("table-header-row",))
+    hdr_target.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
     for idx, t in enumerate(tasks):
-        r_idx = idx + 2
         t_key = task_selection_key(t, include_host=show_host)
+        row_widgets = []
         if use_select:
             chk = Gtk.CheckButton(active=t_key in selected_keys)
             chk.connect("toggled", lambda b, k=t_key: on_toggle_select(k, b.get_active()))
-            grid.attach(chk, 0, r_idx, 1, 1)
+            row_widgets.append(chk)
 
-        c_pos = col_off
         if show_host:
             h_lbl_txt = t.get("host_name") or t.get("host_addr") or "Localhost"
             lbl_host = Gtk.Label(label=h_lbl_txt, xalign=0, ellipsize=3)
             lbl_host.set_max_width_chars(16)
             lbl_host.add_css_class("accent")
             lbl_host.set_tooltip_text(f"{h_lbl_txt} ({t.get('host_addr') or 'localhost'})")
-            grid.attach(lbl_host, c_pos, r_idx, 1, 1)
-            c_pos += 1
+            row_widgets.append(lbl_host)
 
         app_hex = get_project_hex(t["app"])
         safe_app = GLib.markup_escape_text(t["app"])
@@ -309,7 +353,7 @@ def populate_tasks_grid(
         lbl_st = Gtk.Label(label=t["state_label"], xalign=0)
         lbl_st.add_css_class("status-ok" if t["state_key"] == "running" else ("status-err" if t["state_key"] == "error" else "status-warn"))
 
-        pbar = Gtk.ProgressBar(fraction=t["fraction"], show_text=True)
+        pbar = Gtk.ProgressBar(fraction=t["fraction"], show_text=True, valign=Gtk.Align.CENTER)
         pbar.set_size_request(175, -1)
         pct = t["fraction"] * 100
         pbar.add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
@@ -339,7 +383,7 @@ def populate_tasks_grid(
             lbl_dl.add_css_class("muted")
             lbl_dl.set_tooltip_text(tip)
 
-        act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
         btn_info = Gtk.Button(label="ℹ")
         btn_info.add_css_class("mini-btn")
         btn_info.set_tooltip_text("Task Properties")
@@ -360,41 +404,62 @@ def populate_tasks_grid(
         act_box.append(btn_toggle)
         act_box.append(btn_abort)
 
-        grid.attach(lbl_app, c_pos + 0, r_idx, 1, 1)
-        grid.attach(lbl_name, c_pos + 1, r_idx, 1, 1)
-        grid.attach(lbl_res, c_pos + 2, r_idx, 1, 1)
-        grid.attach(lbl_st, c_pos + 3, r_idx, 1, 1)
-        grid.attach(pbar, c_pos + 4, r_idx, 1, 1)
-        grid.attach(lbl_rem, c_pos + 5, r_idx, 1, 1)
-        grid.attach(lbl_dl, c_pos + 6, r_idx, 1, 1)
-        grid.attach(act_box, c_pos + 7, r_idx, 1, 1)
+        row_widgets.extend([lbl_app, lbl_name, lbl_res, lbl_st, pbar, lbl_rem, lbl_dl, act_box])
+        row_classes = ("table-row", "table-row-alt") if (idx % 2 == 1) else ("table-row",)
+        _append_aligned_row(container, row_widgets, sgs, spacing=12, css_classes=row_classes)
 
-    container.append(grid)
 
-def populate_transfers_grid(container, transfers, on_retry_transfer, on_abort_transfer=None):
+def populate_transfers_grid(
+    container,
+    transfers,
+    on_retry_transfer,
+    on_abort_transfer=None,
+    show_host=False,
+    header_container=None,
+):
     clear_box(container)
+    if header_container is not None:
+        clear_box(header_container)
     if not transfers:
+        container._col_size_groups = []
         container.append(Gtk.Label(label="No active or pending file transfers.", xalign=0))
         return
 
-    grid = Gtk.Grid(column_spacing=16, row_spacing=6)
-    headers = [
+    headers = []
+    if show_host:
+        headers.append(("HOST", 0, False))
+    headers.extend([
         ("DIRECTION", 0, False),
         ("FILE NAME", 0, True),
         ("SIZE", 1, False),
         ("PROGRESS", 0.5, False),
         ("STATUS", 0, False),
         ("ACTIONS", 0.5, False),
-    ]
-    for col_idx, (title, align, expand) in enumerate(headers):
+    ])
+
+    sgs = _make_size_groups([expand for _, _, expand in headers])
+    container._col_size_groups = sgs
+
+    hdr_widgets = []
+    for title, align, expand in headers:
         h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
         h_lbl.add_css_class("muted")
-        grid.attach(h_lbl, col_idx, 0, 1, 1)
+        hdr_widgets.append(h_lbl)
 
-    grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+    hdr_target = header_container if header_container is not None else container
+    _append_aligned_row(hdr_target, hdr_widgets, sgs, spacing=16, css_classes=("table-header-row",))
+    hdr_target.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
     for idx, ft in enumerate(transfers):
-        r_idx = idx + 2
+        row_widgets = []
+        if show_host:
+            h_lbl_txt = ft.get("host_name") or ft.get("host_addr") or "Localhost"
+            lbl_host = Gtk.Label(label=h_lbl_txt, xalign=0, ellipsize=3)
+            lbl_host.set_max_width_chars(16)
+            lbl_host.add_css_class("accent")
+            lbl_host.set_tooltip_text(f"{h_lbl_txt} ({ft.get('host_addr') or 'localhost'})")
+            row_widgets.append(lbl_host)
+
         lbl_dir = Gtk.Label(label=ft["direction"], xalign=0)
         lbl_dir.add_css_class("accent")
 
@@ -402,13 +467,13 @@ def populate_transfers_grid(container, transfers, on_retry_transfer, on_abort_tr
         lbl_size = Gtk.Label(label=f"{ft['size_mb']:.1f} MB", xalign=1)
         lbl_size.add_css_class("muted")
 
-        pbar = Gtk.ProgressBar(fraction=ft["fraction"], show_text=True)
+        pbar = Gtk.ProgressBar(fraction=ft["fraction"], show_text=True, valign=Gtk.Align.CENTER)
         pbar.set_size_request(180, -1)
 
         lbl_st = Gtk.Label(label=ft["status"], xalign=0)
         lbl_st.add_css_class("status-warn")
 
-        act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
         btn_retry = Gtk.Button(label="↻ Retry")
         btn_retry.add_css_class("mini-btn")
         btn_retry.set_tooltip_text("Retry file transfer now")
@@ -422,12 +487,6 @@ def populate_transfers_grid(container, transfers, on_retry_transfer, on_abort_tr
             btn_abort.connect("clicked", lambda *_, item=ft: on_abort_transfer(item))
             act_box.append(btn_abort)
 
-        grid.attach(lbl_dir, 0, r_idx, 1, 1)
-        grid.attach(lbl_name, 1, r_idx, 1, 1)
-        grid.attach(lbl_size, 2, r_idx, 1, 1)
-        grid.attach(pbar, 3, r_idx, 1, 1)
-        grid.attach(lbl_st, 4, r_idx, 1, 1)
-        grid.attach(act_box, 5, r_idx, 1, 1)
-
-    container.append(grid)
-
+        row_widgets.extend([lbl_dir, lbl_name, lbl_size, pbar, lbl_st, act_box])
+        row_classes = ("table-row", "table-row-alt") if (idx % 2 == 1) else ("table-row",)
+        _append_aligned_row(container, row_widgets, sgs, spacing=16, css_classes=row_classes)

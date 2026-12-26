@@ -13,7 +13,7 @@ except ImportError:
 from core import boinc_actions, boinc_rpc
 from core.help_text import HELP_SECTIONS
 from core.version import APP_VERSION, get_about_info, open_url
-from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size
+from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size, style_dialog_window
 
 
 def _hex_to_rgb(hex_color):
@@ -40,6 +40,7 @@ class TaskPropertiesDialog(Gtk.Window):
         sw, _ = scale_dialog_size(parent, 540)
         super().__init__(title="Task Properties", transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
@@ -72,7 +73,7 @@ class TaskPropertiesDialog(Gtk.Window):
         ])
         box.append(_make_prop_grid(rows))
 
-        btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
+        btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END, vexpand=True, valign=Gtk.Align.END)
         btn_close.connect("clicked", lambda *_: self.close())
         box.append(btn_close)
 
@@ -81,6 +82,7 @@ class AbortTaskConfirmDialog(Gtk.Window):
     def __init__(self, parent, task, on_confirm):
         super().__init__(title="Abort Workunit", transient_for=parent, modal=True, default_width=460)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
@@ -121,6 +123,7 @@ class AbortTasksBatchConfirmDialog(Gtk.Window):
         items = list(tasks or [])
         super().__init__(title=f"Abort {len(items)} Workunit(s)", transient_for=parent, modal=True, default_width=480)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect(
@@ -169,6 +172,7 @@ class AbortTransferConfirmDialog(Gtk.Window):
     def __init__(self, parent, ft, on_confirm):
         super().__init__(title="Abort File Transfer", transient_for=parent, modal=True, default_width=460)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
@@ -207,6 +211,7 @@ class ShutdownClientConfirmDialog(Gtk.Window):
     def __init__(self, parent, host_name, on_confirm):
         super().__init__(title="Shut Down Connected Client", transient_for=parent, modal=True, default_width=460)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect(
@@ -253,6 +258,7 @@ class HelpDialog(Gtk.Window):
         super().__init__(title=f"Help & Shortcuts — boinc_mon v{APP_VERSION}", transient_for=parent, modal=True)
         self.set_default_size(*scale_dialog_size(parent, 700, 560))
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect(
@@ -300,6 +306,7 @@ class UpdateDialog(Gtk.Window):
         sw, _ = scale_dialog_size(parent, 520)
         super().__init__(title="Software Update", transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect(
@@ -380,6 +387,7 @@ class AboutDialog(Gtk.Window):
     def __init__(self, parent, on_open_url, on_check_updates=None):
         super().__init__(title="About BOINC Monitor", transient_for=parent, modal=True, default_width=520)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
         self.set_resizable(False)
 
         key_ctrl = Gtk.EventControllerKey()
@@ -455,6 +463,7 @@ class DiskUsageDialog(Gtk.Window):
         super().__init__(title=title, transient_for=parent, modal=True)
         self.set_default_size(*scale_dialog_size(parent, 700, 520))
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
         self.active_host = active_host
         self.data_dir = data_dir
         self.projects = list(projects or [])
@@ -580,6 +589,7 @@ class NoticesDialog(Gtk.Window):
         super().__init__(title=title, transient_for=parent, modal=True)
         self.set_default_size(*scale_dialog_size(parent, 760, 560))
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
         self.active_host = active_host
         self.data_dir = data_dir
         self.on_read = on_read
@@ -691,6 +701,7 @@ class StatisticsDialog(Gtk.Window):
         super().__init__(title=title, transient_for=parent, modal=True)
         self.set_default_size(*scale_dialog_size(parent, 760, 560))
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
         self.active_host = active_host
         self.data_dir = data_dir
         self.projects = list(projects or [])
@@ -1021,6 +1032,7 @@ class ProjectPropertiesDialog(Gtk.Window):
         sw, _ = scale_dialog_size(parent, 580)
         super().__init__(title="Project Properties", transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect(
@@ -1050,7 +1062,7 @@ class ProjectPropertiesDialog(Gtk.Window):
         ]
         box.append(_make_prop_grid(rows))
 
-        links = list(proj.get("gui_urls") or [])
+        links = [item for item in (proj.get("gui_urls") or []) if item.get("url")]
         master_url = (proj.get("url") or "").strip()
         if not links and master_url.lower().startswith(("http://", "https://")):
             links = [{"name": "Project Website", "description": "Open project home page", "url": master_url}]
@@ -1061,27 +1073,28 @@ class ProjectPropertiesDialog(Gtk.Window):
             lbl_links.add_css_class("section-title")
             box.append(lbl_links)
 
-            flow = Gtk.FlowBox()
-            flow.set_selection_mode(Gtk.SelectionMode.NONE)
-            flow.set_column_spacing(6)
-            flow.set_row_spacing(6)
-            flow.set_max_children_per_line(4)
-            flow.set_homogeneous(False)
-            for item in links:
+            link_grid = Gtk.Grid(column_spacing=6, row_spacing=6)
+            cols = 3
+            for idx, item in enumerate(links):
                 u = item.get("url", "")
-                if not u:
-                    continue
-                btn = Gtk.Button(label=f"🌐 {item.get('name', 'Link')}")
+                btn = Gtk.Button(label=f"🌐 {item.get('name', 'Link')}", hexpand=True)
                 btn.add_css_class("mini-btn")
                 desc = (item.get("description") or "").strip()
                 btn.set_tooltip_text(f"{desc}\n{u}" if desc else u)
                 btn.connect("clicked", lambda _b, target=u: self._open_url(target))
-                flow.append(btn)
-            box.append(flow)
+                link_grid.attach(btn, idx % cols, idx // cols, 1, 1)
+            box.append(link_grid)
 
-        btn_close = Gtk.Button(label="Close", halign=Gtk.Align.END)
+        btn_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            halign=Gtk.Align.END,
+            vexpand=True,
+            valign=Gtk.Align.END,
+        )
+        btn_close = Gtk.Button(label="Close")
         btn_close.connect("clicked", lambda *_: self.close())
-        box.append(btn_close)
+        btn_bar.append(btn_close)
+        box.append(btn_bar)
 
     def _open_url(self, url):
         open_url(url)
@@ -1092,6 +1105,7 @@ class HostPropertiesDialog(Gtk.Window):
         sw, _ = scale_dialog_size(parent, 560)
         super().__init__(title=title, transient_for=parent, modal=True, default_width=sw)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
         self.active_host = active_host
         self.data_dir = data_dir
         self.on_action_done = on_action_done

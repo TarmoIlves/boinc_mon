@@ -156,6 +156,43 @@ def poll_fleet_tasks(hosts, data_dir=None, custom_prefixes=None):
     return combined, online, len(hosts)
 
 
+def poll_fleet_transfers(hosts, data_dir=None):
+    """Aggregate active & pending file transfers across all configured hosts concurrently."""
+    if not hosts:
+        return [], 0, 0
+
+    def _one(idx, h_cfg):
+        h_name = h_cfg.get("name") or h_cfg.get("host") or "Localhost"
+        h_addr = h_cfg.get("host")
+        h_pass = h_cfg.get("passwd")
+        try:
+            xfers = boinc_rpc.get_file_transfers(cwd=data_dir, host=h_addr, passwd=h_pass)
+        except Exception:
+            return False, []
+        if xfers is None:
+            return False, []
+        annotated = []
+        for ft in xfers:
+            item = dict(ft)
+            item["host_idx"] = idx
+            item["host_name"] = h_name
+            item["host_addr"] = h_addr
+            item["host_passwd"] = h_pass
+            annotated.append(item)
+        return True, annotated
+
+    with ThreadPoolExecutor(max_workers=min(8, len(hosts))) as pool:
+        futures = [pool.submit(_one, idx, h) for idx, h in enumerate(hosts)]
+        combined = []
+        online = 0
+        for f in futures:
+            ok, items = f.result()
+            if ok:
+                online += 1
+                combined.extend(items)
+    return combined, online, len(hosts)
+
+
 def poll_fleet_messages(hosts, data_dir=None, limit=80):
     """Merge chronological BOINC Event Log messages across all configured hosts."""
     if not hosts:

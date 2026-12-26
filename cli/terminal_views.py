@@ -46,8 +46,10 @@ from cli.terminal_theme import (
     YELLOW,
     get_app_color,
     hex_to_ansi_bg,
+    hex_to_ansi_bg_tinted,
     hex_to_ansi_fg,
     resolve_theme,
+    supports_truecolor,
     visible_width,
 )
 
@@ -197,11 +199,22 @@ def _build_sortable_header(cols, sort_key, sort_desc, accent, row_num, hitboxes)
     return " ".join(parts)
 
 
-def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None, marked_fleet_hosts=None, fleet_sort="default", fleet_sort_desc=False, all_hosts_tasks=False, all_hosts_log=False):
+def _zebra_row(text, row_idx, alt_bg):
+    if alt_bg and (row_idx % 2 == 1):
+        return (text, alt_bg)
+    return text
+
+
+def _row_text(item):
+    return item[0] if isinstance(item, tuple) else item
+
+
+def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, active_host, host_idx, host_count, active_tab, cfg, error, status_notice="", selected_row=0, fleet_rows=None, scroll_offset=0, window_size=None, log_filter="all", task_filter="all", task_sort="default", task_sort_desc=False, unread_notices=0, log_query="", task_query="", marked_tasks=None, update_info=None, marked_fleet_hosts=None, fleet_sort="default", fleet_sort_desc=False, all_hosts_tasks=False, all_hosts_log=False, all_hosts_transfers=False):
     refresh_sec = cfg.get("refresh_seconds", 2)
     th = resolve_theme(cfg)
     target_w = get_target_box_width()
     bg_ansi = hex_to_ansi_bg(th["bg_hex"])
+    alt_bg = hex_to_ansi_bg_tinted(th["bg_hex"], delta=9) if supports_truecolor() else None
     accent = hex_to_ansi_fg(th["accent_hex"])
 
     running_tasks = [t for t in (all_tasks or []) if t["state_key"] == "running"]
@@ -302,11 +315,15 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 p_row_num = len(rows) + 2
                 hitboxes.append((p_row_num, p_row_num, 3, target_w + 2, f"PROJ_SEL_{p_i}"))
                 rows.append(
-                    f"{BOLD}{p_color}{name_raw}{RESET}{name_pad}"
-                    f"{BOLD}{CYAN}{p['user_credit']:>{w_ucred}}{RESET}    "
-                    f"{WHITE}{p['host_credit']:>{w_hcred}}{RESET}    "
-                    f"{BOLD}{YELLOW}{p['rac']:>{w_rac}}{RESET}    "
-                    f"{st_color}{stat_raw}{RESET}{stat_pad}"
+                    _zebra_row(
+                        f"{BOLD}{p_color}{name_raw}{RESET}{name_pad}"
+                        f"{BOLD}{CYAN}{p['user_credit']:>{w_ucred}}{RESET}    "
+                        f"{WHITE}{p['host_credit']:>{w_hcred}}{RESET}    "
+                        f"{BOLD}{YELLOW}{p['rac']:>{w_rac}}{RESET}    "
+                        f"{st_color}{stat_raw}{RESET}{stat_pad}",
+                        p_i,
+                        alt_bg,
+                    )
                 )
             rows.append(None)
 
@@ -424,8 +441,12 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             dl_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else GRAY)
                             dl_part = f" {dl_col}{truncate(dl_s, dl_w):>{dl_w}}{RESET}"
                         rows.append(
-                            f"{sel}{app_col} {name_col}{res_part} {bar} "
-                            f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}{dl_part}"
+                            _zebra_row(
+                                f"{sel}{app_col} {name_col}{res_part} {bar} "
+                                f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}{dl_part}",
+                                r_i - start,
+                                alt_bg,
+                            )
                         )
                     if len(shown) > win_sz:
                         info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"
@@ -502,20 +523,38 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             dl_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else GRAY)
                             dl_part = f" {dl_col}{truncate(dl_s, dl_w):>{dl_w}}{RESET}"
                         rows.append(
-                            f"{sel}{host_part}{app_col} {name_col}{res_part} {st_col}{t['state_label']:<16}{RESET} "
-                            f"{bar} {rem_col}{rem_txt:>11}{RESET}{dl_part}"
+                            _zebra_row(
+                                f"{sel}{host_part}{app_col} {name_col}{res_part} {st_col}{t['state_label']:<16}{RESET} "
+                                f"{bar} {rem_col}{rem_txt:>11}{RESET}{dl_part}",
+                                r_i - start,
+                                alt_bg,
+                            )
                         )
                     if len(shown) > win_sz:
                         info = f"Showing {start + 1}-{end} of {len(shown)}  (↑/↓ or PgUp/PgDn to scroll)"
                         rows.append(f"{GRAY}{truncate(info, target_w)}{RESET}")
         elif active_tab == 2:
+            show_host_xfer = bool(all_hosts_transfers and host_count > 1)
+            if host_count > 1:
+                ctrl_row_num = len(rows) + 2
+                sc_lbl = "[ A: All Computers ]" if show_host_xfer else "[ A: Active Host ]"
+                sc_col = accent if show_host_xfer else CYAN
+                cnt_lbl = f"({len(transfers or [])})"
+                hitboxes.append((ctrl_row_num, ctrl_row_num, 3, 3 + len(sc_lbl) - 1, "TOGGLE_ALL_HOSTS_TRANSFERS"))
+                rows.append(f"{BOLD}{sc_col}{sc_lbl}{RESET}  {GRAY}{cnt_lbl}{RESET}")
+                rows.append(None)
             if not transfers:
                 rows.append(f"{GREEN}No active or pending file transfers.{RESET}")
             else:
                 win_sz = window_size if window_size is not None else 20
                 start, end, sel_idx, _ = compute_scroll_window(len(transfers), selected_row, win_sz, scroll_offset)
+                host_w = 13 if show_host_xfer else 0
+                status_w = 18
+                fixed_w = (host_w + 1 if show_host_xfer else 0) + 11 + 1 + 10 + 1 + 29 + 1 + status_w
+                fname_w = max(14, target_w - fixed_w)
+                host_hdr = f"{'HOST':<{host_w}} " if show_host_xfer else ""
                 rows.append(
-                    f"{BOLD}{WHITE}{'DIRECTION':<11} {'FILE NAME':<56} {'SIZE':>10} {'PROGRESS':<29} {'STATUS'}{RESET}"
+                    f"{BOLD}{WHITE}{host_hdr}{'DIRECTION':<11} {'FILE NAME':<{fname_w}} {'SIZE':>10} {'PROGRESS':<29} {'STATUS':<{status_w}}{RESET}"
                 )
                 rows.append(None)
                 for r_i in range(start, end):
@@ -524,9 +563,20 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     bar = make_progress_bar(ft["fraction"])
                     r_num = len(rows) + 2
                     hitboxes.append((r_num, r_num, 3, target_w + 2, f"SEL_{r_i}"))
+                    host_part = ""
+                    if show_host_xfer:
+                        h_txt = truncate(ft.get("host_name") or "Localhost", host_w - 1)
+                        host_part = f"{BOLD}{accent}{h_txt:<{host_w - 1}}{RESET} "
+                        dir_w = 11
+                    else:
+                        dir_w = 10
                     rows.append(
-                        f"{sel}{CYAN}{ft['direction']:<10}{RESET} {WHITE}{truncate(ft['name'], 55):<56}{RESET} "
-                        f"{GRAY}{ft['size_mb']:>7.1f} MB{RESET} {bar} {YELLOW}{ft['status']}{RESET}"
+                        _zebra_row(
+                            f"{sel}{host_part}{CYAN}{ft['direction']:<{dir_w}}{RESET} {WHITE}{truncate(ft['name'], fname_w - 1):<{fname_w}}{RESET} "
+                            f"{GRAY}{ft['size_mb']:>7.1f} MB{RESET} {bar} {YELLOW}{truncate(ft['status'], status_w)}{RESET}",
+                            r_i - start,
+                            alt_bg,
+                        )
                     )
                 if len(transfers) > win_sz:
                     info = f"Showing {start + 1}-{end} of {len(transfers)}  (↑/↓ or PgUp/PgDn to scroll)"
@@ -672,7 +722,13 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         hw_col = f"{GRAY}{'-':>9}{RESET}"
                         t_col = f"{GRAY}{'-':>8}{RESET}"
                         p_col = f"{GRAY}{'-':>8}{RESET}"
-                    rows.append(f"{sel}{h_col} {st_col} {rq_col} {m_col} {rac_col} {hw_col} {t_col} {p_col}")
+                    rows.append(
+                        _zebra_row(
+                            f"{sel}{h_col} {st_col} {rq_col} {m_col} {rac_col} {hw_col} {t_col} {p_col}",
+                            r_i,
+                            alt_bg,
+                        )
+                    )
 
     rows.append(None)
     rows.extend(format_hardware_lines(hw, active_host, target_w=target_w))
@@ -725,7 +781,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
             avail_msg_rows = max(min_lines, term_rows - len(rows) - 3)
             shown_msgs = filtered_msgs[-avail_msg_rows:]
 
-            box_w = max([target_w] + [visible_width(r) for r in rows if r is not None])
+            box_w = max([target_w] + [visible_width(_row_text(r)) for r in rows if r is not None])
             sev_colors = {
                 "error": f"{BOLD}{RED}",
                 "warn": YELLOW,
@@ -752,7 +808,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
 
     final_w = max(
         [target_w, visible_width(left_header) + 3 + visible_width(right_header)]
-        + [visible_width(r) for r in rows if r is not None]
+        + [visible_width(_row_text(r)) for r in rows if r is not None]
     )
     header_gap = max(2, final_w - visible_width(left_header) - visible_width(right_header))
     rows[0] = f"{left_header}{' ' * header_gap}{right_header}"

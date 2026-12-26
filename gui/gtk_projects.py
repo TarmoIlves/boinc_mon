@@ -7,7 +7,7 @@ from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, config_manager
 from core.prefixes import get_official_boinc_projects
 from gui.gtk_props import ProjectPropertiesDialog
-from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size
+from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size, style_dialog_window
 
 class AttachProjectDialog(Gtk.Window):
     def __init__(self, parent, cfg, active_host, data_dir, on_done, preselected_indices=None):
@@ -20,6 +20,7 @@ class AttachProjectDialog(Gtk.Window):
         base_h = 540 if len(hosts) > 1 else 480
         self.set_default_size(*scale_dialog_size(cfg, 640, base_h))
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
         self.cfg = cfg
         self.hosts = hosts
         self.active_host = active_host or hosts[0]
@@ -369,6 +370,7 @@ class DetachConfirmDialog(Gtk.Window):
         super().__init__(title="Confirm Project Detach", transient_for=parent, modal=True)
         self.set_default_size(420, 170)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         box.set_margin_top(16)
@@ -406,6 +408,7 @@ class ResetConfirmDialog(Gtk.Window):
         super().__init__(title="Confirm Project Reset", transient_for=parent, modal=True)
         self.set_default_size(440, 175)
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         for m in ("top", "bottom", "start", "end"):
@@ -448,6 +451,7 @@ class ProjectsPanel(Gtk.Box):
         self.get_active_host = get_active_host
         self.data_dir = data_dir
         self._widgets = {}
+        self._size_groups = []
         self._grid = None
 
         top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -486,6 +490,7 @@ class ProjectsPanel(Gtk.Box):
 
     def reset(self):
         self._widgets.clear()
+        self._size_groups = []
         self._grid = None
 
     def update(self, projects):
@@ -499,7 +504,6 @@ class ProjectsPanel(Gtk.Box):
         if self._grid is None or list(self._widgets.keys()) != keys:
             self._widgets.clear()
             clear_box(self.container)
-            grid = Gtk.Grid(column_spacing=24, row_spacing=6)
             headers = [
                 ("PROJECT", 0, True),
                 ("USER CREDIT", 1, False),
@@ -508,18 +512,25 @@ class ProjectsPanel(Gtk.Box):
                 ("STATUS", 0, False),
                 ("ACTIONS", 0.5, False),
             ]
-            for col_idx, (title, align, expand) in enumerate(headers):
+            sgs = [None if expand else Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL) for _, _, expand in headers]
+            self._size_groups = sgs
+
+            hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+            hdr_row.add_css_class("table-header-row")
+            for (title, align, expand), sg in zip(headers, sgs):
                 h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
                 h_lbl.add_css_class("muted")
-                grid.attach(h_lbl, col_idx, 0, 1, 1)
-            grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers), 1)
+                if sg is not None:
+                    sg.add_widget(h_lbl)
+                hdr_row.append(h_lbl)
+            self.container.append(hdr_row)
+            self.container.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
             for idx, p in enumerate(projects):
-                r_idx = idx + 2
                 key = p["url"] or p["name"]
                 p_hex = get_project_hex(p["name"])
                 safe_p = GLib.markup_escape_text(f"◈ {p['name']}")
-                lbl_n = Gtk.Label(xalign=0, hexpand=True)
+                lbl_n = Gtk.Label(xalign=0, hexpand=True, ellipsize=3)
                 lbl_n.set_markup(f'<span foreground="{p_hex}" weight="bold">{safe_p}</span>')
 
                 lbl_uc = Gtk.Label(xalign=1)
@@ -528,7 +539,7 @@ class ProjectsPanel(Gtk.Box):
                 lbl_rac = Gtk.Label(xalign=1)
                 lbl_st = Gtk.Label(xalign=0)
 
-                p_acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                p_acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
                 btn_info = Gtk.Button(label="ℹ")
                 btn_info.add_css_class("mini-btn")
                 btn_info.set_tooltip_text("Project Properties")
@@ -577,12 +588,15 @@ class ProjectsPanel(Gtk.Box):
                 for b in (btn_info, btn_upd, btn_nnt, btn_sus, btn_rst, btn_det):
                     p_acts.append(b)
 
-                grid.attach(lbl_n, 0, r_idx, 1, 1)
-                grid.attach(lbl_uc, 1, r_idx, 1, 1)
-                grid.attach(lbl_hc, 2, r_idx, 1, 1)
-                grid.attach(lbl_rac, 3, r_idx, 1, 1)
-                grid.attach(lbl_st, 4, r_idx, 1, 1)
-                grid.attach(p_acts, 5, r_idx, 1, 1)
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+                row_box.add_css_class("table-row")
+                if idx % 2 == 1:
+                    row_box.add_css_class("table-row-alt")
+                for w, sg in zip((lbl_n, lbl_uc, lbl_hc, lbl_rac, lbl_st, p_acts), sgs):
+                    if sg is not None:
+                        sg.add_widget(w)
+                    row_box.append(w)
+                self.container.append(row_box)
 
                 self._widgets[key] = {
                     "data": p,
@@ -594,8 +608,7 @@ class ProjectsPanel(Gtk.Box):
                     "btn_sus": btn_sus,
                 }
 
-            self._grid = grid
-            self.container.append(grid)
+            self._grid = True
 
         for p in projects:
             key = p["url"] or p["name"]

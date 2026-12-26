@@ -968,6 +968,30 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         self.assertIn("[Ryzen-01", exported)
         self.assertIn("[Server-02", exported)
 
+    def test_poll_fleet_transfers_aggregates_and_annotates_hosts(self):
+        hosts = [
+            {"name": "Ryzen-01", "host": "10.0.0.1", "passwd": "p1"},
+            {"name": "Server-02", "host": "10.0.0.2", "passwd": "p2"},
+            {"name": "Offline-03", "host": "10.0.0.3", "passwd": "p3"},
+        ]
+
+        def fake_xfers(cwd=None, host=None, passwd=None):
+            if host == "10.0.0.1":
+                return [{"name": "file_a.dat", "project_url": "https://pg/", "direction": "Upload", "size_mb": 4.2, "fraction": 0.6, "status": "Active (120 KB/s)"}]
+            if host == "10.0.0.2":
+                return [{"name": "file_b.bin", "project_url": "https://sr/", "direction": "Download", "size_mb": 1.5, "fraction": 0.0, "status": "Pending"}]
+            raise RuntimeError("Unreachable")
+
+        with patch.object(boinc_rpc, "get_file_transfers", side_effect=fake_xfers):
+            combined, online_c, total_c = fleet_poller.poll_fleet_transfers(hosts)
+        self.assertEqual((online_c, total_c), (2, 3))
+        self.assertEqual(len(combined), 2)
+        self.assertEqual(combined[0]["host_name"], "Ryzen-01")
+        self.assertEqual(combined[0]["host_addr"], "10.0.0.1")
+        self.assertEqual(combined[0]["host_passwd"], "p1")
+        self.assertEqual(combined[1]["host_name"], "Server-02")
+        self.assertEqual(combined[1]["host_idx"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

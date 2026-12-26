@@ -30,7 +30,7 @@ from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transf
 from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
-from gui.gtk_theme import build_css, load_css_provider, resolve_theme
+from gui.gtk_theme import PRESET_THEMES, build_css, load_css_provider, resolve_theme, style_dialog_window
 from gui.gtk_tray import ICONS_DIR, TrayManager, send_desktop_notification
 
 class BoincMonitorWindow(Gtk.ApplicationWindow):
@@ -65,7 +65,12 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._all_task_query = ""
         self._all_hosts_tasks_mode = False
         self._all_hosts_tasks_meta = (0, 0)
+        self._all_hosts_transfers_mode = False
+        self._all_hosts_transfers_meta = (0, 0)
+        self._last_transfers = []
         self._selected_all_tasks = set()
+        self._modal_scrim_depth = 0
+        self._theme_toast_id = None
         self._force_quit = False
         self._closing = False
         self._update_result = None
@@ -123,17 +128,23 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         title_box.append(lbl_title)
         title_box.append(lbl_ver)
         self.lbl_stats = Gtk.Label(label="Loading...")
+        self.lbl_theme_toast = Gtk.Label(label="", visible=False)
+        self.lbl_theme_toast.add_css_class("theme-toast")
         left_box.append(title_box)
         left_box.append(self.lbl_stats)
+        left_box.append(self.lbl_theme_toast)
         header.pack_start(left_box)
 
         right_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 
         self.dd_cpu_mode = Gtk.DropDown.new_from_strings(["CPU: Auto", "CPU: Always", "CPU: Never"])
+        self.dd_cpu_mode.set_focus_on_click(False)
         self.dd_cpu_mode.connect("notify::selected", self._on_cpu_mode_changed)
         self.dd_gpu_mode = Gtk.DropDown.new_from_strings(["GPU: Auto", "GPU: Always", "GPU: Never"])
+        self.dd_gpu_mode.set_focus_on_click(False)
         self.dd_gpu_mode.connect("notify::selected", self._on_gpu_mode_changed)
         self.dd_net_mode = Gtk.DropDown.new_from_strings(["Net: Auto", "Net: Always", "Net: Never"])
+        self.dd_net_mode.set_focus_on_click(False)
         self.dd_net_mode.connect("notify::selected", self._on_net_mode_changed)
 
         self.btn_snooze_cpu = Gtk.Button(label="💤", visible=False)
@@ -156,16 +167,20 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.btn_prev.connect("clicked", lambda *_: self._switch_host(-1))
 
         self.dd_host = Gtk.DropDown()
+        self.dd_host.set_focus_on_click(False)
         btn_factory = Gtk.SignalListItemFactory()
         btn_factory.connect("setup", self._on_host_btn_setup)
-        btn_factory.connect("bind", self._on_host_item_bind)
+        btn_factory.connect("bind", self._on_host_btn_bind)
         list_factory = Gtk.SignalListItemFactory()
         list_factory.connect("setup", self._on_host_list_setup)
         list_factory.connect("bind", self._on_host_item_bind)
         self.dd_host.set_factory(btn_factory)
         self.dd_host.set_list_factory(list_factory)
         self.dd_host.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        if hasattr(self.dd_host, "set_search_match_mode"):
+            self.dd_host.set_search_match_mode(Gtk.StringFilterMatchMode.SUBSTRING)
         self.dd_host.connect("notify::selected", self._on_host_dropdown_changed)
+        self._wire_dropdown_focus_release(self.dd_host)
         self.dd_host.set_tooltip_text("Select active host — click to pick, or use ◀ / ▶ (← / →, Ctrl+← / Ctrl+→)")
 
         self.btn_next = Gtk.Button(label="▶")
@@ -255,7 +270,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         main_box.set_margin_bottom(12)
         main_box.set_margin_start(12)
         main_box.set_margin_end(12)
-        self.set_child(main_box)
+
+        self._root_overlay = Gtk.Overlay()
+        self._root_overlay.set_child(main_box)
+        self._modal_scrim = Gtk.Box(visible=False, hexpand=True, vexpand=True)
+        self._modal_scrim.add_css_class("modal-scrim")
+        self._modal_scrim.set_can_target(False)
+        self._root_overlay.add_overlay(self._modal_scrim)
+        self.set_child(self._root_overlay)
 
         self.update_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, visible=False)
         self.update_banner.add_css_class("update-banner")
@@ -341,16 +363,39 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.batch_bar.append(w)
         all_page.append(self.batch_bar)
 
-        self.all_tasks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.all_tasks_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        all_page.append(self.all_tasks_hdr)
+
+        self.all_tasks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         sc_all = Gtk.ScrolledWindow(vexpand=True)
+        sc_all.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc_all.set_overlay_scrolling(True)
         sc_all.set_child(self.all_tasks_box)
         all_page.append(sc_all)
         self.stack.add_titled(all_page, "all", "All Tasks")
 
-        self.transfers_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        transfers_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
+        xfer_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_all_hosts_transfers = Gtk.ToggleButton(label="🌐 All Computers", visible=False)
+        self.btn_all_hosts_transfers.add_css_class("mini-btn")
+        self.btn_all_hosts_transfers.set_tooltip_text("Show active & pending file transfers across all configured computers")
+        self.btn_all_hosts_transfers.connect("toggled", self._on_all_hosts_transfers_toggled)
+        self.lbl_xfer_count = Gtk.Label(label="", xalign=1, hexpand=True)
+        self.lbl_xfer_count.add_css_class("muted")
+        xfer_bar.append(self.btn_all_hosts_transfers)
+        xfer_bar.append(self.lbl_xfer_count)
+        transfers_page.append(xfer_bar)
+
+        self.transfers_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        transfers_page.append(self.transfers_hdr)
+
+        self.transfers_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         sc_xfer = Gtk.ScrolledWindow(vexpand=True)
+        sc_xfer.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc_xfer.set_overlay_scrolling(True)
         sc_xfer.set_child(self.transfers_box)
-        self.stack.add_titled(sc_xfer, "transfers", "File Transfers")
+        transfers_page.append(sc_xfer)
+        self.stack.add_titled(transfers_page, "transfers", "File Transfers")
 
         self.fleet_panel = FleetPanel(
             self._jump_to_host,
@@ -453,6 +498,33 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             GLib.idle_add(lambda a=app: (a.quit(), False)[1])
         return False
 
+    def push_modal_scrim(self):
+        self._modal_scrim_depth += 1
+        if hasattr(self, "_modal_scrim") and self._modal_scrim is not None:
+            self._modal_scrim.set_visible(True)
+
+    def pop_modal_scrim(self):
+        self._modal_scrim_depth = max(0, self._modal_scrim_depth - 1)
+        if self._modal_scrim_depth == 0 and hasattr(self, "_modal_scrim") and self._modal_scrim is not None:
+            self._modal_scrim.set_visible(False)
+
+    def _wire_dropdown_focus_release(self, dropdown):
+        child = dropdown.get_first_child()
+        while child is not None:
+            if isinstance(child, Gtk.ToggleButton):
+                child.set_focus_on_click(False)
+            elif isinstance(child, Gtk.Popover):
+                child.connect("closed", lambda *_: GLib.idle_add(self._clear_dropdown_focus))
+            child = child.get_next_sibling()
+
+    def _clear_dropdown_focus(self):
+        if self._closing:
+            return False
+        focus_w = self.get_focus()
+        if focus_w is not None and not isinstance(focus_w, Gtk.Editable):
+            self.set_focus(None)
+        return False
+
     def _on_host_btn_setup(self, _factory, list_item):
         lbl = Gtk.Label(xalign=0.0, single_line_mode=True)
         lbl.add_css_class("accent")
@@ -460,6 +532,20 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         lbl.set_max_width_chars(18)
         lbl.set_ellipsize(Pango.EllipsizeMode.END)
         list_item.set_child(lbl)
+
+    def _on_host_btn_bind(self, _factory, list_item):
+        lbl = list_item.get_child()
+        item = list_item.get_item()
+        if lbl is not None and item is not None:
+            hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
+            n = len(hosts)
+            name = item.get_string()
+            if n > 1:
+                sel = self.dd_host.get_selected()
+                pos = sel if 0 <= sel < n else self.host_idx
+                lbl.set_text(f"[{pos + 1}/{n}] {name}")
+            else:
+                lbl.set_text(name)
 
     def _on_host_list_setup(self, _factory, list_item):
         lbl = Gtk.Label(xalign=0.0, single_line_mode=True)
@@ -475,17 +561,20 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
         n = len(hosts)
         self.host_idx = self.host_idx % n
-        labels = [
-            f"[{i + 1}/{n}] {h.get('name') or h.get('host') or 'Localhost'}" if n > 1 else (h.get("name") or h.get("host") or "Localhost")
-            for i, h in enumerate(hosts)
-        ]
+        raw_names = [h.get("name") or h.get("host") or "Localhost" for h in hosts]
+        labels = []
+        for idx, base in enumerate(raw_names):
+            if raw_names.count(base) > 1 and hosts[idx].get("host"):
+                labels.append(f"{base} ({hosts[idx]['host']})")
+            else:
+                labels.append(base)
         sig = tuple(labels)
         self._syncing_hosts = True
         try:
             if sig != self._host_labels_sig:
                 self._host_labels_sig = sig
                 self.dd_host.set_model(Gtk.StringList.new(labels))
-                self.dd_host.set_enable_search(n >= 8)
+                self.dd_host.set_enable_search(n >= 4)
             if self.dd_host.get_selected() != self.host_idx:
                 self.dd_host.set_selected(self.host_idx)
         finally:
@@ -516,6 +605,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._prompted_ssh_hosts.clear()
             self._reset_panels()
             self._poll_async()
+        GLib.idle_add(self._clear_dropdown_focus)
 
     def _jump_to_host(self, target_idx):
         self.host_idx = target_idx
@@ -541,6 +631,28 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._selected_all_tasks.clear()
         self._update_batch_bar()
         self._poll_async()
+
+    def _on_all_hosts_transfers_toggled(self, btn):
+        self._all_hosts_transfers_mode = bool(btn.get_active())
+        self._poll_async()
+
+    def _render_transfers(self):
+        inc_host = self._all_hosts_transfers_mode
+        total = len(self._last_transfers)
+        if inc_host:
+            on_c, tot_c = self._all_hosts_transfers_meta
+            suffix = f" across {on_c}/{tot_c} host(s)"
+            self.lbl_xfer_count.set_text(f"{total} transfer(s){suffix}")
+        else:
+            self.lbl_xfer_count.set_text(f"{total} transfer(s)" if total else "")
+        populate_transfers_grid(
+            self.transfers_box,
+            self._last_transfers,
+            self._on_retry_transfer,
+            self._on_abort_transfer,
+            show_host=inc_host,
+            header_container=self.transfers_hdr,
+        )
 
     def _on_all_task_filter_changed(self, *_):
         f_idx = self.dd_task_filter.get_selected()
@@ -669,6 +781,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             on_toggle_select=self._on_toggle_task_select,
             on_toggle_all=self._on_toggle_all_tasks,
             show_host=inc_host,
+            header_container=self.all_tasks_hdr,
         )
 
     def _active_host(self):
@@ -760,12 +873,44 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             Gdk.KEY_i: self._open_host_info,
             Gdk.KEY_p: self._open_computing_prefs,
             Gdk.KEY_R: self._open_cc_config,
+            Gdk.KEY_t: self._cycle_theme,
             Gdk.KEY_y: self._open_proxy_settings,
         }
         if keyval in dialog_map:
             dialog_map[keyval]()
             return True
         return False
+
+    def _cycle_theme(self, *_):
+        names = list(PRESET_THEMES.keys())
+        current = (self.cfg.get("theme") or {}).get("preset", "Xed Cobalt")
+        idx = names.index(current) if current in names else -1
+        nxt = names[(idx + 1) % len(names)]
+        theme_cfg = self.cfg.setdefault("theme", {})
+        theme_cfg["preset"] = nxt
+        theme_cfg["bg_hex"] = PRESET_THEMES[nxt]["bg_hex"]
+        theme_cfg["accent_hex"] = PRESET_THEMES[nxt]["accent_hex"]
+        config_manager.save_config(self.cfg)
+        self._apply_theme()
+        self._show_theme_toast(f"Theme: {nxt}")
+
+    def _show_theme_toast(self, text):
+        if self._theme_toast_id is not None:
+            try:
+                GLib.source_remove(self._theme_toast_id)
+            except Exception:
+                pass
+            self._theme_toast_id = None
+        self.lbl_theme_toast.set_text(text)
+        self.lbl_theme_toast.set_visible(True)
+
+        def _hide():
+            self._theme_toast_id = None
+            if not self._closing:
+                self.lbl_theme_toast.set_visible(False)
+            return False
+
+        self._theme_toast_id = GLib.timeout_add_seconds(2, _hide)
 
     def _switch_host(self, delta):
         hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
@@ -917,6 +1062,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         target = f"{user}@{host}" if user else host
         dlg = Gtk.Window(title="SSH Authentication", transient_for=self, modal=True, default_width=400)
         dlg.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(dlg, self)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         for m in ("top", "bottom", "start", "end"):
             getattr(box, f"set_margin_{m}")(16)
@@ -1023,13 +1169,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._run_action(boinc_actions.task_action, task["project_url"], task["name"], action, host_override=h_ov)
 
     def _on_retry_transfer(self, ft):
-        self._run_action(boinc_actions.retry_transfer, ft["project_url"], ft["name"])
+        h_ov = (ft["host_addr"], ft.get("host_passwd")) if "host_addr" in ft else None
+        self._run_action(boinc_actions.retry_transfer, ft["project_url"], ft["name"], host_override=h_ov)
 
     def _on_abort_transfer(self, ft):
+        h_ov = (ft["host_addr"], ft.get("host_passwd")) if "host_addr" in ft else None
         AbortTransferConfirmDialog(
             self,
             ft,
-            lambda item: self._run_action(boinc_actions.abort_transfer, item["project_url"], item["name"]),
+            lambda item, ov=h_ov: self._run_action(
+                boinc_actions.abort_transfer, item["project_url"], item["name"], host_override=ov
+            ),
         ).present()
 
     def _on_fleet_bulk_action(self, action, mode, online_indices):
@@ -1068,6 +1218,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         visible_tab = self.stack.get_visible_child_name() or "running"
         all_hosts_cfg = list(self.cfg.get("hosts", []))
         multi_tasks = self._all_hosts_tasks_mode and host_count > 1 and visible_tab == "all"
+        multi_transfers = self._all_hosts_transfers_mode and host_count > 1 and visible_tab == "transfers"
         log_panel = getattr(self, "log_panel", None)
         multi_log = bool(log_panel is not None and log_panel.is_all_hosts_mode() and host_count > 1)
 
@@ -1096,9 +1247,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                     if not err
                     else {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"}
                 )
+                fleet_transfers_bundle = (
+                    fleet_poller.poll_fleet_transfers(all_hosts_cfg, data_dir=self.data_dir)
+                    if multi_transfers
+                    else None
+                )
                 transfers = (
                     boinc_rpc.get_file_transfers(cwd=self.data_dir, host=h_addr, passwd=h_pass)
-                    if (not err and visible_tab == "transfers")
+                    if (not err and visible_tab == "transfers" and not multi_transfers)
                     else []
                 )
                 if multi_log:
@@ -1120,20 +1276,20 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                     self._last_notice_poll[h_key] = now_mono
                 hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
                 GLib.idle_add(
-                    self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, err
+                    self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, fleet_transfers_bundle, err
                 )
             except Exception as exc:
                 GLib.idle_add(
                     self._update_ui,
                     active, host_count, visible_tab,
                     {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
-                    [], [], [], [], None, None, None, f"Poll error: {exc}",
+                    [], [], [], [], None, None, None, None, f"Poll error: {exc}",
                 )
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, err):
+    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, fleet_transfers_bundle, err):
         self._fetching = False
         if self._closing:
             return False
@@ -1145,6 +1301,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.btn_all_hosts_tasks.set_visible(host_count > 1)
         if host_count <= 1 and self._all_hosts_tasks_mode:
             self.btn_all_hosts_tasks.set_active(False)
+        self.btn_all_hosts_transfers.set_visible(host_count > 1)
+        if host_count <= 1 and self._all_hosts_transfers_mode:
+            self.btn_all_hosts_transfers.set_active(False)
         self.log_panel.set_multi_host_available(host_count > 1)
 
         h_key = active.get("host") or "localhost"
@@ -1157,6 +1316,11 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 self._last_all_tasks = list(f_tasks or [])
                 self._all_hosts_tasks_meta = (on_c, tot_c)
                 self._render_all_tasks()
+            if visible_tab == "transfers" and fleet_transfers_bundle is not None:
+                f_xfers, on_c, tot_c = fleet_transfers_bundle
+                self._last_transfers = list(f_xfers or [])
+                self._all_hosts_transfers_meta = (on_c, tot_c)
+                self._render_transfers()
             if self.log_panel.is_all_hosts_mode() and messages:
                 self.log_panel.update(messages, host_name="All Hosts")
             if active.get("ssh_tunnel") and "ssh authentication required" in str(err).lower():
@@ -1280,7 +1444,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 self._all_hosts_tasks_meta = (1, host_count)
             self._render_all_tasks()
         elif visible_tab == "transfers":
-            populate_transfers_grid(self.transfers_box, transfers, self._on_retry_transfer, self._on_abort_transfer)
+            if fleet_transfers_bundle is not None:
+                f_xfers, on_c, tot_c = fleet_transfers_bundle
+                self._last_transfers = list(f_xfers or [])
+                self._all_hosts_transfers_meta = (on_c, tot_c)
+            else:
+                self._last_transfers = list(transfers or [])
+                self._all_hosts_transfers_meta = (1, host_count)
+            self._render_transfers()
         elif visible_tab == "fleet":
             self.fleet_panel.update(fleet_rows, self.host_idx)
             if fleet_rows:

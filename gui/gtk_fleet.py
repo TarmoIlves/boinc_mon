@@ -27,14 +27,15 @@ def _make_fleet_col_header(title, align, expand, sort_key=None, sort_state=("def
     return btn
 
 
-class FleetPanel(Gtk.ScrolledWindow):
+class FleetPanel(Gtk.Box):
     def __init__(self, on_select_host, on_bulk_action=None, on_attach_hosts=None):
-        super().__init__(vexpand=True)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
         self.on_select_host = on_select_host
         self.on_bulk_action = on_bulk_action
         self.on_attach_hosts = on_attach_hosts
         self._widgets = {}
         self._hdr_btns = {}
+        self._size_groups = []
         self._grid = None
         self._lbl_summary = None
         self._lbl_status = None
@@ -51,12 +52,20 @@ class FleetPanel(Gtk.ScrolledWindow):
         self._last_rows = []
         self._last_active_idx = 0
 
-        self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.set_child(self.container)
+        self.top_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.append(self.top_box)
+
+        self._scroll = Gtk.ScrolledWindow(vexpand=True)
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_overlay_scrolling(True)
+        self.container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._scroll.set_child(self.container)
+        self.append(self._scroll)
 
     def reset(self):
         self._widgets.clear()
         self._hdr_btns.clear()
+        self._size_groups = []
         self._grid = None
         self._lbl_summary = None
         self._lbl_status = None
@@ -67,6 +76,7 @@ class FleetPanel(Gtk.ScrolledWindow):
         self._dd_target = None
         self._dd_mode = None
         self._last_rows = []
+        clear_box(self.top_box)
 
     def set_busy(self, busy):
         self._bulk_busy = bool(busy)
@@ -214,11 +224,12 @@ class FleetPanel(Gtk.ScrolledWindow):
             self._widgets.clear()
             self._hdr_btns.clear()
             self._bulk_controls.clear()
+            clear_box(self.top_box)
             clear_box(self.container)
 
             self._lbl_summary = Gtk.Label(xalign=0, wrap=True)
             self._lbl_summary.add_css_class("accent")
-            self.container.append(self._lbl_summary)
+            self.top_box.append(self._lbl_summary)
 
             if self.on_bulk_action is not None:
                 bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -261,12 +272,11 @@ class FleetPanel(Gtk.ScrolledWindow):
                 bar_widgets.extend([sep, self._dd_target, self._dd_mode, btn_apply, self._lbl_scope, self._btn_clear_sel])
                 for w in bar_widgets:
                     bar.append(w)
-                self.container.append(bar)
+                self.top_box.append(bar)
 
                 self._lbl_status = Gtk.Label(xalign=0, visible=False, wrap=True)
-                self.container.append(self._lbl_status)
+                self.top_box.append(self._lbl_status)
 
-            grid = Gtk.Grid(column_spacing=12, row_spacing=6)
             self._chk_all = Gtk.CheckButton(
                 active=bool(valid_ids) and valid_ids.issubset(self._selected_hosts)
             )
@@ -274,7 +284,6 @@ class FleetPanel(Gtk.ScrolledWindow):
                 "Select / deselect all hosts for targeted bulk actions (leave unchecked to target all online hosts)"
             )
             self._chk_all.connect("toggled", self._on_toggle_all_hosts)
-            grid.attach(self._chk_all, 0, 0, 1, 1)
 
             headers = [
                 ("HOST", 0, True, "host"),
@@ -287,22 +296,33 @@ class FleetPanel(Gtk.ScrolledWindow):
                 ("GPU PWR", 1, False, "power"),
                 ("ACTION", 0.5, False, None),
             ]
-            for col_idx, (title, align, expand, sk) in enumerate(headers, start=1):
+            col_expands = [False] + [expand for _, _, expand, _ in headers]
+            sgs = [None if expand else Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL) for expand in col_expands]
+            self._size_groups = sgs
+
+            hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            hdr_row.add_css_class("table-header-row")
+            hdr_widgets = [self._chk_all]
+            for title, align, expand, sk in headers:
                 hdr_w = _make_fleet_col_header(title, align, expand, sk, self._sort_state, self._on_sort_clicked)
-                grid.attach(hdr_w, col_idx, 0, 1, 1)
+                hdr_widgets.append(hdr_w)
                 if sk:
                     self._hdr_btns[sk] = (hdr_w, title)
-            grid.attach(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), 0, 1, len(headers) + 1, 1)
+            for w, sg in zip(hdr_widgets, sgs):
+                if sg is not None:
+                    sg.add_widget(w)
+                hdr_row.append(w)
+            self.top_box.append(hdr_row)
+            self.top_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
             for row_offset, item in enumerate(ordered_rows):
-                r_idx = row_offset + 2
                 h_i = item["idx"]
 
                 chk = Gtk.CheckButton(active=h_i in self._selected_hosts)
                 chk.set_tooltip_text(f"Include '{item['name']}' in targeted bulk actions")
                 chk.connect("toggled", lambda b, idx_val=h_i: self._on_toggle_host_select(idx_val, b.get_active()))
 
-                lbl_name = Gtk.Label(xalign=0, hexpand=True)
+                lbl_name = Gtk.Label(xalign=0, hexpand=True, ellipsize=3)
                 lbl_stat = Gtk.Label(xalign=0)
                 lbl_tasks = Gtk.Label(xalign=1)
                 lbl_modes = Gtk.Label(xalign=0.5)
@@ -312,15 +332,23 @@ class FleetPanel(Gtk.ScrolledWindow):
                 lbl_temp = Gtk.Label(xalign=1)
                 lbl_pwr = Gtk.Label(xalign=1)
 
-                btn_open = Gtk.Button(label="Open →")
+                btn_open = Gtk.Button(label="Open →", valign=Gtk.Align.CENTER)
                 btn_open.add_css_class("mini-btn")
                 btn_open.set_tooltip_text(f"Switch to '{item['name']}' and view Running Tasks")
                 btn_open.connect("clicked", lambda *_, target=h_i: self.on_select_host(target))
 
-                for c_i, w in enumerate(
-                    (chk, lbl_name, lbl_stat, lbl_tasks, lbl_modes, lbl_rac, lbl_hw, lbl_temp, lbl_pwr, btn_open)
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                row_box.add_css_class("table-row")
+                if row_offset % 2 == 1:
+                    row_box.add_css_class("table-row-alt")
+                for w, sg in zip(
+                    (chk, lbl_name, lbl_stat, lbl_tasks, lbl_modes, lbl_rac, lbl_hw, lbl_temp, lbl_pwr, btn_open),
+                    sgs,
                 ):
-                    grid.attach(w, c_i, r_idx, 1, 1)
+                    if sg is not None:
+                        sg.add_widget(w)
+                    row_box.append(w)
+                self.container.append(row_box)
 
                 self._widgets[h_i] = {
                     "chk": chk,
@@ -334,8 +362,7 @@ class FleetPanel(Gtk.ScrolledWindow):
                     "pwr": lbl_pwr,
                 }
 
-            self._grid = grid
-            self.container.append(grid)
+            self._grid = True
 
         for sk, (btn, title) in self._hdr_btns.items():
             active = s_key == sk

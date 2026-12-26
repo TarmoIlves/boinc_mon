@@ -70,14 +70,26 @@ def make_progress_bar(frac, width=22):
 
     return f"{bar_color}{filled}{partial}{GRAY}{empty}{RESET} {BOLD}{bar_color}{pct:5.1f}%{RESET}"
 
+def _item_text(item):
+    return item[0] if isinstance(item, tuple) else item
+
+
 def render_box(items, bg_ansi, min_width=MIN_BOX_WIDTH):
-    content_widths = [visible_width(line) for line in items if line is not None]
+    content_widths = [visible_width(_item_text(line)) for line in items if line is not None]
     inner_width = max([min_width] + content_widths)
 
     lines = [paint_bg(f"{GRAY}╭{'─' * (inner_width + 2)}╮{RESET}", bg_ansi)]
     for item in items:
         if item is None:
             lines.append(paint_bg(f"{GRAY}├{'─' * (inner_width + 2)}┤{RESET}", bg_ansi))
+        elif isinstance(item, tuple):
+            text, row_bg = item
+            pad = max(0, inner_width - visible_width(text))
+            eff_bg = row_bg or bg_ansi
+            left_b = paint_bg(f"{GRAY}│{RESET}", bg_ansi)
+            inner = paint_bg(f" {text}{' ' * pad} ", eff_bg)
+            right_b = paint_bg(f"{GRAY}│{RESET}", bg_ansi)
+            lines.append(f"{left_b}{inner}{right_b}")
         else:
             pad = max(0, inner_width - visible_width(item))
             lines.append(paint_bg(f"{GRAY}│{RESET} {item}{' ' * pad} {GRAY}│{RESET}", bg_ansi))

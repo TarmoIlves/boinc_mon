@@ -1019,6 +1019,76 @@ class TestCliAndConfig(unittest.TestCase):
         widths = {terminal_theme.visible_width(ln) for ln in dash.splitlines()}
         self.assertEqual(len(widths), 1, f"Inconsistent All-Computers TUI box widths: {widths}")
 
+    def test_tui_all_computers_transfers_and_zebra_striping_box_alignment(self):
+        import json
+        from gui import gtk_theme
+
+        self.assertTrue(terminal_theme.supports_truecolor({"COLORTERM": "truecolor", "TERM": "xterm-256color"}))
+        self.assertFalse(terminal_theme.supports_truecolor({"COLORTERM": "truecolor", "TERM": "linux"}))
+        self.assertFalse(terminal_theme.supports_truecolor({"TERM": "xterm"}))
+        alt_bg = terminal_theme.hex_to_ansi_bg_tinted("#001b33", delta=10)
+        self.assertEqual(alt_bg, "\033[48;2;10;37;61m")
+
+        hosts = [
+            {"name": "Ryzen-01", "host": None},
+            {"name": "Server-02", "host": "10.0.0.2"},
+        ]
+        xfers = [
+            {"host_idx": 0, "host_name": "Ryzen-01", "host_addr": None, "host_passwd": None,
+             "name": "upload_alpha_001.dat", "project_url": "https://pg/", "direction": "Upload",
+             "size_mb": 12.5, "fraction": 0.4, "status": "Active (250 KB/s)"},
+            {"host_idx": 1, "host_name": "Server-02", "host_addr": "10.0.0.2", "host_passwd": "pw",
+             "name": "download_beta_002.bin", "project_url": "https://sr/", "direction": "Download",
+             "size_mb": 3.0, "fraction": 0.0, "status": "Retry in 0:00:45"},
+        ]
+        cfg = json.loads(json.dumps(config_manager.DEFAULT_CONFIG))
+        with patch.dict(os.environ, {"COLORTERM": "truecolor", "TERM": "xterm-256color"}), \
+             patch("shutil.get_terminal_size", return_value=os.terminal_size((100, 36))):
+            dash = terminal_views.build_dashboard(
+                [], [], xfers, [], None,
+                {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
+                hosts[0], 0, len(hosts), 2, cfg, None,
+                all_hosts_transfers=True,
+            )
+        self.assertIn("[ A: All Computers ]", dash)
+        self.assertIn("HOST", dash)
+        self.assertIn("Ryzen-01", dash)
+        self.assertIn("Server-02", dash)
+        self.assertIn("\033[48;2;9;36;60m", dash)
+        widths = {terminal_theme.visible_width(ln) for ln in dash.splitlines()}
+        self.assertEqual(len(widths), 1, f"Inconsistent Transfers TUI box widths: {widths}")
+
+        # Verify pure-Python GTK theme helpers (CSS classes + scrim ref-counting) without needing GTK
+        css = gtk_theme.build_css()
+        for selector in ("window.dialog-popup", ".modal-scrim", ".table-header-row", ".table-row-alt", ".theme-toast"):
+            self.assertIn(selector, css)
+
+        class _DummyParent:
+            def __init__(self):
+                self.depth = 0
+            def push_modal_scrim(self):
+                self.depth += 1
+            def pop_modal_scrim(self):
+                self.depth = max(0, self.depth - 1)
+
+        class _DummyDialog:
+            def __init__(self):
+                self.classes = []
+                self.handlers = {}
+            def add_css_class(self, c):
+                self.classes.append(c)
+            def connect(self, sig, fn):
+                self.handlers[sig] = fn
+
+        parent = _DummyParent()
+        dlg = _DummyDialog()
+        gtk_theme.style_dialog_window(dlg, parent)
+        self.assertIn("dialog-popup", dlg.classes)
+        self.assertEqual(parent.depth, 1)
+        dlg.handlers["close-request"]()
+        dlg.handlers["destroy"]()
+        self.assertEqual(parent.depth, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

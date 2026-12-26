@@ -1,3 +1,4 @@
+import os
 import re
 import unicodedata
 
@@ -72,6 +73,32 @@ def visible_width(text):
         eaw = unicodedata.east_asian_width(ch)
         width += 2 if eaw in ("W", "F") else 1
     return width
+def supports_truecolor(env=None):
+    """Return True only on truecolor/24-bit terminals (keeps 16-color tty1 clean)."""
+    e = os.environ if env is None else env
+    term = (e.get("TERM") or "").strip().lower()
+    if term in ("linux", "dumb", "vt100", "vt220"):
+        return False
+    ct = (e.get("COLORTERM") or "").strip().lower()
+    return ct in ("truecolor", "24bit")
+
+
+def hex_to_ansi_bg_tinted(hex_color, delta=10, fallback=None):
+    """Return a slightly lightened 24-bit ANSI background for subtle alternating zebra rows."""
+    if not isinstance(hex_color, str):
+        return fallback
+    h = hex_color.lstrip("#")
+    if len(h) != 6:
+        return fallback
+    try:
+        r = min(255, max(0, int(h[0:2], 16) + int(delta)))
+        g = min(255, max(0, int(h[2:4], 16) + int(delta)))
+        b = min(255, max(0, int(h[4:6], 16) + int(delta)))
+        return f"\033[48;2;{r};{g};{b}m"
+    except ValueError:
+        return fallback
+
+
 def hex_to_ansi_fg(hex_color, fallback="\033[96m"):
     if not isinstance(hex_color, str):
         return fallback

@@ -70,6 +70,47 @@ def scale_dialog_size(parent_or_scale, width, height=-1, max_width=1680, max_hei
     return sw, sh
 
 
+def style_dialog_window(dialog, parent=None):
+    """Apply elevated popup styling and dim the parent main window while the dialog is open."""
+    if dialog is None:
+        return
+    if hasattr(dialog, "add_css_class"):
+        dialog.add_css_class("dialog-popup")
+
+    owner = parent
+    seen = set()
+    while owner is not None and id(owner) not in seen:
+        seen.add(id(owner))
+        if hasattr(owner, "push_modal_scrim") and hasattr(owner, "pop_modal_scrim"):
+            break
+        get_tf = getattr(owner, "get_transient_for", None)
+        owner = get_tf() if callable(get_tf) else None
+    else:
+        owner = None
+
+    if owner is None or not hasattr(owner, "push_modal_scrim"):
+        return
+
+    state = {"active": True}
+    owner.push_modal_scrim()
+
+    def _release(*_):
+        if state["active"]:
+            state["active"] = False
+            owner.pop_modal_scrim()
+        return False
+
+    if hasattr(dialog, "connect"):
+        try:
+            dialog.connect("close-request", _release)
+        except Exception:
+            pass
+        try:
+            dialog.connect("destroy", _release)
+        except Exception:
+            pass
+
+
 def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_FONT_SCALE, log_font_size=DEFAULT_LOG_FONT_SIZE):
     scale, log_pt = clamp_font_settings(ui_font_scale, log_font_size)
     return f"""
@@ -79,6 +120,28 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_F
     window, dialog, .background {{
         background-color: {bg_hex};
         color: #f0f4f8;
+    }}
+    window.dialog-popup, window.dialog-popup .background {{
+        background-color: shade({bg_hex}, 1.24);
+        color: #f0f4f8;
+    }}
+    window.dialog-popup {{
+        border: 1px solid alpha({accent_hex}, 0.55);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+    }}
+    window.dialog-popup headerbar {{
+        background-color: shade({bg_hex}, 1.08);
+        border-bottom: 1px solid alpha({accent_hex}, 0.35);
+    }}
+    window.dialog-popup .card-box {{
+        background-color: shade({bg_hex}, 1.38);
+        border: 1px solid alpha({accent_hex}, 0.34);
+    }}
+    window.dialog-popup notebook > stack {{
+        background-color: shade({bg_hex}, 1.24);
+    }}
+    .modal-scrim {{
+        background-color: rgba(0, 0, 0, 0.45);
     }}
     headerbar {{
         background-color: shade({bg_hex}, 0.85);
@@ -182,6 +245,27 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_F
         border: 1px solid alpha({accent_hex}, 0.28);
         border-radius: 8px;
         padding: 10px 14px;
+    }}
+    .table-header-row {{
+        padding: 2px 6px 4px 6px;
+    }}
+    .table-row {{
+        padding: 3px 6px;
+        border-radius: 5px;
+    }}
+    .table-row-alt {{
+        background-color: rgba(255, 255, 255, 0.038);
+    }}
+    .table-row:hover {{
+        background-color: alpha({accent_hex}, 0.09);
+    }}
+    .theme-toast {{
+        background-color: alpha({accent_hex}, 0.20);
+        border: 1px solid alpha({accent_hex}, 0.50);
+        border-radius: 6px;
+        padding: 2px 8px;
+        color: {accent_hex};
+        font-weight: bold;
     }}
     .update-banner {{
         background-color: alpha({accent_hex}, 0.16);

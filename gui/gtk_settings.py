@@ -15,6 +15,7 @@ from gui.gtk_theme import (
     PRESET_THEMES,
     clamp_font_settings,
     scale_dialog_size,
+    style_dialog_window,
 )
 
 class SettingsDialog(Gtk.Window):
@@ -22,6 +23,7 @@ class SettingsDialog(Gtk.Window):
         super().__init__(title="BOINC Monitor Preferences", transient_for=parent, modal=True)
         self.set_default_size(*scale_dialog_size(cfg, 880, 560))
         self.set_titlebar(Gtk.HeaderBar())
+        style_dialog_window(self, parent)
         self.cfg = cfg
         self.on_saved = on_saved
         self._updating_preset = False
