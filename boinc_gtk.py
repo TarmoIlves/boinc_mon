@@ -81,29 +81,39 @@ def _configure_windows_runtime():
 
 
 def _report_startup_error(err_text, out_file=None):
-    """Write startup crash log and show a native Windows alert instead of exiting silently."""
+    """Write redacted startup crash log (0600 on POSIX) and show a native Windows alert."""
+    safe_text = err_text
     log_path = out_file
-    if not log_path:
-        try:
-            from core import config_manager
-            os.makedirs(config_manager.CONFIG_DIR, exist_ok=True)
+    try:
+        from core import config_manager
+        safe_text = config_manager.redact_secrets(err_text)
+        if not log_path:
+            config_manager.ensure_private_dir(
+                config_manager.CONFIG_DIR, secure=not config_manager.is_portable_mode()
+            )
             log_path = os.path.join(config_manager.CONFIG_DIR, "crash.log")
-        except Exception:
+    except Exception:
+        if not log_path:
             log_path = os.path.join(tempfile.gettempdir(), "boinc_mon_crash.log")
     try:
         with open(log_path, "w", encoding="utf-8") as f:
-            f.write(err_text)
+            f.write(safe_text)
+        if sys.platform != "win32":
+            try:
+                os.chmod(log_path, 0o600)
+            except OSError:
+                pass
     except OSError:
         pass
     if sys.platform == "win32" and not out_file:
         try:
             import ctypes
-            msg = f"BOINC Monitor failed to start.\n\nDetails saved to:\n{log_path}\n\n{err_text[-900:]}"
+            msg = f"BOINC Monitor failed to start.\n\nDetails saved to:\n{log_path}\n\n{safe_text[-900:]}"
             ctypes.windll.user32.MessageBoxW(0, msg, "BOINC Monitor Startup Error", 0x10)
         except Exception:
             pass
     elif sys.stderr is not None:
-        sys.stderr.write(err_text + "\n")
+        sys.stderr.write(safe_text + "\n")
 
 
 _configure_windows_runtime()

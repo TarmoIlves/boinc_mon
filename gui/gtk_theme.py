@@ -220,13 +220,13 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_F
     notebook > stack {{
         background-color: {bg_hex};
     }}
-    entry, searchentry, spinbutton, spinbutton text {{
+    entry, passwordentry, searchentry, spinbutton, spinbutton text {{
         background-color: shade({bg_hex}, 0.82);
         color: #f0f4f8;
         border: 1px solid alpha({accent_hex}, 0.32);
         caret-color: {accent_hex};
     }}
-    entry:focus, searchentry:focus-within, spinbutton:focus-within {{
+    entry:focus, passwordentry:focus-within, searchentry:focus-within, spinbutton:focus-within {{
         border-color: {accent_hex};
     }}
     stackswitcher button {{
@@ -245,6 +245,24 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_F
         border: 1px solid alpha({accent_hex}, 0.28);
         border-radius: 8px;
         padding: 10px 14px;
+    }}
+    .host-card {{
+        background-color: shade({bg_hex}, 1.32);
+        border: 1px solid alpha({accent_hex}, 0.30);
+        border-radius: 8px;
+        padding: 8px 10px;
+    }}
+    .host-card:hover {{
+        border-color: alpha({accent_hex}, 0.52);
+    }}
+    .host-mode-pill {{
+        background-color: alpha({accent_hex}, 0.16);
+        border: 1px solid alpha({accent_hex}, 0.38);
+        border-radius: 4px;
+        padding: 2px 7px;
+        color: {accent_hex};
+        font-size: 0.88em;
+        font-weight: bold;
     }}
     .table-header-row {{
         padding: 2px 6px 4px 6px;

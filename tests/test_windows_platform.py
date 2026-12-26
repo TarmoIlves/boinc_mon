@@ -150,9 +150,12 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         self.assertFalse(any("ControlPath=" in arg for arg in win_cmd))
         self.assertEqual(win_cmd[-3:], ["tarmo@10.0.0.5", "python3", "-"])
 
-        posix_cmd = ssh_telemetry.build_ssh_command("10.0.0.5", "tarmo", 22, timeout=4.0, platform_name="linux", uid=1000)
+        posix_cmd = ssh_telemetry.build_ssh_command(
+            "10.0.0.5", "tarmo", 22, timeout=4.0, platform_name="linux", uid=1000, env={}
+        )
         self.assertIn("ControlMaster=auto", posix_cmd)
-        self.assertIn("ControlPath=/tmp/boinc_mon_1000_%C", posix_cmd)
+        self.assertIn("ControlPath=/tmp/boinc_mon_1000/%C", posix_cmd)
+        self.assertEqual(posix_cmd[-4:], ["--", "tarmo@10.0.0.5", "python3", "-"])
 
         with patch.object(ssh_telemetry.sys, "platform", "win32"):
             ssh_telemetry._WIN_ASKPASS_PATH = None
@@ -261,7 +264,7 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         self.assertIn("-N", cmd_dir)
         self.assertIn("127.0.0.1:49152:127.0.0.1:31416", cmd_dir)
         self.assertNotIn("-J", cmd_dir)
-        self.assertEqual(cmd_dir[-2:], ["2222", "tarmo@pub.example.com"])
+        self.assertEqual(cmd_dir[-3:], ["2222", "--", "tarmo@pub.example.com"])
 
         # 2. ProxyJump (-J) through bastion to Linux LAN host
         cmd_jmp = ssh_tunnel.build_tunnel_command(
@@ -279,7 +282,7 @@ class TestWindowsPlatformLayer(unittest.TestCase):
         )
         self.assertNotIn("-J", cmd_win_lan)
         self.assertIn("127.0.0.1:49154:192.168.1.60:31416", cmd_win_lan)
-        self.assertEqual(cmd_win_lan[-2:], ["2222", "tarmo@bastion.example.com"])
+        self.assertEqual(cmd_win_lan[-3:], ["2222", "--", "tarmo@bastion.example.com"])
 
         # 4. Telemetry SSH command also propagates -J jump host
         tel_cmd = ssh_telemetry.build_ssh_command("192.168.1.50", "lanuser", 22, platform_name="win32", ssh_jump="tarmo@bastion.example.com")

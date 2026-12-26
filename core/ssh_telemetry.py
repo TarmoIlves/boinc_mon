@@ -3,6 +3,7 @@ import glob
 import getpass
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -14,6 +15,9 @@ _PREV_REMOTE_CPU = {}
 _ACTIVE_TARGETS = set()
 _WIN_ASKPASS_PATH = None
 _LOCAL_NAMES = {"", "localhost", "127.0.0.1", "::1"}
+_FORBIDDEN_SSH_CHARS = re.compile(r"[\x00-\x20\x7f;|&$`'\"\\<>]")
+_VALID_SSH_HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]+$")
+_VALID_SSH_USER_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
 
 _REMOTE_PROBE = r"""
 import glob, json, os, re, shutil, subprocess, sys, time
@@ -220,6 +224,124 @@ def set_session_secret(host, user, port, secret):
     else:
         _SESSION_SECRETS.pop(key, None)
 
+def validate_ssh_port(port, label="SSH port"):
+    """Validate TCP port integer in 1..65535."""
+    try:
+        p = int(port)
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid {label}: {port!r}")
+    if not (1 <= p <= 65535):
+        raise ValueError(f"{label} out of range (1-65535): {p}")
+    return p
+
+
+def validate_ssh_host(host, label="SSH host"):
+    """Validate hostname/IP against OpenSSH leading-'-' option injection and control chars."""
+    clean = strip_host_port(host)
+    if not clean:
+        raise ValueError(f"Empty {label}")
+    if clean.startswith("-"):
+        raise ValueError(f"Invalid {label} (cannot start with '-'): {clean!r}")
+    if _FORBIDDEN_SSH_CHARS.search(clean) or not _VALID_SSH_HOST_RE.match(clean):
+        raise ValueError(f"Invalid characters in {label}: {clean!r}")
+    return clean
+
+
+def validate_ssh_user(user, label="SSH user"):
+    """Validate SSH username against option injection and shell/control characters."""
+    val = (user or "").strip()
+    if not val:
+        raise ValueError(f"Empty {label}")
+    if val.startswith("-"):
+        raise ValueError(f"Invalid {label} (cannot start with '-'): {val!r}")
+    if _FORBIDDEN_SSH_CHARS.search(val) or "@" in val or not _VALID_SSH_USER_RE.match(val):
+        raise ValueError(f"Invalid characters in {label}: {val!r}")
+    return val
+
+
+def validate_ssh_jump(jump_spec):
+    """Validate optional OpenSSH -J ProxyJump spec ('[user@]host[:port][,...]')."""
+    raw = (jump_spec or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("-"):
+        raise ValueError(f"Invalid SSH jump host (cannot start with '-'): {raw!r}")
+    if _FORBIDDEN_SSH_CHARS.search(raw):
+        raise ValueError(f"Invalid characters in SSH jump host: {raw!r}")
+    hops = [h.strip() for h in raw.split(",")]
+    if not hops or any(not h for h in hops):
+        raise ValueError(f"Invalid SSH jump host list: {raw!r}")
+    validated_hops = []
+    for hop in hops:
+        if hop.startswith("-"):
+            raise ValueError(f"Invalid SSH jump hop (cannot start with '-'): {hop!r}")
+        user = None
+        rest = hop
+        if "@" in rest:
+            user, rest = rest.rsplit("@", 1)
+            user = validate_ssh_user(user, label="SSH jump user")
+        host = rest
+        port = None
+        if host.startswith("["):
+            end_br = host.find("]")
+            if end_br == -1:
+                raise ValueError(f"Unclosed IPv6 bracket in SSH jump host: {hop!r}")
+            after = host[end_br + 1:]
+            host = host[1:end_br]
+            if after:
+                if not after.startswith(":"):
+                    raise ValueError(f"Invalid SSH jump port syntax: {hop!r}")
+                port = validate_ssh_port(after[1:], label="SSH jump port")
+        elif host.count(":") == 1:
+            h_part, p_part = host.rsplit(":", 1)
+            host = h_part
+            port = validate_ssh_port(p_part, label="SSH jump port")
+        clean_h = validate_ssh_host(host, label="SSH jump host")
+        host_fmt = f"[{clean_h}]" if ":" in clean_h else clean_h
+        rebuilt = f"{user}@{host_fmt}" if user else host_fmt
+        if port is not None:
+            rebuilt = f"{rebuilt}:{port}"
+        validated_hops.append(rebuilt)
+    return ",".join(validated_hops)
+
+
+def get_control_socket_dir(uid=None, env=None, create=True):
+    """Return a private 0700 directory for OpenSSH ControlMaster sockets (keeps path <= 100B)."""
+    eff_uid = uid if uid is not None else getattr(os, "getuid", lambda: 0)()
+    environ = os.environ if env is None else env
+    xdg_rt = (environ.get("XDG_RUNTIME_DIR") or "").strip()
+    candidates = []
+    if xdg_rt and len(xdg_rt) <= 45 and os.path.isdir(xdg_rt) and not os.path.islink(xdg_rt):
+        try:
+            st = os.stat(xdg_rt)
+            if st.st_uid == eff_uid:
+                candidates.append(os.path.join(xdg_rt, "boinc-mon"))
+        except OSError:
+            pass
+    candidates.append(os.path.join("/tmp", f"boinc_mon_{eff_uid}"))
+
+    if not create:
+        return candidates[0]
+
+    for cand in candidates:
+        try:
+            if os.path.islink(cand):
+                continue
+            if not os.path.exists(cand):
+                os.makedirs(cand, mode=0o700, exist_ok=True)
+            st = os.lstat(cand)
+            if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                continue
+            if hasattr(os, "getuid") and st.st_uid != os.getuid():
+                continue
+            if (st.st_mode & 0o777) != 0o700:
+                os.chmod(cand, 0o700)
+            return cand
+        except OSError:
+            continue
+    return candidates[-1]
+
+
 def _ensure_askpass():
     global _WIN_ASKPASS_PATH
     if sys.platform == "win32":
@@ -228,7 +350,11 @@ def _ensure_askpass():
         path = os.path.join(tempfile.gettempdir(), f"boinc_mon_askpass_{os.getpid()}.cmd")
         try:
             with open(path, "w", encoding="ascii", newline="\r\n") as f:
-                f.write("@echo off\nif defined BOINC_MON_SSH_SECRET echo %BOINC_MON_SSH_SECRET%\n")
+                f.write(
+                    "@echo off\n"
+                    "setlocal EnableDelayedExpansion\n"
+                    "if defined BOINC_MON_SSH_SECRET echo(!BOINC_MON_SSH_SECRET!\n"
+                )
             _WIN_ASKPASS_PATH = path
         except OSError:
             return path
@@ -244,17 +370,19 @@ def _ensure_askpass():
     return path
 
 
-def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=None, ssh_jump=None):
-    """Build OS-appropriate OpenSSH invocation (ControlMaster on POSIX, direct on Windows)."""
+def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=None, ssh_jump=None, env=None):
+    """Build hardened OS-appropriate OpenSSH invocation (ControlMaster on POSIX, direct on Windows)."""
     plat = platform_name or sys.platform
-    clean_host = strip_host_port(host)
-    jump = (ssh_jump or "").strip()
+    clean_host = validate_ssh_host(host, label="SSH host")
+    clean_user = validate_ssh_user(user, label="SSH user")
+    clean_port = validate_ssh_port(port or 22, label="SSH port")
+    jump = validate_ssh_jump(ssh_jump)
     cmd = ["ssh"]
     if plat != "win32":
-        eff_uid = uid if uid is not None else getattr(os, "getuid", lambda: 0)()
+        sock_dir = get_control_socket_dir(uid=uid, env=env, create=(uid is None and env is None))
         cmd.extend([
             "-o", "ControlMaster=auto",
-            "-o", f"ControlPath=/tmp/boinc_mon_{eff_uid}_%C",
+            "-o", f"ControlPath={os.path.join(sock_dir, '%C')}",
             "-o", "ControlPersist=300",
         ])
     if jump:
@@ -263,8 +391,9 @@ def build_ssh_command(host, user, port, timeout=4.0, platform_name=None, uid=Non
         "-o", f"ConnectTimeout={max(2, int(timeout))}",
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", "NumberOfPasswordPrompts=1",
-        "-p", str(int(port or 22)),
-        f"{user}@{clean_host}",
+        "-p", str(clean_port),
+        "--",
+        f"{clean_user}@{clean_host}",
         "python3", "-",
     ])
     return cmd
@@ -297,20 +426,25 @@ def _error_snapshot(err_msg):
     }
 
 def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0, ssh_jump=None):
-    clean_host = strip_host_port(host)
-    user = (ssh_user or "").strip() or getpass.getuser()
-    port = int(ssh_port or 22)
-    jump = (ssh_jump or "").strip() or None
+    try:
+        clean_host = validate_ssh_host(host, label="SSH host")
+        user = validate_ssh_user((ssh_user or "").strip() or getpass.getuser(), label="SSH user")
+        port = validate_ssh_port(ssh_port or 22, label="SSH port")
+        jump = validate_ssh_jump(ssh_jump) or None
+        cmd = build_ssh_command(clean_host, user, port, timeout=timeout, ssh_jump=jump)
+    except ValueError as e:
+        return _error_snapshot(f"Invalid SSH config: {e}")
+
     key = (clean_host.lower(), user, port)
+    secret = _SESSION_SECRETS.get(key, "")
 
     env = os.environ.copy()
     env["SSH_ASKPASS"] = _ensure_askpass()
     env["SSH_ASKPASS_REQUIRE"] = "force"
-    env["BOINC_MON_SSH_SECRET"] = _SESSION_SECRETS.get(key, "")
+    env["BOINC_MON_SSH_SECRET"] = secret
     env.setdefault("DISPLAY", ":0")
 
     _ACTIVE_TARGETS.add((clean_host, user, port))
-    cmd = build_ssh_command(clean_host, user, port, timeout=timeout, ssh_jump=jump)
     run_kwargs = {
         "input": _REMOTE_PROBE,
         "capture_output": True,
@@ -332,6 +466,8 @@ def fetch_remote_snapshot(host, ssh_user=None, ssh_port=22, timeout=4.0, ssh_jum
 
     if res.returncode != 0:
         err = (res.stderr or "").strip()
+        if secret and len(secret) >= 3:
+            err = err.replace(secret, "***REDACTED***")
         low = err.lower()
         if any(t in low for t in ("permission denied", "passphrase", "password", "authentication failed")):
             _SESSION_SECRETS.pop(key, None)
@@ -383,17 +519,24 @@ def close_all_sockets():
         return
 
     uid = getattr(os, "getuid", lambda: 0)()
-    ctrl_pat = f"/tmp/boinc_mon_{uid}_%C"
+    sock_dir = get_control_socket_dir(uid=uid, create=False)
+    ctrl_pat = os.path.join(sock_dir, "%C")
     for host, user, port in list(_ACTIVE_TARGETS):
         try:
             subprocess.run(
-                ["ssh", "-o", f"ControlPath={ctrl_pat}", "-O", "exit", "-p", str(port), f"{user}@{host}"],
+                ["ssh", "-o", f"ControlPath={ctrl_pat}", "-O", "exit", "-p", str(port), "--", f"{user}@{host}"],
                 capture_output=True,
                 timeout=1.5,
             )
         except Exception:
             pass
     _ACTIVE_TARGETS.clear()
+    if os.path.isdir(sock_dir) and not os.path.islink(sock_dir):
+        for sock in glob.glob(os.path.join(sock_dir, "*")):
+            try:
+                os.remove(sock)
+            except OSError:
+                pass
     for sock in glob.glob(f"/tmp/boinc_mon_{uid}_*"):
         try:
             os.remove(sock)

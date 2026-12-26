@@ -1,9 +1,86 @@
 import json
 import os
+import re
 import sys
 import tempfile
 
 PORTABLE_MARKER = "portable.txt"
+
+_SECRET_PATTERNS = (
+    (re.compile(r'("(?:passwd|password|account_key|key|rpcpassword)"\s*:\s*")[^"]*(")', re.I), r'\1***REDACTED***\2'),
+    (re.compile(r'(<(?:authenticator|passwd_hash|nonce_hash|password)>)[^<]*(</(?:authenticator|passwd_hash|nonce_hash|password)>)', re.I), r'\1***REDACTED***\2'),
+    (re.compile(r'(BOINC_MON_SSH_SECRET=)[^\s\'"]+'), r'\1***REDACTED***'),
+)
+
+
+def redact_secrets(text, extra_secrets=None):
+    """Scrub RPC passwords, authenticators, and SSH secrets from log/error strings."""
+    if not text:
+        return text
+    out = str(text)
+    secrets = []
+    env_secret = os.environ.get("BOINC_MON_SSH_SECRET", "")
+    if env_secret:
+        secrets.append(env_secret)
+    if extra_secrets:
+        for s in extra_secrets:
+            if s and isinstance(s, str):
+                secrets.append(s)
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        if len(secret) >= 3:
+            out = out.replace(secret, "***REDACTED***")
+    for pat, repl in _SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def _chmod_safe(path, mode):
+    """Best-effort POSIX chmod (no-op on Windows or filesystems that reject chmod)."""
+    if sys.platform == "win32":
+        return
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def ensure_private_dir(path, secure=True):
+    """Create directory if needed and tighten to 0700 on POSIX when secure=True."""
+    if not path:
+        return
+    if sys.platform != "win32" and secure:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        _chmod_safe(path, 0o700)
+    else:
+        os.makedirs(path, exist_ok=True)
+
+
+def atomic_write_json(path, data, secure=True, secure_dir=True):
+    """Atomically write JSON to disk with 0600 permissions on POSIX."""
+    parent = os.path.dirname(os.path.abspath(path))
+    ensure_private_dir(parent, secure=secure_dir)
+    fd, tmp_path = tempfile.mkstemp(prefix=".boinc_mon_tmp_", suffix=".json", dir=parent)
+    try:
+        if secure:
+            _chmod_safe(tmp_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        if secure:
+            _chmod_safe(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+        if secure:
+            _chmod_safe(path, 0o600)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _is_dir_writable(path):
@@ -56,13 +133,16 @@ def is_portable_mode():
 CONFIG_DIR = get_config_dir()
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
+DEFAULT_WINDOW_WIDTH = 1520
+DEFAULT_WINDOW_HEIGHT = 870
+
 DEFAULT_CONFIG = {
     "refresh_seconds": 2,
     "rpc_timeout_seconds": 4.0,
     "message_count": 6,
     "remember_window_size": False,
-    "window_width": 1440,
-    "window_height": 820,
+    "window_width": DEFAULT_WINDOW_WIDTH,
+    "window_height": DEFAULT_WINDOW_HEIGHT,
     "window_maximized": False,
     "ui_font_scale": 100,
     "log_font_size": 12,
@@ -101,13 +181,14 @@ DEFAULT_CONFIG = {
 
 def load_config():
     """Load config from ~/.config/boinc-watch/config.json with safe defaults."""
-    os.makedirs(CONFIG_DIR, exist_ok=True)
+    ensure_private_dir(CONFIG_DIR, secure=not is_portable_mode())
 
     if not os.path.isfile(CONFIG_PATH):
         cfg = json.loads(json.dumps(DEFAULT_CONFIG))
         save_config(cfg)
         return cfg
 
+    _chmod_safe(CONFIG_PATH, 0o600)
     try:
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             user_cfg = json.load(f)
@@ -130,10 +211,8 @@ def load_config():
     return merged
 
 def save_config(cfg):
-    """Write configuration dictionary cleanly to JSON."""
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
+    """Write configuration dictionary cleanly and atomically to JSON (0600 on POSIX)."""
+    atomic_write_json(CONFIG_PATH, cfg, secure=True, secure_dir=not is_portable_mode())
     try:
         from core import ssh_tunnel
         ssh_tunnel.register_hosts((cfg or {}).get("hosts", []))

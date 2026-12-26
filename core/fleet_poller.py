@@ -1,5 +1,42 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from core import boinc_actions, boinc_rpc, sys_info
+
+_MAX_FLEET_WORKERS = 16
+
+
+def _default_host_timeout(host_timeout=None):
+    if host_timeout is not None:
+        return max(0.05, float(host_timeout))
+    try:
+        rpc_t = float(boinc_rpc.get_rpc_timeout())
+    except Exception:
+        rpc_t = 4.0
+    return max(10.0, rpc_t * 3.0)
+
+
+def _run_isolated_pool(items, fn, timeout_fn, error_fn, host_timeout=None):
+    """Run fn(item) concurrently with hard per-batch deadline so stalled hosts never hang fleet."""
+    if not items:
+        return []
+    workers = min(_MAX_FLEET_WORKERS, len(items))
+    eff_timeout = _default_host_timeout(host_timeout)
+    pool = ThreadPoolExecutor(max_workers=workers)
+    futures = [pool.submit(fn, item) for item in items]
+    try:
+        wait_futures(futures, timeout=eff_timeout)
+        results = []
+        for item, fut in zip(items, futures):
+            if not fut.done():
+                fut.cancel()
+                results.append(timeout_fn(item))
+                continue
+            try:
+                results.append(fut.result(timeout=0))
+            except Exception as e:
+                results.append(error_fn(item, e))
+        return results
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _is_gpu_task(task):
@@ -7,50 +44,68 @@ def _is_gpu_task(task):
     return any(tok in res for tok in ("gpu", "nvidia", "amd", "ati", "opencl", "cuda"))
 
 
+def _make_offline_row(idx, host_cfg, err_msg="Unreachable"):
+    name = host_cfg.get("name") or host_cfg.get("host") or "Localhost"
+    h_addr = host_cfg.get("host")
+    return {
+        "idx": idx,
+        "name": name,
+        "host": h_addr or "localhost",
+        "online": False,
+        "error": err_msg or "Unreachable",
+        "running": 0,
+        "running_cpu": 0,
+        "running_gpu": 0,
+        "queued": 0,
+        "suspended": 0,
+        "ready": 0,
+        "total_tasks": 0,
+        "suspend_reason": "",
+        "errors": 0,
+        "deadline_alerts": 0,
+        "rac": 0.0,
+        "host_credit": 0.0,
+        "cpu_mode": "-",
+        "gpu_mode": "-",
+        "net_mode": "-",
+        "cpu_pct": None,
+        "mem_pct": None,
+        "max_temp": None,
+        "gpu_watts": None,
+    }
+
+
 def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
     name = host_cfg.get("name") or host_cfg.get("host") or "Localhost"
     h_addr = host_cfg.get("host")
     h_pass = host_cfg.get("passwd")
 
-    tasks, err = boinc_rpc.get_all_tasks(
-        cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_prefixes
-    )
+    try:
+        tasks, err = boinc_rpc.get_all_tasks(
+            cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_prefixes
+        )
+    except Exception as e:
+        return _make_offline_row(idx, host_cfg, str(e))
     if err or tasks is None:
-        return {
-            "idx": idx,
-            "name": name,
-            "host": h_addr or "localhost",
-            "online": False,
-            "error": err or "Unreachable",
-            "running": 0,
-            "running_cpu": 0,
-            "running_gpu": 0,
-            "queued": 0,
-            "suspended": 0,
-            "ready": 0,
-            "total_tasks": 0,
-            "suspend_reason": "",
-            "errors": 0,
-            "deadline_alerts": 0,
-            "rac": 0.0,
-            "host_credit": 0.0,
-            "cpu_mode": "-",
-            "gpu_mode": "-",
-            "net_mode": "-",
-            "cpu_pct": None,
-            "mem_pct": None,
-            "max_temp": None,
-            "gpu_watts": None,
-        }
+        return _make_offline_row(idx, host_cfg, err or "Unreachable")
 
-    projects = boinc_rpc.get_projects(cwd=data_dir, host=h_addr, passwd=h_pass)
-    cc_status = boinc_rpc.get_cc_status(cwd=data_dir, host=h_addr, passwd=h_pass)
+    try:
+        projects = boinc_rpc.get_projects(cwd=data_dir, host=h_addr, passwd=h_pass) or []
+    except Exception:
+        projects = []
+    try:
+        cc_status = boinc_rpc.get_cc_status(cwd=data_dir, host=h_addr, passwd=h_pass) or {}
+    except Exception:
+        cc_status = {}
 
     hw = None
     if host_cfg.get("ssh_enabled", True):
-        snap = sys_info.get_system_snapshot(host_cfg)
-        if isinstance(snap, dict) and not snap.get("ssh_error"):
-            hw = snap
+        try:
+            snap = sys_info.get_system_snapshot(host_cfg)
+            if isinstance(snap, dict) and not snap.get("ssh_error"):
+                hw = snap
+        except Exception:
+            hw = None
 
     running_tasks = [t for t in tasks if t["state_key"] == "running"]
     running = len(running_tasks)
@@ -107,31 +162,36 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
         "gpu_watts": watts if has_watts else None,
     }
 
-def poll_fleet(hosts, data_dir=None, custom_prefixes=None):
-    """Poll all configured BOINC hosts concurrently and return ordered summaries."""
+def poll_fleet(hosts, data_dir=None, custom_prefixes=None, host_timeout=None):
+    """Poll all configured BOINC hosts concurrently with per-host timeout isolation."""
     if not hosts:
         return []
-    workers = min(8, len(hosts))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(_poll_single_host, idx, h, data_dir, custom_prefixes)
-            for idx, h in enumerate(hosts)
-        ]
-        return [f.result() for f in futures]
+    indexed = list(enumerate(hosts))
+    return _run_isolated_pool(
+        indexed,
+        fn=lambda pair: _poll_single_host(pair[0], pair[1], data_dir, custom_prefixes),
+        timeout_fn=lambda pair: _make_offline_row(pair[0], pair[1], "Poll timed out"),
+        error_fn=lambda pair, exc: _make_offline_row(pair[0], pair[1], str(exc)),
+        host_timeout=host_timeout,
+    )
 
 
-def poll_fleet_tasks(hosts, data_dir=None, custom_prefixes=None):
+def poll_fleet_tasks(hosts, data_dir=None, custom_prefixes=None, host_timeout=None):
     """Aggregate tasks across all configured online hosts concurrently (BoincTasks-style)."""
     if not hosts:
         return [], 0, 0
 
-    def _one(idx, h_cfg):
+    def _one(pair):
+        idx, h_cfg = pair
         h_name = h_cfg.get("name") or h_cfg.get("host") or "Localhost"
         h_addr = h_cfg.get("host")
         h_pass = h_cfg.get("passwd")
-        tasks, err = boinc_rpc.get_all_tasks(
-            cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_prefixes
-        )
+        try:
+            tasks, err = boinc_rpc.get_all_tasks(
+                cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_prefixes
+            )
+        except Exception:
+            return False, []
         if err or tasks is None:
             return False, []
         annotated = []
@@ -144,24 +204,29 @@ def poll_fleet_tasks(hosts, data_dir=None, custom_prefixes=None):
             annotated.append(item)
         return True, annotated
 
-    with ThreadPoolExecutor(max_workers=min(8, len(hosts))) as pool:
-        futures = [pool.submit(_one, idx, h) for idx, h in enumerate(hosts)]
-        combined = []
-        online = 0
-        for f in futures:
-            ok, items = f.result()
-            if ok:
-                online += 1
-                combined.extend(items)
+    rows = _run_isolated_pool(
+        list(enumerate(hosts)),
+        fn=_one,
+        timeout_fn=lambda _pair: (False, []),
+        error_fn=lambda _pair, _exc: (False, []),
+        host_timeout=host_timeout,
+    )
+    combined = []
+    online = 0
+    for ok, items in rows:
+        if ok:
+            online += 1
+            combined.extend(items)
     return combined, online, len(hosts)
 
 
-def poll_fleet_transfers(hosts, data_dir=None):
+def poll_fleet_transfers(hosts, data_dir=None, host_timeout=None):
     """Aggregate active & pending file transfers across all configured hosts concurrently."""
     if not hosts:
         return [], 0, 0
 
-    def _one(idx, h_cfg):
+    def _one(pair):
+        idx, h_cfg = pair
         h_name = h_cfg.get("name") or h_cfg.get("host") or "Localhost"
         h_addr = h_cfg.get("host")
         h_pass = h_cfg.get("passwd")
@@ -181,33 +246,41 @@ def poll_fleet_transfers(hosts, data_dir=None):
             annotated.append(item)
         return True, annotated
 
-    with ThreadPoolExecutor(max_workers=min(8, len(hosts))) as pool:
-        futures = [pool.submit(_one, idx, h) for idx, h in enumerate(hosts)]
-        combined = []
-        online = 0
-        for f in futures:
-            ok, items = f.result()
-            if ok:
-                online += 1
-                combined.extend(items)
+    rows = _run_isolated_pool(
+        list(enumerate(hosts)),
+        fn=_one,
+        timeout_fn=lambda _pair: (False, []),
+        error_fn=lambda _pair, _exc: (False, []),
+        host_timeout=host_timeout,
+    )
+    combined = []
+    online = 0
+    for ok, items in rows:
+        if ok:
+            online += 1
+            combined.extend(items)
     return combined, online, len(hosts)
 
 
-def poll_fleet_messages(hosts, data_dir=None, limit=80):
+def poll_fleet_messages(hosts, data_dir=None, limit=80, host_timeout=None):
     """Merge chronological BOINC Event Log messages across all configured hosts."""
     if not hosts:
         return []
     lim = max(10, int(limit or 80))
     per_host = max(25, lim)
 
-    def _one(idx, h_cfg):
+    def _one(pair):
+        idx, h_cfg = pair
         h_name = h_cfg.get("name") or h_cfg.get("host") or "Localhost"
-        msgs = boinc_rpc.get_messages(
-            cwd=data_dir,
-            host=h_cfg.get("host"),
-            passwd=h_cfg.get("passwd"),
-            limit=per_host,
-        )
+        try:
+            msgs = boinc_rpc.get_messages(
+                cwd=data_dir,
+                host=h_cfg.get("host"),
+                passwd=h_cfg.get("passwd"),
+                limit=per_host,
+            )
+        except Exception:
+            return []
         out = []
         for m in (msgs or []):
             item = dict(m)
@@ -216,11 +289,16 @@ def poll_fleet_messages(hosts, data_dir=None, limit=80):
             out.append(item)
         return out
 
-    with ThreadPoolExecutor(max_workers=min(8, len(hosts))) as pool:
-        futures = [pool.submit(_one, idx, h) for idx, h in enumerate(hosts)]
-        merged = []
-        for f in futures:
-            merged.extend(f.result())
+    rows = _run_isolated_pool(
+        list(enumerate(hosts)),
+        fn=_one,
+        timeout_fn=lambda _pair: [],
+        error_fn=lambda _pair, _exc: [],
+        host_timeout=host_timeout,
+    )
+    merged = []
+    for chunk in rows:
+        merged.extend(chunk)
 
     merged.sort(key=lambda m: (float(m.get("ts") or 0.0), int(m.get("seq") or 0), int(m.get("host_idx") or 0)))
     return merged[-lim:]
@@ -422,7 +500,7 @@ def _run_single_host_bulk(idx, host_cfg, action, mode, data_dir):
     }
 
 
-def bulk_fleet_action(hosts, action, mode=None, data_dir=None, online_indices=None):
+def bulk_fleet_action(hosts, action, mode=None, data_dir=None, online_indices=None, host_timeout=None):
     """Execute a bulk BOINC action concurrently across online (or all) fleet hosts."""
     if action not in VALID_BULK_ACTIONS:
         return {
@@ -463,13 +541,23 @@ def bulk_fleet_action(hosts, action, mode=None, data_dir=None, online_indices=No
             "summary": "No online hosts",
         }
 
-    workers = min(8, len(targets))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(_run_single_host_bulk, idx, h, action, norm_mode, data_dir)
-            for idx, h in targets
-        ]
-        results = [f.result() for f in futures]
+    def _fail_row(pair, msg):
+        idx, h = pair
+        return {
+            "idx": idx,
+            "name": h.get("name") or h.get("host") or "Localhost",
+            "host": h.get("host") or "localhost",
+            "ok": False,
+            "msg": msg,
+        }
+
+    results = _run_isolated_pool(
+        targets,
+        fn=lambda pair: _run_single_host_bulk(pair[0], pair[1], action, norm_mode, data_dir),
+        timeout_fn=lambda pair: _fail_row(pair, "Timed out"),
+        error_fn=lambda pair, exc: _fail_row(pair, str(exc)),
+        host_timeout=host_timeout,
+    )
 
     ok_count = sum(1 for r in results if r["ok"])
     fail_count = len(results) - ok_count
