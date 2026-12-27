@@ -136,6 +136,16 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 DEFAULT_WINDOW_WIDTH = 1520
 DEFAULT_WINDOW_HEIGHT = 870
 
+OPTIONAL_TASK_COLUMNS = (
+    ("cpu_eff", "CPU Eff %", "CPU efficiency percentage (CPU time / elapsed time)"),
+    ("ckpt_age", "Ckpt Age", "Uncheckpointed CPU time since last checkpoint"),
+    ("ram", "RAM (WSS)", "Working Set Size (physical memory used by task)"),
+    ("swap", "Swap", "Virtual / pagefile memory used by task"),
+    ("priority", "Priority", "Project scheduling priority / debt"),
+)
+
+DEFAULT_TASK_COLUMNS = {key: False for key, _lbl, _desc in OPTIONAL_TASK_COLUMNS}
+
 DEFAULT_CONFIG = {
     "refresh_seconds": 2,
     "rpc_timeout_seconds": 4.0,
@@ -164,6 +174,8 @@ DEFAULT_CONFIG = {
     "history_max_entries": 5000,
     "automation_enabled": True,
     "automation_rules": [],
+    "task_columns": dict(DEFAULT_TASK_COLUMNS),
+    "highlight_low_efficiency": True,
     "theme": {
         "preset": "Xed Cobalt",
         "bg_hex": "#001b33",
@@ -201,9 +213,13 @@ def load_config():
         return json.loads(json.dumps(DEFAULT_CONFIG))
 
     merged = json.loads(json.dumps(DEFAULT_CONFIG))
-    merged.update({k: v for k, v in user_cfg.items() if k != "theme"})
+    merged.update({k: v for k, v in user_cfg.items() if k not in ("theme", "task_columns")})
     if isinstance(user_cfg.get("theme"), dict):
         merged["theme"].update(user_cfg["theme"])
+    if isinstance(user_cfg.get("task_columns"), dict):
+        for col_key in DEFAULT_TASK_COLUMNS:
+            if col_key in user_cfg["task_columns"]:
+                merged["task_columns"][col_key] = bool(user_cfg["task_columns"][col_key])
     if not merged.get("hosts"):
         merged["hosts"] = DEFAULT_CONFIG["hosts"]
     if not isinstance(merged.get("saved_projects"), list):

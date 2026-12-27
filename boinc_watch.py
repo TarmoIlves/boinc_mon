@@ -23,6 +23,7 @@ from cli.terminal_props import (
     prompt_log_search,
     prompt_project_properties,
     prompt_select_host,
+    prompt_task_columns,
     prompt_task_search,
     show_disk_usage,
     show_help_screen,
@@ -1069,6 +1070,8 @@ def main():
                     old_settings,
                     lambda: prompt_app_config(projects, active, data_dir=data_dir, hosts=hosts),
                 )
+            elif action == "TASK_COLUMNS":
+                notice = _cooked_input(fd, old_settings, lambda: prompt_task_columns(cfg))
             elif action == "SHUTDOWN_CLIENT" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_shutdown_client(active, data_dir))
             elif action == "FLEET_BULK":

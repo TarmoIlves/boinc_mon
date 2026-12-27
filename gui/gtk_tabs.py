@@ -2,8 +2,69 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
-from core.boinc_rpc import format_app_version, format_deadline_short, task_deadline_alert
+from core.boinc_rpc import (
+    format_app_version,
+    format_cpu_eff,
+    format_deadline_short,
+    format_mb_compact,
+    task_deadline_alert,
+    task_efficiency_level,
+)
 from gui.gtk_theme import clear_box, get_project_hex
+
+_OPT_COL_SPECS = (
+    ("cpu_eff", "CPU EFF", "eff"),
+    ("ckpt_age", "CKPT AGE", "ckpt_age"),
+    ("ram", "RAM", "ram"),
+    ("swap", "SWAP", "swap"),
+    ("priority", "PRIORITY", "priority"),
+)
+
+
+def _active_optional_cols(task_columns):
+    if not isinstance(task_columns, dict):
+        return []
+    return [(k, title, skey) for k, title, skey in _OPT_COL_SPECS if task_columns.get(k)]
+
+
+def _apply_optional_cell(lbl, col_key, task, highlight_eff=True):
+    for cls in ("muted", "accent", "status-ok", "status-warn", "status-err"):
+        lbl.remove_css_class(cls)
+    if col_key == "cpu_eff":
+        txt = task.get("cpu_eff_str") or format_cpu_eff(task.get("cpu_eff_pct"))
+        lbl.set_text(txt)
+        lvl = task_efficiency_level(task)
+        if lvl == "good":
+            lbl.add_css_class("status-ok")
+        elif lvl == "low" and highlight_eff:
+            lbl.add_css_class("status-warn")
+        else:
+            lbl.add_css_class("muted")
+        lbl.set_tooltip_text(f"CPU efficiency: {txt} (CPU {task.get('cpu', '-')} / Elapsed {task.get('elapsed', '-')})")
+    elif col_key == "ckpt_age":
+        txt = task.get("ckpt_age") or "-"
+        lbl.set_text(txt)
+        age_sec = task.get("ckpt_age_sec")
+        if age_sec is not None and age_sec >= 1800.0:
+            lbl.add_css_class("status-warn")
+        else:
+            lbl.add_css_class("muted")
+        lbl.set_tooltip_text(f"Uncheckpointed CPU time: {txt}")
+    elif col_key == "ram":
+        txt = task.get("ram_str") or format_mb_compact(task.get("wss_mb"))
+        lbl.set_text(txt)
+        lbl.add_css_class("muted")
+        lbl.set_tooltip_text(f"Working Set (RAM): {task.get('wss_mb', 0.0):.1f} MB")
+    elif col_key == "swap":
+        txt = task.get("swap_str") or format_mb_compact(task.get("swap_mb"))
+        lbl.set_text(txt)
+        lbl.add_css_class("muted")
+        lbl.set_tooltip_text(f"Virtual / Swap: {task.get('swap_mb', 0.0):.1f} MB")
+    elif col_key == "priority":
+        txt = task.get("proj_priority_str") or "-"
+        lbl.set_text(txt)
+        lbl.add_css_class("muted")
+        lbl.set_tooltip_text(f"Project scheduling priority: {txt}")
 
 
 def _make_col_header(title, align, expand, sort_key=None, sort_state=("default", False), on_sort=None):
@@ -54,6 +115,7 @@ class RunningTasksPanel(Gtk.Box):
         self._widgets = {}
         self._hdr_btns = {}
         self._size_groups = []
+        self._opt_col_sig = ()
         self._built = False
 
         self.hdr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -70,10 +132,11 @@ class RunningTasksPanel(Gtk.Box):
         self._widgets.clear()
         self._hdr_btns.clear()
         self._size_groups = []
+        self._opt_col_sig = ()
         self._built = False
         clear_box(self.hdr_box)
 
-    def update(self, running, sort_state=("default", False)):
+    def update(self, running, sort_state=("default", False), task_columns=None, highlight_eff=True):
         if not running:
             self.reset()
             clear_box(self.container)
@@ -81,6 +144,8 @@ class RunningTasksPanel(Gtk.Box):
             return
 
         keys = [t["name"] for t in running]
+        opt_cols = _active_optional_cols(task_columns)
+        opt_sig = tuple(k for k, _t, _s in opt_cols)
         headers = [
             ("APPLICATION", 0, False, "app"),
             ("TASK NAME", 0, True, "name"),
@@ -89,12 +154,17 @@ class RunningTasksPanel(Gtk.Box):
             ("ELAPSED", 1, False, "elapsed"),
             ("CPU TIME", 1, False, "cpu"),
             ("REMAINING", 1, False, "remaining"),
+        ]
+        for _ck, c_title, c_skey in opt_cols:
+            headers.append((c_title, 1, False, c_skey))
+        headers.extend([
             ("DEADLINE", 1, False, "deadline"),
             ("ACTIONS", 0.5, False, None),
-        ]
-        if (not self._built) or list(self._widgets.keys()) != keys:
+        ])
+        if (not self._built) or list(self._widgets.keys()) != keys or opt_sig != self._opt_col_sig:
             self._widgets.clear()
             self._hdr_btns.clear()
+            self._opt_col_sig = opt_sig
             clear_box(self.hdr_box)
             clear_box(self.container)
 
@@ -152,6 +222,11 @@ class RunningTasksPanel(Gtk.Box):
                 lbl_rem.add_css_class("accent")
                 lbl_dl = Gtk.Label(xalign=1)
                 lbl_dl.add_css_class("muted")
+                opt_lbls = {}
+                for ck, _ct, _cs in opt_cols:
+                    ol = Gtk.Label(xalign=1)
+                    ol.add_css_class("muted")
+                    opt_lbls[ck] = ol
 
                 act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
                 btn_info = Gtk.Button(label="ℹ")
@@ -170,10 +245,14 @@ class RunningTasksPanel(Gtk.Box):
                 act_box.append(btn_sus)
                 act_box.append(btn_ab)
 
+                row_widgets = [lbl_app, lbl_name, lbl_res, pbar, lbl_el, lbl_cpu, lbl_rem]
+                row_widgets.extend(opt_lbls[ck] for ck, _ct, _cs in opt_cols)
+                row_widgets.extend([lbl_dl, act_box])
+
                 row_classes = ("table-row", "table-row-alt") if (idx % 2 == 1) else ("table-row",)
                 _append_aligned_row(
                     self.container,
-                    (lbl_app, lbl_name, lbl_res, pbar, lbl_el, lbl_cpu, lbl_rem, lbl_dl, act_box),
+                    row_widgets,
                     sgs,
                     spacing=14,
                     css_classes=row_classes,
@@ -187,6 +266,7 @@ class RunningTasksPanel(Gtk.Box):
                     "cpu": lbl_cpu,
                     "rem": lbl_rem,
                     "dl": lbl_dl,
+                    "opt": opt_lbls,
                 }
 
             self._built = True
@@ -211,6 +291,8 @@ class RunningTasksPanel(Gtk.Box):
             w["pbar"].add_css_class("prog-low" if pct < 25 else ("prog-mid" if pct < 75 else "prog-high"))
             w["el"].set_text(t["elapsed"])
             w["cpu"].set_text(t["cpu"])
+            for ck, ol in w.get("opt", {}).items():
+                _apply_optional_cell(ol, ck, t, highlight_eff=highlight_eff)
             dl_alert = task_deadline_alert(t)
             dl_short = t.get("deadline_short") or format_deadline_short(t.get("deadline_ts"))
             for cls in ("accent", "status-warn", "status-err"):
@@ -260,6 +342,8 @@ def populate_tasks_grid(
     on_toggle_all=None,
     show_host=False,
     header_container=None,
+    task_columns=None,
+    highlight_eff=True,
 ):
     clear_box(container)
     if header_container is not None:
@@ -270,6 +354,7 @@ def populate_tasks_grid(
         return
 
     use_select = selected_keys is not None and on_toggle_select is not None
+    opt_cols = _active_optional_cols(task_columns)
     headers = []
     if show_host:
         headers.append(("HOST", 0, False, "host"))
@@ -280,6 +365,10 @@ def populate_tasks_grid(
         ("STATE", 0, False, "state"),
         ("PROGRESS", 0.5, False, "progress"),
         ("REMAINING", 1, False, "remaining"),
+    ])
+    for _ck, c_title, c_skey in opt_cols:
+        headers.append((c_title, 1, False, c_skey))
+    headers.extend([
         ("DEADLINE", 1, False, "deadline"),
         ("ACTIONS", 0.5, False, None),
     ])
@@ -404,7 +493,15 @@ def populate_tasks_grid(
         act_box.append(btn_toggle)
         act_box.append(btn_abort)
 
-        row_widgets.extend([lbl_app, lbl_name, lbl_res, lbl_st, pbar, lbl_rem, lbl_dl, act_box])
+        opt_cells = []
+        for ck, _ct, _cs in opt_cols:
+            ol = Gtk.Label(xalign=1)
+            _apply_optional_cell(ol, ck, t, highlight_eff=highlight_eff)
+            opt_cells.append(ol)
+
+        row_widgets.extend([lbl_app, lbl_name, lbl_res, lbl_st, pbar, lbl_rem])
+        row_widgets.extend(opt_cells)
+        row_widgets.extend([lbl_dl, act_box])
         row_classes = ("table-row", "table-row-alt") if (idx % 2 == 1) else ("table-row",)
         _append_aligned_row(container, row_widgets, sgs, spacing=12, css_classes=row_classes)
 

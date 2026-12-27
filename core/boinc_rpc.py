@@ -70,11 +70,20 @@ TASK_FILTER_LABELS = {
     "error": "Error",
 }
 
-TASK_SORT_MODES = ("default", "host", "app", "name", "state", "progress", "elapsed", "cpu", "remaining", "deadline")
+TASK_SORT_MODES = (
+    "default", "host", "app", "name", "state", "progress",
+    "elapsed", "cpu", "remaining", "deadline",
+    "eff", "ckpt_age", "ram", "swap", "priority",
+)
 TASK_SORT_DEFAULT_DESC = {
     "progress": True,
     "elapsed": True,
     "cpu": True,
+    "eff": True,
+    "ckpt_age": True,
+    "ram": True,
+    "swap": True,
+    "priority": True,
 }
 
 STATS_METRICS = ("host_total", "host_rac", "user_total", "user_rac")
@@ -323,7 +332,65 @@ def filter_and_sort_tasks(tasks, state_filter="all", sort_key="default", sort_de
             key=lambda t: float(t.get("deadline_ts") or 0.0) if float(t.get("deadline_ts") or 0.0) > 0 else float("inf"),
             reverse=rev,
         )
+    elif s_mode == "eff":
+        out.sort(
+            key=lambda t: float(t["cpu_eff_pct"]) if t.get("cpu_eff_pct") is not None else (-1.0 if rev else 99999.0),
+            reverse=rev,
+        )
+    elif s_mode == "ckpt_age":
+        out.sort(
+            key=lambda t: float(t["ckpt_age_sec"]) if t.get("ckpt_age_sec") is not None else (-1.0 if rev else 99999999.0),
+            reverse=rev,
+        )
+    elif s_mode == "ram":
+        out.sort(key=lambda t: float(t.get("wss_mb") or 0.0), reverse=rev)
+    elif s_mode == "swap":
+        out.sort(key=lambda t: float(t.get("swap_mb") or 0.0), reverse=rev)
+    elif s_mode == "priority":
+        out.sort(
+            key=lambda t: float(t["proj_priority_raw"]) if t.get("proj_priority_raw") is not None else (-99999.0 if rev else 99999.0),
+            reverse=rev,
+        )
     return out
+
+
+def format_mb_compact(mb_val):
+    """Format memory size in MB into compact table string ('245M', '1.4G', or '-')."""
+    v = to_float(mb_val, 0.0)
+    if v <= 0.05:
+        return "-"
+    if v >= 1024.0:
+        return f"{v / 1024.0:.1f}G"
+    return f"{v:.0f}M"
+
+
+def format_cpu_eff(eff_pct):
+    """Format CPU efficiency % into compact string ('98.4%', '385%', or '-')."""
+    if eff_pct is None:
+        return "-"
+    v = max(0.0, float(eff_pct))
+    if v >= 100.0:
+        return f"{v:.0f}%"
+    return f"{v:.1f}%"
+
+
+def is_gpu_task(task):
+    res = (task.get("resources") or "").lower() if isinstance(task, dict) else ""
+    return any(tok in res for tok in ("gpu", "nvidia", "amd", "ati", "opencl", "cuda"))
+
+
+def task_efficiency_level(task):
+    """Return 'good' (>=85% CPU), 'low' (<50% CPU on non-GPU task >=60s), or 'neutral'."""
+    if not isinstance(task, dict) or is_gpu_task(task):
+        return "neutral"
+    eff = task.get("cpu_eff_pct")
+    if eff is None:
+        return "neutral"
+    if eff >= 85.0:
+        return "good"
+    if eff < 50.0 and to_float(task.get("elapsed_sec"), 0.0) >= 60.0:
+        return "low"
+    return "neutral"
 
 _MSG_ERR_RE = re.compile(
     r"\b(?:failed|failure|error|errors|aborted|aborting|cannot|couldn't|checksum|absent|missing|corrupt|denied|unauthorized|unrecoverable|panic|sigsegv)\b"
@@ -691,6 +758,8 @@ def get_projects(cwd=None, host=None, passwd=None):
         disk_b = to_float(tag("disk_usage", "0"))
         min_rpc = to_float(tag("min_rpc_time", "0"))
         defer_sec = max(0.0, min_rpc - now)
+        sched_prio_raw = to_float(tag("sched_priority", "0"))
+        rec_raw = to_float(tag("rec", "0"))
 
         gui_urls = []
         seen_urls = set()
@@ -744,6 +813,10 @@ def get_projects(cwd=None, host=None, passwd=None):
             "jobs_ok": tag("njobs_success", "0"),
             "jobs_err": tag("njobs_error", "0"),
             "backoff": fmt_seconds(defer_sec) if defer_sec > 1 else "Ready",
+            "sched_priority_raw": sched_prio_raw,
+            "sched_priority": f"{sched_prio_raw:+.2f}",
+            "rec_raw": rec_raw,
+            "rec": fmt_credit(rec_raw),
             "status_key": status_key,
             "status_label": status_label,
             "gui_urls": gui_urls,
@@ -815,11 +888,17 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
 
     wu_to_app, ver_to_app = _parse_client_state_app_maps(root)
     proj_names = {}
+    proj_priorities = {}
     for p_el in root.findall("project"):
         p_url = (p_el.findtext("master_url") or "").strip()
         p_name = (p_el.findtext("project_name") or "").strip()
-        if p_url and p_name:
-            proj_names[p_url.rstrip("/")] = p_name
+        if p_url:
+            norm_u = p_url.rstrip("/")
+            if p_name:
+                proj_names[norm_u] = p_name
+            sp_txt = (p_el.findtext("sched_priority") or "").strip()
+            if sp_txt:
+                proj_priorities[norm_u] = to_float(sp_txt, 0.0)
     all_tasks = []
 
     for r_el in root.findall("result"):
@@ -886,6 +965,12 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             name, wu_name, ver_num, project_url, wu_to_app, ver_to_app, custom_prefixes
         )
 
+        wss_mb = wss_bytes / (1024 ** 2)
+        swap_mb = swap_bytes / (1024 ** 2)
+        ckpt_age_sec = max(0.0, cpu_sec - ckpt_sec) if at_el is not None else None
+        cpu_eff_pct = ((cpu_sec / elapsed_sec) * 100.0) if elapsed_sec >= 5.0 else None
+        p_prio = proj_priorities.get(project_url.rstrip("/"))
+
         all_tasks.append({
             "app": app_resolved,
             "app_display": format_app_label(app_resolved, ver_num),
@@ -908,6 +993,12 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "elapsed_sec": elapsed_sec,
             "cpu_sec": cpu_sec,
             "ckpt_sec": ckpt_sec,
+            "ckpt_age_sec": ckpt_age_sec,
+            "ckpt_age": fmt_seconds(ckpt_age_sec) if ckpt_age_sec is not None else "-",
+            "cpu_eff_pct": round(cpu_eff_pct, 1) if cpu_eff_pct is not None else None,
+            "cpu_eff_str": format_cpu_eff(cpu_eff_pct),
+            "proj_priority_raw": p_prio,
+            "proj_priority_str": f"{p_prio:+.2f}" if p_prio is not None else "-",
             "remaining_sec": rem_sec,
             "elapsed": fmt_seconds(elapsed_sec),
             "cpu": fmt_seconds(cpu_sec),
@@ -918,8 +1009,10 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "deadline": deadline,
             "deadline_short": deadline_short,
             "deadline_ts": deadline_ts,
-            "wss_mb": wss_bytes / (1024 ** 2),
-            "swap_mb": swap_bytes / (1024 ** 2),
+            "wss_mb": wss_mb,
+            "swap_mb": swap_mb,
+            "ram_str": format_mb_compact(wss_mb),
+            "swap_str": format_mb_compact(swap_mb),
         })
 
     return all_tasks, None

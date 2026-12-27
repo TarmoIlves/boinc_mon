@@ -9,12 +9,15 @@ from core.boinc_rpc import (
     fmt_credit_compact,
     fmt_snooze,
     format_app_label,
+    format_cpu_eff,
     format_deadline_short,
+    format_mb_compact,
     resolve_message_severity,
     severity_badge,
     summarize_suspend_reasons,
     task_alert_summary,
     task_deadline_alert,
+    task_efficiency_level,
 )
 from core.fleet_poller import sort_fleet_rows, summarize_fleet
 from core.ssh_telemetry import format_cores_threads
@@ -60,6 +63,57 @@ from cli.terminal_theme import (
 )
 
 TABS = ["1: Running", "2: All Tasks", "3: Transfers", "4: Fleet", "5: History"]
+
+_TUI_OPT_COL_SPECS = (
+    ("cpu_eff", "EFF", 6, "eff"),
+    ("ckpt_age", "CKPT", 8, "ckpt_age"),
+    ("ram", "RAM", 6, "ram"),
+    ("swap", "SWAP", 6, "swap"),
+    ("priority", "PRIO", 6, "priority"),
+)
+
+
+def _select_tui_opt_cols(cfg, extra_budget):
+    """Pick enabled optional task columns that fit within extra_budget without shrinking TASK NAME."""
+    tc = cfg.get("task_columns") if isinstance(cfg, dict) else None
+    if not isinstance(tc, dict) or extra_budget <= 0:
+        return []
+    chosen = []
+    used = 0
+    for key, title, width, skey in _TUI_OPT_COL_SPECS:
+        if not tc.get(key):
+            continue
+        cost = width + 1
+        if used + cost <= extra_budget:
+            chosen.append((key, title, width, skey))
+            used += cost
+    return chosen
+
+
+def _render_tui_opt_cells(task, opt_cols, highlight_eff=True):
+    if not opt_cols:
+        return ""
+    parts = []
+    for key, _title, width, _skey in opt_cols:
+        if key == "cpu_eff":
+            txt = task.get("cpu_eff_str") or format_cpu_eff(task.get("cpu_eff_pct"))
+            lvl = task_efficiency_level(task)
+            col = GREEN if lvl == "good" else (f"{BOLD}{YELLOW}" if (lvl == "low" and highlight_eff) else GRAY)
+        elif key == "ckpt_age":
+            txt = task.get("ckpt_age") or "-"
+            age_s = task.get("ckpt_age_sec")
+            col = f"{BOLD}{YELLOW}" if (age_s is not None and age_s >= 1800.0) else GRAY
+        elif key == "ram":
+            txt = task.get("ram_str") or format_mb_compact(task.get("wss_mb"))
+            col = CYAN if txt != "-" else GRAY
+        elif key == "swap":
+            txt = task.get("swap_str") or format_mb_compact(task.get("swap_mb"))
+            col = GRAY
+        else:
+            txt = task.get("proj_priority_str") or "-"
+            col = GRAY
+        parts.append(f" {col}{truncate(txt, width):>{width}}{RESET}")
+    return "".join(parts)
 
 def _pad_ansi(colored_str, target_width):
     pad = max(0, target_width - visible_width(colored_str))
@@ -405,7 +459,11 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     res_w = 11 if show_res_col else 0
                     show_dl_col = target_w >= 130
                     dl_w = 12 if show_dl_col else 0
-                    name_w = max(14, target_w - 91 - (res_w + 1 if show_res_col else 0) - (dl_w + 1 if show_dl_col else 0))
+                    base_used = 91 + (res_w + 1 if show_res_col else 0) + (dl_w + 1 if show_dl_col else 0)
+                    opt_cols = _select_tui_opt_cols(cfg, target_w - base_used - 16)
+                    opt_w = sum(w + 1 for _k, _t, w, _s in opt_cols)
+                    name_w = max(14, target_w - base_used - opt_w)
+                    hl_eff = bool(cfg.get("highlight_low_efficiency", True))
                     hdr_row_num = len(rows) + 2
                     run_cols = [
                         ("APPLICATION", 24, "left", "app"),
@@ -419,6 +477,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         ("CPU TIME", 11, "right", "cpu"),
                         ("REMAINING", 11, "right", "remaining"),
                     ])
+                    for _ok, ot, ow, oskey in opt_cols:
+                        run_cols.append((ot, ow, "right", oskey))
                     if show_dl_col:
                         run_cols.append(("DEADLINE", dl_w, "right", "deadline"))
                     rows.append(
@@ -442,6 +502,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         dl_alert = task_deadline_alert(t)
                         rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
                         rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
+                        opt_part = _render_tui_opt_cells(t, opt_cols, highlight_eff=hl_eff)
                         dl_part = ""
                         if show_dl_col:
                             dl_s = t.get("deadline_short") or format_deadline_short(t.get("deadline_ts"))
@@ -450,7 +511,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         rows.append(
                             _zebra_row(
                                 f"{sel}{app_col} {name_col}{res_part} {bar} "
-                                f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}{dl_part}",
+                                f"{WHITE}{t['elapsed']:>11}{RESET} {GRAY}{t['cpu']:>11}{RESET} {rem_col}{rem_txt:>11}{RESET}{opt_part}{dl_part}",
                                 r_i - start,
                                 alt_bg,
                             )
@@ -466,7 +527,11 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                     res_w = 11 if show_res_col else 0
                     show_dl_col = target_w >= (136 if show_host_col else 122)
                     dl_w = 12 if show_dl_col else 0
-                    all_name_w = max(14, target_w - 81 - (host_w + 1 if show_host_col else 0) - (res_w + 1 if show_res_col else 0) - (dl_w + 1 if show_dl_col else 0))
+                    base_all_used = 81 + (host_w + 1 if show_host_col else 0) + (res_w + 1 if show_res_col else 0) + (dl_w + 1 if show_dl_col else 0)
+                    opt_cols = _select_tui_opt_cols(cfg, target_w - base_all_used - 16)
+                    opt_w = sum(w + 1 for _k, _t, w, _s in opt_cols)
+                    all_name_w = max(14, target_w - base_all_used - opt_w)
+                    hl_eff = bool(cfg.get("highlight_low_efficiency", True))
                     hdr_row_num = len(rows) + 2
                     all_cols = []
                     if show_host_col:
@@ -482,6 +547,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         ("PROGRESS", 29, "left", "progress"),
                         ("REMAINING", 11, "right", "remaining"),
                     ])
+                    for _ok, ot, ow, oskey in opt_cols:
+                        all_cols.append((ot, ow, "right", oskey))
                     if show_dl_col:
                         all_cols.append(("DEADLINE", dl_w, "right", "deadline"))
                     rows.append(
@@ -524,6 +591,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         dl_alert = task_deadline_alert(t)
                         rem_txt = f"!{t['remaining']}" if dl_alert else t["remaining"]
                         rem_col = f"{BOLD}{RED}" if dl_alert == "critical" else (f"{BOLD}{YELLOW}" if dl_alert == "warn" else CYAN)
+                        opt_part = _render_tui_opt_cells(t, opt_cols, highlight_eff=hl_eff)
                         dl_part = ""
                         if show_dl_col:
                             dl_s = t.get("deadline_short") or format_deadline_short(t.get("deadline_ts"))
@@ -532,7 +600,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                         rows.append(
                             _zebra_row(
                                 f"{sel}{host_part}{app_col} {name_col}{res_part} {st_col}{t['state_label']:<16}{RESET} "
-                                f"{bar} {rem_col}{rem_txt:>11}{RESET}{dl_part}",
+                                f"{bar} {rem_col}{rem_txt:>11}{RESET}{opt_part}{dl_part}",
                                 r_i - start,
                                 alt_bg,
                             )

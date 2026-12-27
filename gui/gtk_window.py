@@ -765,7 +765,12 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _render_running_tasks(self):
         s_key, s_desc = self._task_sort["running"]
         shown = boinc_rpc.filter_and_sort_tasks(self._last_running_tasks, "all", s_key, s_desc)
-        self.running_panel.update(shown, sort_state=(s_key, s_desc))
+        self.running_panel.update(
+            shown,
+            sort_state=(s_key, s_desc),
+            task_columns=self.cfg.get("task_columns"),
+            highlight_eff=bool(self.cfg.get("highlight_low_efficiency", True)),
+        )
 
     def _render_all_tasks(self):
         inc_host = self._all_hosts_tasks_mode
@@ -797,6 +802,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             on_toggle_all=self._on_toggle_all_tasks,
             show_host=inc_host,
             header_container=self.all_tasks_hdr,
+            task_columns=self.cfg.get("task_columns"),
+            highlight_eff=bool(self.cfg.get("highlight_low_efficiency", True)),
         )
 
     def _active_host(self):

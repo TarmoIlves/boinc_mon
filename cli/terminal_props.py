@@ -58,11 +58,13 @@ def show_task_properties(task):
         ("State", f"{task.get('state_label', '')} ({task.get('fraction', 0.0) * 100:.2f}%)"),
         ("Elapsed Time", task.get("elapsed", "0:00:00")),
         ("CPU Time", task.get("cpu", "0:00:00")),
+        ("CPU Efficiency", task.get("cpu_eff_str") or boinc_rpc.format_cpu_eff(task.get("cpu_eff_pct"))),
         ("Checkpoint CPU Time", f"{task.get('checkpoint', '0:00:00')} (uncheckpointed: {boinc_rpc.fmt_seconds(unckpt_sec)})"),
         ("Remaining Time", task.get("remaining", "0:00:00")),
         ("Report Deadline", task.get("deadline", "N/A")),
         ("Slot / PID", f"Slot {task.get('slot', '-')}  |  PID {task.get('pid', '-')}"),
         ("Memory (RSS / Swap)", f"{task.get('wss_mb', 0.0):.1f} MB  /  {task.get('swap_mb', 0.0):.1f} MB"),
+        ("Project Priority", task.get("proj_priority_str", "-")),
     ])
     print("\033[2J\033[H", end="")
     print(f"{BOLD}{CYAN}ℹ TASK PROPERTIES{RESET}\n")
@@ -152,6 +154,52 @@ def prompt_clear_history(total_count, host_scope=None):
     removed = task_history.clear_history(host_name=host_scope)
     return f"Cleared {removed} history record(s)"
 
+
+def prompt_task_columns(cfg):
+    """Interactive TUI toggle menu for optional task metric columns (1:1 parity with GTK 4)."""
+    cols = dict(config_manager.DEFAULT_TASK_COLUMNS)
+    if isinstance(cfg.get("task_columns"), dict):
+        for k in cols:
+            if k in cfg["task_columns"]:
+                cols[k] = bool(cfg["task_columns"][k])
+    hl_eff = bool(cfg.get("highlight_low_efficiency", True))
+    specs = config_manager.OPTIONAL_TASK_COLUMNS
+    notice = ""
+
+    while True:
+        print("\033[2J\033[H", end="")
+        print(f"{BOLD}{CYAN}📊 CUSTOMIZABLE TASK COLUMNS & EFFICIENCY METRICS{RESET}\n")
+        if notice:
+            print(f"  {BOLD}{CYAN}[{notice}]{RESET}\n")
+            notice = ""
+        for idx, (col_k, col_lbl, col_desc) in enumerate(specs, 1):
+            st = f"{GREEN}[ON ]{RESET}" if cols[col_k] else f"{GRAY}[OFF]{RESET}"
+            print(f"  {CYAN}[{idx}]{RESET} {st} {BOLD}{WHITE}{col_lbl:<12}{RESET}  {GRAY}{col_desc}{RESET}")
+        hl_st = f"{GREEN}[ON ]{RESET}" if hl_eff else f"{GRAY}[OFF]{RESET}"
+        print(f"\n  {CYAN}[h]{RESET} {hl_st} {WHITE}Highlight low CPU efficiency (<50% on CPU-only tasks ≥ 1m){RESET}")
+        ans = input(f"\n  {WHITE}Toggle [1-{len(specs)}], [h], [a]ll ON, [c]lear all, [Enter] Save & Return: {RESET}").strip().lower()
+        if not ans or ans == "q":
+            cfg["task_columns"] = cols
+            cfg["highlight_low_efficiency"] = hl_eff
+            config_manager.save_config(cfg)
+            on_cnt = sum(1 for v in cols.values() if v)
+            return f"Task columns: {on_cnt} optional column(s) enabled"
+        if ans == "h":
+            hl_eff = not hl_eff
+            notice = f"Low-efficiency highlight: {'ON' if hl_eff else 'OFF'}"
+        elif ans == "a":
+            for k in cols:
+                cols[k] = True
+            notice = "Enabled all optional columns"
+        elif ans == "c":
+            for k in cols:
+                cols[k] = False
+            notice = "Disabled all optional columns"
+        elif ans.isdigit() and 1 <= int(ans) <= len(specs):
+            ck, cl, _ = specs[int(ans) - 1]
+            cols[ck] = not cols[ck]
+            notice = f"{cl}: {'ON' if cols[ck] else 'OFF'}"
+
 def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, selected_idx=None):
     if not projects:
         return "No projects attached"
@@ -176,6 +224,7 @@ def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, s
         ("Account / User", proj.get("user_name", "N/A")),
         ("Team", proj.get("team_name", "None")),
         ("Resource Share", proj.get("resource_share", "100")),
+        ("Scheduling Priority / REC", f"{proj.get('sched_priority', '+0.00')}  (REC: {proj.get('rec', '0.0')})"),
         ("Status", proj.get("status_label", "Active")),
         ("Account Manager", "Yes" if proj.get("acct_mgr") else "No"),
         ("User Credit / RAC", f"{proj.get('user_credit', '0.0')}  (RAC: {proj.get('rac', '0.0')})"),

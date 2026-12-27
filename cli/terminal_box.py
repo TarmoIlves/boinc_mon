@@ -231,5 +231,7 @@ def read_input(timeout):
         return "RULES_MANAGER"
     if data == b"@":
         return "APP_CONFIG"
+    if data == b"#":
+        return "TASK_COLUMNS"
     return None
 

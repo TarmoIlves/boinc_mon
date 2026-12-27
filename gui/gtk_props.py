@@ -65,11 +65,13 @@ class TaskPropertiesDialog(Gtk.Window):
             ("State", f"{task.get('state_label', '')} ({task.get('fraction', 0.0) * 100:.2f}%)"),
             ("Elapsed Time", task.get("elapsed", "0:00:00")),
             ("CPU Time", task.get("cpu", "0:00:00")),
+            ("CPU Efficiency", task.get("cpu_eff_str") or boinc_rpc.format_cpu_eff(task.get("cpu_eff_pct"))),
             ("Checkpoint CPU Time", f"{task.get('checkpoint', '0:00:00')} (uncheckpointed: {boinc_rpc.fmt_seconds(unckpt_sec)})"),
             ("Remaining Time", task.get("remaining", "0:00:00")),
             ("Report Deadline", task.get("deadline", "N/A")),
             ("Slot / PID", f"Slot {task.get('slot', '-')}  |  PID {task.get('pid', '-')}"),
             ("Memory (RSS / Swap)", f"{task.get('wss_mb', 0.0):.1f} MB  /  {task.get('swap_mb', 0.0):.1f} MB"),
+            ("Project Priority", task.get("proj_priority_str", "-")),
         ])
         box.append(_make_prop_grid(rows))
 
@@ -1052,6 +1054,7 @@ class ProjectPropertiesDialog(Gtk.Window):
             ("Account / User", proj.get("user_name", "N/A")),
             ("Team", proj.get("team_name", "None")),
             ("Resource Share", proj.get("resource_share", "100")),
+            ("Scheduling Priority / REC", f"{proj.get('sched_priority', '+0.00')}  (REC: {proj.get('rec', '0.0')})"),
             ("Status", proj.get("status_label", "Active")),
             ("Account Manager", "Yes" if proj.get("acct_mgr") else "No"),
             ("User Credit / RAC", f"{proj.get('user_credit', '0.0')}  (RAC: {proj.get('rac', '0.0')})"),

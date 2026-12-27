@@ -29,6 +29,7 @@ HELP_SECTIONS = (
             ("r  (TUI when marked)", "Resume all marked tasks (Space toggles pause/resume, x aborts marked)"),
             ("Click Column Header", "Sort Running Tasks or All Tasks by column (▲ asc / ▼ desc)"),
             ("o  /  O  (TUI)", "Cycle sort column (o) or flip sort direction ▲/▼ (O)"),
+            ("#  (or Settings → Task Columns)", "Toggle optional task columns (CPU Eff %, Ckpt Age, RAM, Swap, Priority)"),
         ),
     ),
     (

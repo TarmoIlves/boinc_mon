@@ -273,6 +273,42 @@ class SettingsDialog(Gtk.Window):
         pfx_box.append(btn_add_pfx)
         notebook.append_page(pfx_box, Gtk.Label(label="Custom Prefixes"))
 
+        cols_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(cols_box, f"set_margin_{m}")(16)
+        lbl_ct = Gtk.Label(label="OPTIONAL TASK COLUMNS & EFFICIENCY METRICS", xalign=0)
+        lbl_ct.add_css_class("section-title")
+        cols_box.append(lbl_ct)
+        lbl_cd = Gtk.Label(
+            label="Toggle additional metric columns in Running Tasks and All Tasks (applied immediately in both GTK 4 and TUI):",
+            xalign=0,
+            wrap=True,
+        )
+        lbl_cd.add_css_class("muted")
+        cols_box.append(lbl_cd)
+
+        saved_cols = cfg.get("task_columns") or {}
+        self.col_checks = {}
+        for col_key, col_label, col_desc in config_manager.OPTIONAL_TASK_COLUMNS:
+            row_c = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            row_c.add_css_class("host-card")
+            chk = Gtk.CheckButton(label=col_label, active=bool(saved_cols.get(col_key, False)))
+            chk.set_size_request(150, -1)
+            desc = Gtk.Label(label=col_desc, xalign=0, hexpand=True, wrap=True)
+            desc.add_css_class("muted")
+            row_c.append(chk)
+            row_c.append(desc)
+            cols_box.append(row_c)
+            self.col_checks[col_key] = chk
+
+        cols_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self.chk_hl_eff = Gtk.CheckButton(
+            label="Highlight low CPU efficiency (<50% on CPU-only tasks running ≥ 1 min)",
+            active=bool(cfg.get("highlight_low_efficiency", True)),
+        )
+        cols_box.append(self.chk_hl_eff)
+        notebook.append_page(cols_box, Gtk.Label(label="Task Columns"))
+
         btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
         btn_cancel = Gtk.Button(label="Cancel")
         btn_cancel.connect("clicked", lambda *_: self.close())
@@ -477,6 +513,8 @@ class SettingsDialog(Gtk.Window):
         self.cfg["theme"]["accent_hex"] = self._rgba_to_hex(self.btn_acc.get_rgba())
         self.cfg["hosts"] = new_hosts
         self.cfg["custom_prefixes"] = new_prefixes
+        self.cfg["task_columns"] = {k: chk.get_active() for k, chk in self.col_checks.items()}
+        self.cfg["highlight_low_efficiency"] = self.chk_hl_eff.get_active()
 
         config_manager.save_config(self.cfg)
         self.on_saved(self.cfg)
