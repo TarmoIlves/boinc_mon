@@ -10,10 +10,12 @@ if [ -z "$VERSION" ]; then
     echo "Error: Could not determine package version from pyproject.toml" >&2
     exit 1
 fi
+# Convert PEP 440 pre-releases (e.g. 2.0.0rc1) to Debian tilde ordering (2.0.0~rc1 < 2.0.0)
+DEB_VERSION="$(echo "$VERSION" | sed -E 's/([0-9])(a|b|rc|dev)([0-9]*)$/\1~\2\3/')"
 
 OUT_DIR="$ROOT_DIR/dist"
 PKG_NAME="boinc-mon"
-DEB_FILE="$OUT_DIR/${PKG_NAME}_${VERSION}_all.deb"
+DEB_FILE="$OUT_DIR/${PKG_NAME}_${DEB_VERSION}_all.deb"
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -84,7 +86,7 @@ INSTALLED_KB="$(du -sk "$STAGE/usr" | awk '{print $1}')"
 
 cat > "$DEBIAN_DIR/control" <<EOF
 Package: $PKG_NAME
-Version: $VERSION
+Version: $DEB_VERSION
 Section: utils
 Priority: optional
 Architecture: all

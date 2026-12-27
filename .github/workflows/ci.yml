@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dev ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, dev ]
 
 jobs:
   verify:
@@ -35,10 +35,16 @@ jobs:
 
       - name: Verify zero-dependency core & CLI imports
         run: |
-          python3 -c '
-          from core import boinc_actions, boinc_cc_config, boinc_prefs, boinc_rpc, config_manager, fleet_poller, prefixes, ssh_askpass, ssh_telemetry, sys_info, themes
-          from cli import terminal_box, terminal_prefs, terminal_props, terminal_theme, terminal_views
-          print("All core and CLI modules imported cleanly.")
+          python3 -W error -c '
+          import importlib, pathlib
+          mods = sorted(
+              str(p.with_suffix("")).replace("/", ".")
+              for p in list(pathlib.Path("core").glob("*.py")) + list(pathlib.Path("cli").glob("*.py"))
+              if p.name != "__init__.py"
+          )
+          for m in mods:
+              importlib.import_module(m)
+          print(f"All {len(mods)} core and CLI modules imported cleanly.")
           '
 
       - name: Run unit tests

@@ -15,8 +15,11 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
 ## Features
 
 - **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core over direct persistent TCP GUI RPC (port `31416` XML, zero `boinccmd` runtime dependency).
-- **Multi-Host Management, Fleet Overview & All-Computers Views**: Switch seamlessly between local and remote BOINC nodes via the header pull-down menu or `◀`/`▶` (`Ctrl+←`/`Ctrl+→`, TUI `H`), monitor all nodes in the sortable **Fleet** tab (running/queued/suspended task counts, CPU vs GPU split, CPU/GPU/Net modes, combined RAC, total GPU power & `RAC/W`, temps, host alerts, and checkbox-targeted bulk actions), toggle **🌐 All Computers** in *All Tasks* (TUI `A`) or **🌐 All Hosts** in *Event Log* (TUI `L`) for BoincTasks-style unified multi-host views, and attach a BOINC project across all or selected hosts in a single step.
-- **Encrypted RPC over SSH Tunnel, ProxyJump & Remote OS Telemetry**: Forward BOINC GUI RPC securely over the internet via built-in OpenSSH local port forwarding (`Tunnel` + optional `Jump` bastion host, supporting both `-J` ProxyJump to SSH-capable LAN hosts and bastion-to-LAN forwarding to non-SSH Windows LAN machines). Monitors CPU load, physical cores/threads, active CPU frequency, uptime, RAM usage, color-coded CPU/GPU temperatures, VRAM, GPU power draw, fan speed, core clock, and GPU model on local and remote Linux/macOS hosts via `ControlMaster` SSH multiplexing (and Windows OpenSSH from Windows clients). Local Windows hosts report CPU usage, cores/threads, frequency, uptime, RAM, NVIDIA GPU telemetry natively via Win32 APIs + `nvidia-smi`, and optional CPU temperature via LibreHardwareMonitor / OpenHardwareMonitor WMI when running.
+- **Multi-Host Management, Fleet Overview & All-Computers Views**: Switch seamlessly between local and remote BOINC nodes via the header pull-down menu or `◀`/`▶` (`Ctrl+←`/`Ctrl+→`, TUI `H`), monitor all nodes in the sortable **Fleet** tab with per-host timeout isolation (running/queued/suspended task counts, CPU vs GPU split, CPU/GPU/Net modes, combined RAC, total GPU power & `RAC/W`, temps, host alerts, and checkbox-targeted bulk actions), toggle **🌐 All Computers** in *All Tasks* or *File Transfers* (TUI `A`) or **🌐 All Hosts** in *Event Log* (TUI `L`) for BoincTasks-style unified multi-host views, and attach a BOINC project across all or selected hosts in a single step.
+- **Completed Task History (BoincTasks-style Local Log)**: Automatically records finished, reported, failed, and aborted workunits locally (`task_history.jsonl`, configurable retention & entry limit) before BOINC discards them upon reporting. Browse in the **History** tab (`5` / `Ctrl+5`) with Today & 7-day completion/error summaries, host/status/text filtering, sortable columns, detail inspector, and **CSV / JSON export** in both GTK 4 and TUI.
+- **Automation, Rules & Alerts Engine**: Pure-stdlib rule evaluator (`!` / `☰ → Rules & Automation`) with built-in presets, thermal hysteresis, per-target cooldowns, and a live **Rule Activity Log**. React to high CPU/GPU temperatures, stalled tasks (unchanged progress for N minutes), approaching deadlines, host disconnects, or repeated computation errors with desktop/in-app alerts or safe BOINC RPC actions (*Snooze CPU/GPU*, *Suspend CPU/GPU*, or *Suspend Offending Task*).
+- **Customizable Task Columns & Efficiency Metrics**: Toggle optional columns (**CPU Eff %**, **Ckpt Age**, **RAM (WSS)**, **Swap**, and **Project Scheduling Priority**) in **Settings → Task Columns** (or TUI `#`) with clickable sorting, low-efficiency highlighting on CPU-only tasks, and Scheduling Priority / REC metrics in Project Properties.
+- **Encrypted RPC over SSH Tunnel, ProxyJump & Remote OS Telemetry**: Forward BOINC GUI RPC securely over the internet via hardened OpenSSH local port forwarding (`Tunnel` + optional `Jump` bastion host, supporting both `-J` ProxyJump to SSH-capable LAN hosts and bastion-to-LAN forwarding to non-SSH Windows LAN machines, with strict option-injection protection and private `0700` ControlMaster socket directories). Monitors CPU load, physical cores/threads, active CPU frequency, uptime, RAM usage, color-coded CPU/GPU temperatures, VRAM, GPU power draw, fan speed, core clock, and GPU model on local and remote Linux/macOS hosts via `ControlMaster` SSH multiplexing (and Windows OpenSSH from Windows clients). Local Windows hosts report CPU usage, cores/threads, frequency, uptime, RAM, NVIDIA GPU telemetry natively via Win32 APIs + `nvidia-smi`, and optional CPU temperature via LibreHardwareMonitor / OpenHardwareMonitor WMI when running.
 - **Full Project & Task Control**:
   - Attach projects from the official BOINC directory or custom URLs via **Sign In (Email & Password)**, **Create New Account**, or **32-char Account Key** (automatically remembering your last email and saved project keys), plus detach, update, suspend/resume, toggle *No New Tasks*, and **Reset Project** (with confirmation in both GTK 4 and TUI).
   - Suspend, resume, or abort individual or **multi-selected batches** of tasks and file transfers (with confirmation dialog in both GTK 4 and TUI); retry deferred file transfers; filter *All Tasks* by state and free-text/project search; view `<resources>` (CPU/GPU allocation); sort *Running* and *All Tasks* via clickable `▲`/`▼` column headers; scroll long lists smoothly in the TUI.
@@ -27,9 +30,10 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
   - **Project Notices** (`<get_notices/>`): HTML-cleaned scheduler, project, and client notices with live unread badge (`🔔 N` / `✉ N New`) in GTK 4 and TUI (`N`).
   - **Credit Statistics & Graphs** (`<get_statistics/>`): per-project daily Host/User Total & RAC charts rendered natively via Cairo (`Gtk.DrawingArea`, incl. multi-project overlay) in GTK 4 and responsive multi-row Unicode charts in TUI (`G`).
 - **Event Log Severity, Text Search & Export**: Color-coded `[ERR]`, `[WRN]`, and `[OK ]` badges, `All` / `Warn+Err` / `Error` filtering, live free-text search (`M` / Search box), clipboard copy (GTK 4), and filtered/full export to file (`e` / `💾 Save`) inside a resizable paned log layout.
-- **Live Preferences, `cc_config.xml` & Proxy RPC Editors**:
+- **Live Preferences, `cc_config.xml`, `app_config.xml` & Proxy RPC Editors**:
   - Edit and reload `global_prefs_override.xml` (CPU/RAM/swap/disk limits, idle time, task switch & checkpoint intervals, `leave_apps_in_memory`, bandwidth & daily transfer caps, work buffer, daily & day-of-week computing/network schedules) via BOINC GUI RPC.
   - Edit `cc_config.xml` (curated options, custom `<options>`, **Exclusive Applications** `<exclusive_app>` / `<exclusive_gpu_app>`, log flags, and raw XML) via GUI RPC.
+  - Edit per-project **`app_config.xml`** (`project_max_concurrent`, per-app `max_concurrent` / `gpu_usage` / `cpu_usage`, `<app_version>` `avg_ncpus` / `ngpus` / `cmdline`, auto-discovered project app names, XML validation, and multi-host apply) directly via `<get_app_config>` / `<set_app_config>` + `<read_cc_config/>` RPC (`@` / `⚙` / `☰ → Edit app_config.xml`).
   - Configure **HTTP & SOCKS (v4/v5) Proxy Settings** and `no_proxy` exclusions (`<get_proxy_settings/>` / `<set_proxy_settings>`) via GUI RPC (`☰ → Proxy Settings` / `y`).
 - **Activity Controls, System Tray, Notifications, Updates & Themes**: Switch CPU, GPU, and Network modes (`Auto` / `Always` / `Never`) with live **BOINC Suspend Reason** display (*Computer in use*, *Exclusive app running*, *Time of day*, *High CPU load*, etc.), **Snooze CPU or GPU for 1 hour** with live countdown and cancel (`z` / `Z` / `💤`), run CPU benchmarks, gracefully shut down the connected BOINC client (`<quit/>` with confirmation), minimize to a native **System Tray** (Linux DBus StatusNotifierItem & Windows Win32 `Shell_NotifyIconW`) with quick menu & desktop alerts for new Notices, failed tasks, offline hosts, and configurable CPU/GPU high temperatures (GTK 4), receive non-intrusive **startup update notifications** (cached 24h, dismissible, opt-out in Settings / TUI `V`), access all tools from a compact 2-column `☰` menu, open Help & About (`?` / `F1` / `V`), and customize color themes (`Xed Cobalt`, `Dracula`, `Nord`, `Gruvbox Dark`, `Matrix`, or custom hex colors).
 
@@ -115,22 +119,23 @@ cd boinc_mon
 | Key / Mouse | Action |
 | :--- | :--- |
 | `?` / `F1` (or Click `? Help`) | Open Help & Shortcuts legend (all keys, badges, and alerts) |
-| `◀` / `▶` or `h` / `l` or Click | Switch active host |
-| `1` / `2` / `3` / `4` or `Tab` or Click | Switch tab (*Running*, *All Tasks*, *Transfers*, *Fleet*) |
-| `↑` / `↓` / `j` / `k` / `PgUp` / `PgDn` / Wheel | Select or scroll task, file transfer, or fleet host row |
-| `/` / `\` (or Click) | Filter *All Tasks* by state (`/`) or search by app/task/project/resource (`\`) |
+| `◀` / `▶` or `h` / `l` or `H` | Switch active host (`h`/`l`) or jump directly via Host Picker (`H`) |
+| `1` – `5` or `Tab` or Click | Switch tab (*Running*, *All Tasks*, *Transfers*, *Fleet*, *History*) |
+| `↑` / `↓` / `j` / `k` / `PgUp` / `PgDn` / Wheel | Select or scroll task, transfer, fleet, or history row |
+| `/` / `\` / `A` (or Click) | Filter state/status (`/`), search text (`\`), or toggle **All Computers** (`A`) |
 | `+` / `Insert` / `*` / `r` | Mark/unmark tasks (`+`), select/clear all (`*`), batch resume (`r`), batch pause (`Space`), batch abort (`x`) |
-| `o` / `O` (or Click Column Header) | Cycle sort column (`o`), flip `▲`/`▼` (`O`), or click column header |
+| `o` / `O` / `#` (or Click Header) | Cycle sort column (`o`), flip `▲`/`▼` (`O`), or toggle optional metric columns (`#`) |
 | `Space` | Suspend / Resume selected task, Retry selected transfer, or Jump to fleet host |
-| `x` / `Delete` | Abort selected task or file transfer (with confirmation) |
-| `Enter` / `v` | View selected task properties (or jump to selected fleet host) |
+| `x` / `Delete` | Abort selected task/transfer or clear Task History (with confirmation) |
+| `Enter` / `v` | Inspect selected task or history entry details (or jump to selected fleet host) |
 | `c` / `g` / `n` or Click | Cycle CPU / GPU / Network mode (`g`, `n` lowercase): `Auto` / `Always` / `Never` |
 | `z` / `Z` | Snooze CPU (`z`) or GPU (`Z`) for 1 hour (press again to cancel & restore) |
 | `f` / `F` or Click | Fleet-wide bulk actions across online hosts (*Update Projects*, *Retry Transfers*, *Set Modes*) |
-| `m` / `M` / `e` (or Click Log bar) | Cycle Event Log severity (`m`), text search (`M`), or export log to file (`e`) |
-| `a` / `d` / `U` / `P` (or Click project) | Attach / Detach (`d`) / Update all / Project properties (*Update*, *Suspend/Resume*, *NNT*, *Reset*) |
+| `m` / `M` / `L` / `e` (or Click Log bar) | Log severity (`m`), search (`M`), toggle **All Hosts** (`L`), or export log / history (`e`) |
+| `a` / `d` / `U` / `P` (or Click project) | Attach / Detach (`d`) / Update all / Project properties (*Update*, *Suspend/Resume*, *NNT*, *app_config*, *Reset*) |
 | `D` / `G` / `N` | Disk Usage Breakdown (`D`) / Credit Statistics & Graphs (`G`) / Project Notices (`N`) |
-| `p` / `R` / `y` / `i` / `b` / `W` | Computing Prefs (`p`) / `cc_config.xml` (`R`) / Proxy (`y`) / Host Info (`i`) / Benchmarks (`b`) / Shut down BOINC (`W`) |
+| `p` / `R` / `@` / `y` / `!` | Computing Prefs (`p`) / `cc_config` (`R`) / `app_config` (`@`) / Proxy (`y`) / Rules & Alerts (`!`) |
+| `i` / `b` / `W` | Host Info (`i`) / CPU Benchmarks (`b`) / Shut down BOINC (`W`) |
 | `s` / `t` / `V` / `q` | Enter SSH password or passphrase / Cycle theme / About & Check for updates (`V`) / Quit |
 
 ## Configuration & Permissions
@@ -145,7 +150,7 @@ Configuration is stored automatically in `~/.config/boinc-watch/config.json` on 
   - **Windows**: `boinc_mon` automatically discovers `gui_rpc_auth.cfg` from the Windows Registry (`BOINC Setup\DATADIR`) and `C:\ProgramData\BOINC`.
   - If BOINC uses a non-standard data directory on any OS, set `BOINC_DATA_DIR` before launching so `gui_rpc_auth.cfg` is discovered automatically.
 - **Remote BOINC Nodes**: Enable remote GUI RPC on the target machine (`--allow_remote_gui_rpc` or `remote_hosts.cfg` + `gui_rpc_auth.cfg`) and add the host in **Preferences (`⚙`) → Hosts** (or `config.json`).
-- **Remote SSH Telemetry**: After entering your SSH password or key passphrase, initial remote hardware telemetry takes a few seconds to appear while the SSH connection authenticates and samples CPU/GPU sensors.
+- **Remote SSH Telemetry & Tunnels**: For the best security and zero password prompts, prefer **SSH key-based authentication** (`ssh-keygen` + `ssh-copy-id` with `ssh-agent`). If using password or passphrase authentication, credentials are kept strictly in memory for the current session and wiped on exit; on Linux/macOS, `config.json` and `task_history.jsonl` are written atomically with `0600` permissions inside a `0700` config directory. After authenticating, initial remote hardware telemetry takes a few seconds to appear while the SSH connection samples CPU/GPU sensors.
 
 ## Testing
 

@@ -39,16 +39,29 @@ def normalize_version(ver_str):
     return ".".join(str(p) for p in parsed)
 
 
+def _is_prerelease(ver_str):
+    if not isinstance(ver_str, str):
+        return False
+    m = _SEMVER_RE.match(ver_str)
+    if not m:
+        return False
+    suffix = m.group(2).strip()
+    return bool(suffix and (suffix.startswith("-") or re.search(r"(alpha|beta|rc|dev|pre)", suffix, re.IGNORECASE)))
+
+
 def is_newer_version(latest, current=APP_VERSION):
-    """Return True iff latest parses cleanly and is strictly greater than current."""
-    lat_t = parse_version(latest)
-    cur_t = parse_version(current)
+    """Return True iff stable latest is strictly greater than current (supports prerelease current)."""
+    lat_t = parse_version(latest, allow_prerelease=False)
+    cur_t = parse_version(current, allow_prerelease=True)
     if not lat_t or not cur_t:
         return False
     max_len = max(len(lat_t), len(cur_t))
     lat_p = lat_t + (0,) * (max_len - len(lat_t))
     cur_p = cur_t + (0,) * (max_len - len(cur_t))
-    return lat_p > cur_p
+    if lat_p != cur_p:
+        return lat_p > cur_p
+    # Final release (e.g. 2.0.0) is newer than a prerelease of the same version (e.g. 2.0.0rc1)
+    return _is_prerelease(current)
 
 
 def fetch_latest_release(timeout=DEFAULT_TIMEOUT_SECONDS, api_url=LATEST_RELEASE_API_URL):
