@@ -6,6 +6,21 @@
 
 A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windows 10/11**, and **macOS (over SSH)**, featuring a native **GTK 4 desktop GUI** (`boinc_gtk.py` / standalone Windows x64 installer) and an interactive **Terminal UI** (`boinc_watch.py`).
 
+## Contents
+
+- [Screenshots](#screenshots)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+  - [Windows 10 / 11 (Installer & Portable)](#windows-10--11-standalone-desktop-installer--gui)
+  - [Linux — Debian / Ubuntu / Mint APT Repository](#linux--option-1-debian--ubuntu--linux-mint-apt-repository-auto-updates--recommended)
+  - [Linux — `pipx` / `pip`](#linux--option-2-install-via-pipx-or-pip)
+  - [Linux — Run from Source](#linux--option-3-run-from-source)
+- [Terminal UI Shortcuts](#terminal-ui-boinc_watchpy-shortcuts)
+- [Configuration & Permissions](#configuration--permissions)
+- [Testing](#testing)
+- [License](#license)
+
 ## Screenshots
 
 | GTK 4 Desktop UI (`boinc_gtk.py`) | Terminal UI (`boinc_watch.py`) |
