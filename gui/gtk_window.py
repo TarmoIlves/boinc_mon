@@ -29,6 +29,7 @@ from gui.gtk_projects import ProjectsPanel
 from gui.gtk_rules import RulesDialog
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid, task_selection_key
+from gui.gtk_app_config import AppConfigDialog
 from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
 from gui.gtk_history import HistoryPanel
@@ -240,6 +241,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         add_menu_hdr(col_left, "CONFIGURATION")
         add_menu_btn(col_left, "⚡ Computing Preferences", self._open_computing_prefs, tooltip="Edit BOINC computing preferences via GUI RPC (p)")
         add_menu_btn(col_left, "📄 Edit cc_config.xml", self._open_cc_config, tooltip="Edit & reload cc_config.xml via GUI RPC (R)")
+        add_menu_btn(col_left, "🧩 Edit app_config.xml", lambda *_: self._open_app_config(), tooltip="Edit per-project app_config.xml via GUI RPC (@)")
         add_menu_btn(col_left, "🌐 Proxy Settings", self._open_proxy_settings, tooltip="Configure HTTP / SOCKS proxy via GUI RPC (y)")
         add_menu_btn(col_left, "⚙ Rules & Automation (!)", self._open_rules, tooltip="Configure automation rules, alerts & view Rule Activity Log (!)")
 
@@ -891,6 +893,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             Gdk.KEY_t: self._cycle_theme,
             Gdk.KEY_y: self._open_proxy_settings,
             Gdk.KEY_exclam: self._open_rules,
+            Gdk.KEY_at: self._open_app_config,
         }
         if keyval in dialog_map:
             dialog_map[keyval]()
@@ -977,6 +980,18 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_cc_config(self, *_):
         active, _ = self._active_host()
         CcConfigDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _open_app_config(self, *_args, project_url=None):
+        active, _ = self._active_host()
+        AppConfigDialog(
+            self,
+            self.cfg,
+            active,
+            self.data_dir,
+            self._last_projects,
+            self._on_action_done,
+            initial_project_url=project_url,
+        ).present()
 
     def _open_computing_prefs(self, *_):
         active, _ = self._active_host()

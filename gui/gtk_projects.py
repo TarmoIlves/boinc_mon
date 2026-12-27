@@ -545,6 +545,14 @@ class ProjectsPanel(Gtk.Box):
                 btn_info.set_tooltip_text("Project Properties")
                 btn_info.connect("clicked", lambda *_, k=key: ProjectPropertiesDialog(self.get_root(), self._widgets[k]["data"]).present())
 
+                btn_appcfg = Gtk.Button(label="⚙")
+                btn_appcfg.add_css_class("mini-btn")
+                btn_appcfg.set_tooltip_text("Edit project app_config.xml via BOINC GUI RPC (@)")
+                btn_appcfg.connect(
+                    "clicked",
+                    lambda *_, k=key: self.get_root()._open_app_config(project_url=self._widgets[k]["data"].get("url")),
+                )
+
                 btn_upd = Gtk.Button(label="↻ Update")
                 btn_upd.add_css_class("mini-btn")
                 btn_upd.set_tooltip_text("Contact project scheduler to report results & request work")
@@ -585,7 +593,7 @@ class ProjectsPanel(Gtk.Box):
                 btn_det.set_tooltip_text("Detach Project")
                 btn_det.connect("clicked", lambda *_, k=key: self._confirm_detach(self._widgets[k]["data"]))
 
-                for b in (btn_info, btn_upd, btn_nnt, btn_sus, btn_rst, btn_det):
+                for b in (btn_info, btn_appcfg, btn_upd, btn_nnt, btn_sus, btn_rst, btn_det):
                     p_acts.append(b)
 
                 row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)

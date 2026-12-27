@@ -209,8 +209,13 @@ def prompt_project_properties(projects, data_dir=None, host=None, passwd=None, s
     link_hint = f"  │  {CYAN}[1-{len(links)}]{WHITE} Open Link" if links else ""
     choice = input(
         f"\n{WHITE}{CYAN}[u]{WHITE} Update  │  {YELLOW}[s]{WHITE} {sus_lbl}  │  "
-        f"{YELLOW}[n]{WHITE} {nnt_lbl}  │  {RED}[r]{WHITE} Reset{link_hint}  │  {GRAY}[Enter]{WHITE} Return: {RESET}"
+        f"{YELLOW}[n]{WHITE} {nnt_lbl}  │  {CYAN}[c]{WHITE} app_config  │  {RED}[r]{WHITE} Reset{link_hint}  │  {GRAY}[Enter]{WHITE} Return: {RESET}"
     ).strip().lower()
+
+    if choice == "c":
+        from cli.terminal_app_config import prompt_app_config
+        h_cfg = {"name": host or "Localhost", "host": host, "passwd": passwd}
+        return prompt_app_config(projects, h_cfg, data_dir=data_dir, selected_project=proj)
 
     if choice.isdigit() and links:
         l_num = int(choice)

@@ -46,6 +46,7 @@ HELP_SECTIONS = (
             ("i  (or ☰ → Host Info)", "Show Host Info (CPU, Whetstone/Dhrystone MIPS, RAM, disk)"),
             ("p  (or ☰ → Computing Prefs)", "Edit or reload global_prefs_override.xml via BOINC GUI RPC"),
             ("R  (or ☰ → cc_config.xml)", "Edit & reload cc_config.xml (incl. Exclusive Apps) via GUI RPC"),
+            ("@  (or ☰ → app_config.xml)", "Edit per-project app_config.xml via GUI RPC (incl. multi-host apply)"),
             ("y  (or ☰ → Proxy Settings)", "Configure HTTP & SOCKS proxy settings via BOINC GUI RPC"),
             ("!  (or ☰ → Rules & Automation)", "Manage automation rules, presets, alerts & view Rule Activity Log"),
             ("W  (or ☰ → Shut Down Client)", "Gracefully shut down the connected BOINC daemon (<quit/>, confirms)"),

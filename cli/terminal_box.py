@@ -229,5 +229,7 @@ def read_input(timeout):
         return "SHUTDOWN_CLIENT"
     if data == b"!":
         return "RULES_MANAGER"
+    if data == b"@":
+        return "APP_CONFIG"
     return None
 

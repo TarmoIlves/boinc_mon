@@ -12,6 +12,7 @@ except ImportError:
     tty = None
 from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
+from cli.terminal_app_config import prompt_app_config
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs, prompt_proxy_settings
 from cli.terminal_rules import prompt_rules_manager
 from cli.terminal_props import (
@@ -1062,6 +1063,12 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: prompt_proxy_settings(active, data_dir))
             elif action == "RULES_MANAGER":
                 notice = _cooked_input(fd, old_settings, lambda: prompt_rules_manager(cfg, rules_engine))
+            elif action == "APP_CONFIG" and not err:
+                notice = _cooked_input(
+                    fd,
+                    old_settings,
+                    lambda: prompt_app_config(projects, active, data_dir=data_dir, hosts=hosts),
+                )
             elif action == "SHUTDOWN_CLIENT" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_shutdown_client(active, data_dir))
             elif action == "FLEET_BULK":
