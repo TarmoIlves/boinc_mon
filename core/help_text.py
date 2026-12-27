@@ -47,6 +47,7 @@ HELP_SECTIONS = (
             ("p  (or ☰ → Computing Prefs)", "Edit or reload global_prefs_override.xml via BOINC GUI RPC"),
             ("R  (or ☰ → cc_config.xml)", "Edit & reload cc_config.xml (incl. Exclusive Apps) via GUI RPC"),
             ("y  (or ☰ → Proxy Settings)", "Configure HTTP & SOCKS proxy settings via BOINC GUI RPC"),
+            ("!  (or ☰ → Rules & Automation)", "Manage automation rules, presets, alerts & view Rule Activity Log"),
             ("W  (or ☰ → Shut Down Client)", "Gracefully shut down the connected BOINC daemon (<quit/>, confirms)"),
             ("s  (or SSH unlock button)", "Enter SSH password or key passphrase for remote telemetry"),
         ),

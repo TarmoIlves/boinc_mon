@@ -227,5 +227,7 @@ def read_input(timeout):
         return "PROXY_SETTINGS"
     if data == b"W":
         return "SHUTDOWN_CLIENT"
+    if data == b"!":
+        return "RULES_MANAGER"
     return None
 

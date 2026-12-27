@@ -162,6 +162,8 @@ DEFAULT_CONFIG = {
     "history_enabled": True,
     "history_retention_days": 30,
     "history_max_entries": 5000,
+    "automation_enabled": True,
+    "automation_rules": [],
     "theme": {
         "preset": "Xed Cobalt",
         "bg_hex": "#001b33",

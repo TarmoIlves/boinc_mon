@@ -8,6 +8,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, task_history, update_check
 from core.notifications import NotificationTracker
+from core.rules_engine import RulesEngine
 from core.version import APP_VERSION, open_url
 from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
 from gui.gtk_props import (
@@ -25,6 +26,7 @@ from gui.gtk_props import (
     UpdateDialog,
 )
 from gui.gtk_projects import ProjectsPanel
+from gui.gtk_rules import RulesDialog
 from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid, task_selection_key
 from gui.gtk_cc_config import CcConfigDialog
@@ -80,6 +82,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._update_result = None
         self._checking_updates = False
         self._notif_tracker = NotificationTracker()
+        self._rules_engine = RulesEngine()
         self.tray = TrayManager(
             on_toggle_window=self._toggle_window_visibility,
             on_snooze_cpu=lambda: self._on_snooze_cpu(None),
@@ -238,6 +241,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         add_menu_btn(col_left, "⚡ Computing Preferences", self._open_computing_prefs, tooltip="Edit BOINC computing preferences via GUI RPC (p)")
         add_menu_btn(col_left, "📄 Edit cc_config.xml", self._open_cc_config, tooltip="Edit & reload cc_config.xml via GUI RPC (R)")
         add_menu_btn(col_left, "🌐 Proxy Settings", self._open_proxy_settings, tooltip="Configure HTTP / SOCKS proxy via GUI RPC (y)")
+        add_menu_btn(col_left, "⚙ Rules & Automation (!)", self._open_rules, tooltip="Configure automation rules, alerts & view Rule Activity Log (!)")
 
         add_menu_hdr(col_right, "INSPECTORS & REPORTS")
         add_menu_btn(col_right, "💾 Disk Usage Breakdown", self._open_disk_usage, tooltip="Inspect BOINC & per-project disk usage (D)")
@@ -886,6 +890,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             Gdk.KEY_R: self._open_cc_config,
             Gdk.KEY_t: self._cycle_theme,
             Gdk.KEY_y: self._open_proxy_settings,
+            Gdk.KEY_exclam: self._open_rules,
         }
         if keyval in dialog_map:
             dialog_map[keyval]()
@@ -980,6 +985,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _open_proxy_settings(self, *_):
         active, _ = self._active_host()
         ProxySettingsDialog(self, active, self.data_dir, self._on_action_done).present()
+
+    def _open_rules(self, *_):
+        RulesDialog(
+            self,
+            self.cfg,
+            self._rules_engine,
+            on_changed=lambda new_cfg: setattr(self, "cfg", new_cfg),
+        ).present()
 
     def _open_settings(self, *_):
         SettingsDialog(self, self.cfg, self._on_settings_saved).present()
@@ -1314,21 +1327,51 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                         self._last_notices[h_key] = notices
                     self._last_notice_poll[h_key] = now_mono
                 hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
+                rule_events = self._rules_engine.evaluate_host(
+                    self.cfg.get("automation_rules", []),
+                    bool(self.cfg.get("automation_enabled", True)),
+                    active,
+                    tasks=all_tasks if not err else None,
+                    hw=hw if isinstance(hw, dict) and not hw.get("ssh_error") else None,
+                    online=not bool(err),
+                    error_msg=err,
+                    data_dir=self.data_dir,
+                )
+                if fleet_rows:
+                    for fr in fleet_rows:
+                        f_idx = fr.get("idx", -1)
+                        if not (0 <= f_idx < len(all_hosts_cfg)):
+                            continue
+                        f_cfg = all_hosts_cfg[f_idx]
+                        if (f_cfg.get("host") or "localhost") == (h_addr or "localhost"):
+                            continue
+                        rule_events.extend(
+                            self._rules_engine.evaluate_host(
+                                self.cfg.get("automation_rules", []),
+                                bool(self.cfg.get("automation_enabled", True)),
+                                f_cfg,
+                                tasks=None,
+                                hw=None,
+                                online=bool(fr.get("online", False)),
+                                error_msg=fr.get("error"),
+                                data_dir=self.data_dir,
+                            )
+                        )
                 GLib.idle_add(
-                    self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, fleet_transfers_bundle, err
+                    self._update_ui, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, fleet_transfers_bundle, rule_events, err
                 )
             except Exception as exc:
                 GLib.idle_add(
                     self._update_ui,
                     active, host_count, visible_tab,
                     {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
-                    [], [], [], [], None, None, None, None, f"Poll error: {exc}",
+                    [], [], [], [], None, None, None, None, [], f"Poll error: {exc}",
                 )
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, fleet_transfers_bundle, err):
+    def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, fleet_transfers_bundle, rule_events, err):
         self._fetching = False
         if self._closing:
             return False
@@ -1344,6 +1387,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if host_count <= 1 and self._all_hosts_transfers_mode:
             self.btn_all_hosts_transfers.set_active(False)
         self.log_panel.set_multi_host_available(host_count > 1)
+
+        if rule_events:
+            for ev in rule_events:
+                send_desktop_notification(
+                    self.get_application(),
+                    f"Rule: {ev['rule_name']} ({ev['host_name']})",
+                    f"{ev['detail']} → {ev['action_label']}: {ev['result']}",
+                    notif_id=f"rule-{ev['rule_id']}-{ev['host_name']}",
+                )
+            last_ev = rule_events[-1]
+            self._show_theme_toast(f"⚡ {last_ev['rule_name']}: {last_ev['detail']}")
 
         h_key = active.get("host") or "localhost"
         if err:

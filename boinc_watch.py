@@ -13,6 +13,7 @@ except ImportError:
 from cli.terminal_box import compute_scroll_window, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs, prompt_proxy_settings
+from cli.terminal_rules import prompt_rules_manager
 from cli.terminal_props import (
     prompt_clear_history,
     prompt_history_export,
@@ -34,6 +35,7 @@ from cli.terminal_props import (
 from cli.terminal_views import TABS, build_dashboard
 from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, task_history, update_check
 from core.prefixes import get_official_boinc_projects
+from core.rules_engine import RulesEngine
 
 MODE_CYCLE = ["auto", "always", "never"]
 
@@ -431,6 +433,7 @@ def main():
     history_query = ""
     history_all_hosts = True
     history_sort = ("completed", True)
+    rules_engine = RulesEngine()
     fleet_sort = ("default", False)
     task_sorts = {0: ("default", False), 1: ("default", False)}
     tab_sort_cols = {
@@ -532,6 +535,20 @@ def main():
                 last_notice_poll[h_key] = now_mono
             unread_notices = boinc_rpc.get_unread_notice_count(h_addr, cached_notices.get(h_key, []))
             hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
+
+            rule_events = rules_engine.evaluate_host(
+                cfg.get("automation_rules", []),
+                bool(cfg.get("automation_enabled", True)),
+                active,
+                tasks=all_tasks if not err else None,
+                hw=hw if isinstance(hw, dict) and not hw.get("ssh_error") else None,
+                online=not bool(err),
+                error_msg=err,
+                data_dir=data_dir,
+            )
+            if rule_events and not notice:
+                last_ev = rule_events[-1]
+                notice = f"Rule: {last_ev['rule_name']} — {last_ev['detail']}"
 
             fleet_rows = (
                 fleet_poller.poll_fleet(
@@ -1043,6 +1060,8 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: prompt_computing_prefs(active, data_dir))
             elif action == "PROXY_SETTINGS" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: prompt_proxy_settings(active, data_dir))
+            elif action == "RULES_MANAGER":
+                notice = _cooked_input(fd, old_settings, lambda: prompt_rules_manager(cfg, rules_engine))
             elif action == "SHUTDOWN_CLIENT" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_shutdown_client(active, data_dir))
             elif action == "FLEET_BULK":
