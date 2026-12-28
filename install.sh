@@ -11,6 +11,11 @@ chmod +x "$REPO_DIR/boinc_watch.py" "$REPO_DIR/boinc_gtk.py" "$REPO_DIR/core/ssh
 mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 ln -sf "$REPO_DIR/boinc_watch.py" "$BIN_DIR/boinc-watch"
 ln -sf "$REPO_DIR/boinc_gtk.py" "$BIN_DIR/boinc-gtk"
+cat > "$BIN_DIR/boinc-mon" <<EOF
+#!/bin/sh
+PYTHONPATH="$REPO_DIR" exec python3 -m core.launcher "\$@"
+EOF
+chmod +x "$BIN_DIR/boinc-mon"
 cp -f "$REPO_DIR/gui/icons/hicolor/scalable/apps/boinc-mon.svg" "$ICON_DIR/boinc-mon.svg"
 
 cat > "$APP_DIR/org.boinc.terminal.monitor.desktop" <<EOF
@@ -30,6 +35,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 fi
 
+echo "✅ Installed launcher: $BIN_DIR/boinc-mon"
 echo "✅ Installed CLI symlink: $BIN_DIR/boinc-watch"
 echo "✅ Installed GUI symlink: $BIN_DIR/boinc-gtk"
 echo "✅ Installed icon: $ICON_DIR/boinc-mon.svg"

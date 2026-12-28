@@ -146,6 +146,38 @@ class TestSecurityAndResilience(unittest.TestCase):
         finally:
             release.set()
 
+    def test_unified_boinc_mon_launcher_frontend_selection(self):
+        from core import launcher
+
+        self.assertEqual(
+            launcher.select_frontend(argv=[], env={"DISPLAY": ":0"}, platform_name="linux", gtk_available=True),
+            "gtk",
+        )
+        self.assertEqual(
+            launcher.select_frontend(argv=[], env={"WAYLAND_DISPLAY": "wayland-0"}, platform_name="linux", gtk_available=True),
+            "gtk",
+        )
+        self.assertEqual(
+            launcher.select_frontend(argv=[], env={}, platform_name="linux", gtk_available=True),
+            "tui",
+        )
+        self.assertEqual(
+            launcher.select_frontend(argv=[], env={"DISPLAY": ":0"}, platform_name="linux", gtk_available=False),
+            "tui",
+        )
+        self.assertEqual(
+            launcher.select_frontend(argv=["--tui"], env={"DISPLAY": ":0"}, platform_name="linux", gtk_available=True),
+            "tui",
+        )
+        self.assertEqual(
+            launcher.select_frontend(argv=["--gtk"], env={}, platform_name="linux", gtk_available=True),
+            "gtk",
+        )
+        self.assertEqual(
+            launcher.select_frontend(argv=[], env={}, platform_name="win32", gtk_available=True),
+            "gtk",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

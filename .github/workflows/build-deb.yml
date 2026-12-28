@@ -27,15 +27,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ./dist/boinc-mon_*_all.deb
+          test -x /usr/bin/boinc-mon
           test -x /usr/bin/boinc-gtk
           test -x /usr/bin/boinc-watch
           test -x /usr/lib/boinc-mon/core/ssh_askpass.py
           test -f /usr/share/applications/org.boinc.terminal.monitor.desktop
           test -f /usr/share/icons/hicolor/scalable/apps/boinc-mon.svg
+          boinc-mon --version
           boinc-gtk --smoke-test
           python3 -c 'import sys; sys.path.insert(0, "/usr/lib/boinc-mon"); import boinc_watch; print("TUI import OK")'
           sudo apt-get remove -y boinc-mon
           test ! -e /usr/lib/boinc-mon
+          test ! -e /usr/bin/boinc-mon
           test ! -e /usr/bin/boinc-gtk
           test ! -e /usr/bin/boinc-watch
 

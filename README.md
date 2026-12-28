@@ -77,7 +77,7 @@ Download the latest release assets from [GitHub Releases](https://github.com/Tar
 
 ### Linux — Option 1: Debian / Ubuntu / Linux Mint APT Repository (Auto-Updates — Recommended)
 
-Add the GPG-signed [TarmoIlves APT Repository](https://github.com/TarmoIlves/apt-repo) once to install and receive automatic updates via `sudo apt upgrade` (installs GTK 4 bindings, desktop menu entry, icon, and both `boinc-gtk` & `boinc-watch`):
+Add the GPG-signed [TarmoIlves APT Repository](https://github.com/TarmoIlves/apt-repo) once to install and receive automatic updates via `sudo apt upgrade` (installs GTK 4 bindings, desktop menu entry, icon, and the `boinc-mon`, `boinc-gtk`, and `boinc-watch` commands):
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -111,7 +111,7 @@ pipx install --system-site-packages git+https://github.com/TarmoIlves/boinc_mon.
 pip install --user git+https://github.com/TarmoIlves/boinc_mon.git
 ```
 
-Once installed, run `boinc-watch` (Terminal UI) or `boinc-gtk` (GTK 4 Desktop UI) from anywhere.
+Once installed, run `boinc-mon` (auto-launches GTK 4 on desktop or Terminal UI on SSH/TTY; supports `--gtk` / `--tui`), `boinc-gtk` (GTK 4 Desktop UI), or `boinc-watch` (Terminal UI) from anywhere.
 
 ### Linux — Option 3: Run from Source
 

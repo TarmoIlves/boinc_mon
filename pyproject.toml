@@ -34,6 +34,7 @@ Repository = "https://github.com/TarmoIlves/boinc_mon"
 Issues = "https://github.com/TarmoIlves/boinc_mon/issues"
 
 [project.scripts]
+boinc-mon = "core.launcher:main"
 boinc-watch = "boinc_watch:main"
 boinc-gtk = "boinc_gtk:main"
 

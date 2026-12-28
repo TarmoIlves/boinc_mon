@@ -46,6 +46,11 @@ find "$APP_DIR" -type f ! -name "boinc_gtk.py" ! -name "boinc_watch.py" ! -name 
 find "$APP_DIR" -type d -exec chmod 0755 {} +
 
 # System launchers in /usr/bin
+cat > "$BIN_DIR/boinc-mon" <<'EOF'
+#!/bin/sh
+PYTHONPATH=/usr/lib/boinc-mon exec python3 -m core.launcher "$@"
+EOF
+
 cat > "$BIN_DIR/boinc-gtk" <<'EOF'
 #!/bin/sh
 exec python3 /usr/lib/boinc-mon/boinc_gtk.py "$@"
@@ -55,7 +60,7 @@ cat > "$BIN_DIR/boinc-watch" <<'EOF'
 #!/bin/sh
 exec python3 /usr/lib/boinc-mon/boinc_watch.py "$@"
 EOF
-chmod 0755 "$BIN_DIR/boinc-gtk" "$BIN_DIR/boinc-watch"
+chmod 0755 "$BIN_DIR/boinc-mon" "$BIN_DIR/boinc-gtk" "$BIN_DIR/boinc-watch"
 
 # Desktop entry (matches Gtk.Application application_id for crisp taskbar icon)
 cat > "$DESKTOP_DIR/org.boinc.terminal.monitor.desktop" <<'EOF'
