@@ -146,6 +146,16 @@ OPTIONAL_TASK_COLUMNS = (
 
 DEFAULT_TASK_COLUMNS = {key: False for key, _lbl, _desc in OPTIONAL_TASK_COLUMNS}
 
+
+def normalize_task_columns(raw_cols):
+    """Return a clean dict of optional task column booleans keyed by OPTIONAL_TASK_COLUMNS."""
+    cols = dict(DEFAULT_TASK_COLUMNS)
+    if isinstance(raw_cols, dict):
+        for col_key in DEFAULT_TASK_COLUMNS:
+            if col_key in raw_cols:
+                cols[col_key] = bool(raw_cols[col_key])
+    return cols
+
 DEFAULT_CONFIG = {
     "refresh_seconds": 2,
     "rpc_timeout_seconds": 4.0,
@@ -217,9 +227,7 @@ def load_config():
     if isinstance(user_cfg.get("theme"), dict):
         merged["theme"].update(user_cfg["theme"])
     if isinstance(user_cfg.get("task_columns"), dict):
-        for col_key in DEFAULT_TASK_COLUMNS:
-            if col_key in user_cfg["task_columns"]:
-                merged["task_columns"][col_key] = bool(user_cfg["task_columns"][col_key])
+        merged["task_columns"] = normalize_task_columns(user_cfg["task_columns"])
     if not merged.get("hosts"):
         merged["hosts"] = DEFAULT_CONFIG["hosts"]
     if not isinstance(merged.get("saved_projects"), list):

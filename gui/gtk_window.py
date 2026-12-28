@@ -252,7 +252,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         add_menu_btn(col_right, "ℹ Host Info & Specs", self._open_host_info, tooltip="View host CPU, benchmark, RAM & OS details (i)")
         col_right.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         add_menu_hdr(col_right, "APPLICATION")
-        add_menu_btn(col_right, "⚙ App Preferences", self._open_settings, tooltip="Configure hosts, theme, font scale & notifications (Ctrl+,)")
+        add_menu_btn(col_right, "⚙ Settings", self._open_settings, tooltip="Configure hosts, task columns, theme, font scale & notifications (Ctrl+,)")
         add_menu_btn(col_right, "⬆ Check for Updates", lambda *_: self._check_updates_async(force=True), tooltip="Check GitHub for newer boinc_mon releases")
         add_menu_btn(col_right, "? Help & Shortcuts (? / F1)", self._open_help, tooltip="Show keyboard shortcuts & status indicators (F1 / ?)")
         add_menu_btn(col_right, "⚡ About BOINC Monitor", self._open_about, tooltip="Version, project links & build info")
@@ -323,10 +323,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.running_panel = RunningTasksPanel(
             self._on_task_action,
             on_sort=lambda col: self._on_task_header_sort("running", col),
+            on_columns_changed=self._on_task_columns_quick_change,
+            on_open_column_settings=lambda: self._open_settings(initial_tab="task_columns"),
         )
         self.stack.add_titled(self.running_panel, "running", "Running Tasks")
 
         all_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
+        self.all_tasks_page = all_page
         all_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lbl_af = Gtk.Label(label="Filter:")
         lbl_af.add_css_class("muted")
@@ -407,6 +410,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         transfers_page.append(sc_xfer)
         self.stack.add_titled(transfers_page, "transfers", "File Transfers")
 
+        self.history_panel = HistoryPanel()
+        self.stack.add_titled(self.history_panel, "history", "History")
+
         self.fleet_panel = FleetPanel(
             self._jump_to_host,
             self._on_fleet_bulk_action,
@@ -414,15 +420,12 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         )
         self.stack.add_titled(self.fleet_panel, "fleet", "Fleet Overview")
 
-        self.history_panel = HistoryPanel()
-        self.stack.add_titled(self.history_panel, "history", "History")
-
         tab_tips = (
             "Running Tasks — currently executing workunits (1 / Ctrl+1)",
             "All Tasks — full queue with filter, search & batch actions (2 / Ctrl+2)",
             "File Transfers — active & pending uploads/downloads (3 / Ctrl+3)",
-            "Fleet Overview — multi-host summary & bulk actions (4 / Ctrl+4)",
-            "Completed Task History — local finished/failed workunit log & export (5 / Ctrl+5)",
+            "Completed Task History — local finished/failed workunit log & export (4 / Ctrl+4)",
+            "Fleet Overview — multi-host summary & bulk actions (5 / Ctrl+5)",
         )
         tab_btn = self._tab_switcher.get_first_child()
         for tip in tab_tips:
@@ -804,7 +807,18 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             header_container=self.all_tasks_hdr,
             task_columns=self.cfg.get("task_columns"),
             highlight_eff=bool(self.cfg.get("highlight_low_efficiency", True)),
+            on_columns_changed=self._on_task_columns_quick_change,
+            on_open_column_settings=lambda: self._open_settings(initial_tab="task_columns"),
+            popover_parent=self.all_tasks_page,
         )
+
+    def _on_task_columns_quick_change(self, new_cols, highlight_eff):
+        cols = config_manager.normalize_task_columns(new_cols)
+        self.cfg["task_columns"] = cols
+        self.cfg["highlight_low_efficiency"] = bool(highlight_eff)
+        config_manager.save_config(self.cfg)
+        self._render_running_tasks()
+        self._render_all_tasks()
 
     def _active_host(self):
         hosts = self.cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
@@ -851,8 +865,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 Gdk.KEY_1: "running",
                 Gdk.KEY_2: "all",
                 Gdk.KEY_3: "transfers",
-                Gdk.KEY_4: "fleet",
-                Gdk.KEY_5: "history",
+                Gdk.KEY_4: "history",
+                Gdk.KEY_5: "fleet",
             }
             if keyval in tab_map:
                 self.stack.set_visible_child_name(tab_map[keyval])
@@ -880,8 +894,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             Gdk.KEY_1: "running",
             Gdk.KEY_2: "all",
             Gdk.KEY_3: "transfers",
-            Gdk.KEY_4: "fleet",
-            Gdk.KEY_5: "history",
+            Gdk.KEY_4: "history",
+            Gdk.KEY_5: "fleet",
         }
         if keyval in tab_map:
             self.stack.set_visible_child_name(tab_map[keyval])
@@ -901,6 +915,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             Gdk.KEY_y: self._open_proxy_settings,
             Gdk.KEY_exclam: self._open_rules,
             Gdk.KEY_at: self._open_app_config,
+            Gdk.KEY_numbersign: lambda: self._open_settings(initial_tab="task_columns"),
         }
         if keyval in dialog_map:
             dialog_map[keyval]()
@@ -1016,8 +1031,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             on_changed=lambda new_cfg: setattr(self, "cfg", new_cfg),
         ).present()
 
-    def _open_settings(self, *_):
-        SettingsDialog(self, self.cfg, self._on_settings_saved).present()
+    def _open_settings(self, *_args, initial_tab=None):
+        SettingsDialog(self, self.cfg, self._on_settings_saved, initial_tab=initial_tab).present()
 
     def _open_help(self, *_):
         HelpDialog(self).present()

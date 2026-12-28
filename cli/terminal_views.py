@@ -62,7 +62,7 @@ from cli.terminal_theme import (
     visible_width,
 )
 
-TABS = ["1: Running", "2: All Tasks", "3: Transfers", "4: Fleet", "5: History"]
+TABS = ["1: Running", "2: All Tasks", "3: Transfers", "4: History", "5: Fleet"]
 
 _TUI_OPT_COL_SPECS = (
     ("cpu_eff", "EFF", 6, "eff"),
@@ -326,8 +326,8 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
             0: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Pause │ x Abort │ Ent Info │ q Quit",
             1: "? Help │ / Filter │ \\ Search │ +/* Mark │ Spc Pause │ x Abort │ q Quit",
             2: "? Help │ ◀/▶ Host │ ↑/↓ Row │ Spc Retry │ x Abort │ 1-5 Tab │ q Quit",
-            3: "? Help │ ↑/↓ Host │ Ent Open │ f Bulk Actions │ 1-5 Tab │ q Quit",
-            4: "? Help │ / Status │ \\ Search │ o Sort │ e Export │ x Clear │ q Quit",
+            3: "? Help │ / Status │ \\ Search │ o Sort │ e Export │ x Clear │ q Quit",
+            4: "? Help │ ↑/↓ Host │ Ent Open │ f Bulk Actions │ 1-5 Tab │ q Quit",
         }
         help_line = tab_hints.get(active_tab, tab_hints[0])
         hitboxes.append((3, 3, 3, 8, "HELP"))
@@ -656,7 +656,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                 if len(transfers) > win_sz:
                     info = f"Showing {start + 1}-{end} of {len(transfers)}  (↑/↓ or PgUp/PgDn to scroll)"
                     rows.append(f"{GRAY}{truncate(info, target_w)}{RESET}")
-        elif active_tab == 3:
+        elif active_tab == 4:
             if not fleet_rows:
                 rows.append(f"{YELLOW}Polling all configured hosts...{RESET}")
             else:
@@ -804,7 +804,7 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
                             alt_bg,
                         )
                     )
-        elif active_tab == 4:
+        elif active_tab == 3:
             all_hist = list(history_entries or [])
             hs_mode = (history_status_filter or "all").strip().lower()
             if hs_mode not in HISTORY_STATUS_LABELS:

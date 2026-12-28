@@ -85,7 +85,7 @@ class TestCliAndConfig(unittest.TestCase):
             active_host={"name": "Local", "host": None},
             host_idx=0,
             host_count=1,
-            active_tab=3,
+            active_tab=4,
             cfg={"refresh_seconds": 2},
             error=None,
             fleet_rows=fleet_rows,
@@ -312,7 +312,7 @@ class TestCliAndConfig(unittest.TestCase):
             all_tasks=tasks, projects=[], transfers=[], messages=[], hw=None,
             cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
             active_host={"name": "Rig1", "host": "h1"}, host_idx=0, host_count=1,
-            active_tab=3, cfg={"refresh_seconds": 2}, error=None, fleet_rows=fleet_rows,
+            active_tab=4, cfg={"refresh_seconds": 2}, error=None, fleet_rows=fleet_rows,
         )
         self.assertIn("✕ 1 Err", rendered)
         self.assertIn("! 1 Due", rendered)
@@ -369,7 +369,8 @@ class TestCliAndConfig(unittest.TestCase):
             0: "Spc Pause",
             1: "/ Filter",
             2: "Spc Retry",
-            3: "f Bulk Actions",
+            3: "/ Status",
+            4: "f Bulk Actions",
         }
         for tab_idx, token in expected_tokens.items():
             rendered = terminal_views.build_dashboard(
@@ -675,7 +676,7 @@ class TestCliAndConfig(unittest.TestCase):
                 all_tasks=[], projects=[], transfers=[], messages=[], hw=None,
                 cc_status={"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
                 active_host={"name": "Rig1", "host": None}, host_idx=0, host_count=1,
-                active_tab=3, cfg=cfg, error=None, fleet_rows=fleet_rows,
+                active_tab=4, cfg=cfg, error=None, fleet_rows=fleet_rows,
             )
         self.assertIn("5 Run (3C+2G)", out)
         self.assertIn("200.0W", out)
@@ -957,7 +958,7 @@ class TestCliAndConfig(unittest.TestCase):
             dash = terminal_views.build_dashboard(
                 [], [], [], [], None,
                 {"cpu_mode": "auto", "gpu_mode": "auto", "network_mode": "auto"},
-                hosts[0], 0, len(hosts), 3, cfg, None,
+                hosts[0], 0, len(hosts), 4, cfg, None,
                 fleet_rows=fleet_rows,
                 marked_fleet_hosts={0},
                 fleet_sort="host",

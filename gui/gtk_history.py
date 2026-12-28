@@ -278,7 +278,7 @@ class HistoryPanel(Gtk.Box):
             + f"   │   <span foreground='#8fa6bf'>Showing {len(self._filtered)}/{len(self._all_entries)}</span>"
         )
         if not history_enabled:
-            sum_markup += "   <span foreground='#facc15'>(History recording paused in Preferences)</span>"
+            sum_markup += "   <span foreground='#facc15'>(History recording paused in Settings)</span>"
         self.lbl_summary.set_markup(sum_markup)
         self.btn_export.set_sensitive(bool(self._all_entries))
         self.btn_clear.set_sensitive(bool(self._all_entries))

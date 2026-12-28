@@ -19,8 +19,15 @@ from gui.gtk_theme import (
 )
 
 class SettingsDialog(Gtk.Window):
-    def __init__(self, parent, cfg, on_saved):
-        super().__init__(title="BOINC Monitor Preferences", transient_for=parent, modal=True)
+    _TAB_KEYS = {
+        "general": 0,
+        "hosts": 1,
+        "prefixes": 2,
+        "task_columns": 3,
+    }
+
+    def __init__(self, parent, cfg, on_saved, initial_tab=None):
+        super().__init__(title="BOINC Monitor Settings", transient_for=parent, modal=True)
         self.set_default_size(*scale_dialog_size(cfg, 900, 580))
         self.set_titlebar(Gtk.HeaderBar())
         style_dialog_window(self, parent)
@@ -308,6 +315,9 @@ class SettingsDialog(Gtk.Window):
         )
         cols_box.append(self.chk_hl_eff)
         notebook.append_page(cols_box, Gtk.Label(label="Task Columns"))
+
+        if initial_tab in self._TAB_KEYS:
+            notebook.set_current_page(self._TAB_KEYS[initial_tab])
 
         btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
         btn_cancel = Gtk.Button(label="Cancel")
