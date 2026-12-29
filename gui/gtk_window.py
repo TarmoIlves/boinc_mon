@@ -53,6 +53,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._last_cc_status = {}
         self._last_notices = {}
         self._last_notice_poll = {}
+        self._history_sweeping = False
+        self._last_history_sweep = 0.0
+        self._last_old_results_poll = {}
+        self._last_seen_task_keys = {}
         self._all_task_filter = "all"
         self._all_task_query = ""
         self._all_hosts_tasks_mode = False
@@ -440,12 +444,13 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._apply_log_panel_height()
 
         sys_info.get_cpu_usage()
-        self.stack.connect("notify::visible-child-name", lambda *_: self._poll_async())
+        self.stack.connect("notify::visible-child-name", self._on_tab_changed)
         if self.cfg.get("tray_enabled", True):
             self.tray.start()
         self._poll_async()
         self._poll_telemetry_async()
         self._restart_timer()
+        GLib.timeout_add(1200, lambda: (self._poll_history_fleet_async(min_interval=0.0), False)[1])
         if self.cfg.get("check_updates", True):
             GLib.timeout_add(400, lambda: (self._check_updates_async(force=False), False)[1])
 
@@ -831,12 +836,58 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         interval = max(1, int(self.cfg.get("refresh_seconds", 2)))
         self._timer_id = GLib.timeout_add_seconds(interval, self._on_timer_tick)
 
+    def _on_tab_changed(self, *_):
+        if self._closing:
+            return
+        if (self.stack.get_visible_child_name() or "") == "history":
+            self.history_panel.refresh(self.cfg)
+            self._poll_history_fleet_async(min_interval=8.0)
+        self._poll_async()
+
     def _on_timer_tick(self):
         if self._closing:
             return False
         self._poll_async()
         self._poll_telemetry_async()
+        self._poll_history_fleet_async(min_interval=30.0)
         return True
+
+    def _poll_history_fleet_async(self, min_interval=30.0):
+        if self._closing or self._history_sweeping or not self.cfg.get("history_enabled", True):
+            return
+        now_mono = time.monotonic()
+        if min_interval > 0.0 and (now_mono - self._last_history_sweep) < min_interval:
+            return
+        all_hosts_cfg = list(self.cfg.get("hosts", []))
+        if not all_hosts_cfg:
+            return
+        self._history_sweeping = True
+        self._last_history_sweep = now_mono
+        custom_pfx = self.cfg.get("custom_prefixes")
+        hist_days = self.cfg.get("history_retention_days", task_history.DEFAULT_RETENTION_DAYS)
+        hist_max = self.cfg.get("history_max_entries", task_history.DEFAULT_MAX_ENTRIES)
+
+        def _worker():
+            added = 0
+            try:
+                added = fleet_poller.poll_fleet_history(
+                    all_hosts_cfg,
+                    data_dir=self.data_dir,
+                    custom_prefixes=custom_pfx,
+                    retention_days=hist_days,
+                    max_entries=hist_max,
+                )
+            except Exception:
+                added = 0
+            GLib.idle_add(self._on_history_sweep_done, added)
+
+        threading.Thread(target=_worker, name="boinc-history-sweep", daemon=True).start()
+
+    def _on_history_sweep_done(self, _added):
+        self._history_sweeping = False
+        if not self._closing and (self.stack.get_visible_child_name() or "") == "history":
+            self.history_panel.refresh(self.cfg)
+        return False
 
     def _on_key_pressed_capture(self, _ctrl, keyval, _keycode, state):
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
@@ -1117,6 +1168,9 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
     def _on_settings_saved(self, new_cfg):
         self.cfg = new_cfg
         self._prompted_ssh_hosts.clear()
+        self._last_history_sweep = 0.0
+        self._last_old_results_poll.clear()
+        self._last_seen_task_keys.clear()
         if self.cfg.get("tray_enabled", True):
             self.tray.start()
         else:
@@ -1360,9 +1414,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
         def worker():
             try:
+                hist_enabled = bool(self.cfg.get("history_enabled", True))
+                hist_days = self.cfg.get("history_retention_days", 30)
+                hist_max = self.cfg.get("history_max_entries", 5000)
                 fleet_rows = (
                     fleet_poller.poll_fleet(
-                        all_hosts_cfg, data_dir=self.data_dir, custom_prefixes=custom_pfx
+                        all_hosts_cfg,
+                        data_dir=self.data_dir,
+                        custom_prefixes=custom_pfx,
+                        history_cfg=self.cfg,
                     )
                     if visible_tab == "fleet"
                     else None
@@ -1370,9 +1430,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                 all_tasks, projects, err = boinc_rpc.get_state_bundle(
                     cwd=self.data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
                 )
-                hist_enabled = bool(self.cfg.get("history_enabled", True))
-                hist_days = self.cfg.get("history_retention_days", 30)
-                hist_max = self.cfg.get("history_max_entries", 5000)
+                h_key = h_addr or "localhost"
                 if not err and all_tasks is not None:
                     task_history.record_poll(
                         active.get("name") or h_addr or "Localhost",
@@ -1382,6 +1440,41 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                         retention_days=hist_days,
                         max_entries=hist_max,
                     )
+                    cur_tkeys = {
+                        ((t.get("project_url") or "").rstrip("/"), t.get("name") or "")
+                        for t in all_tasks
+                    }
+                    prev_tkeys = self._last_seen_task_keys.get(h_key)
+                    vanished_any = bool(prev_tkeys and (prev_tkeys - cur_tkeys))
+                    self._last_seen_task_keys[h_key] = cur_tkeys
+                    now_hist_mono = time.monotonic()
+                    need_old = (
+                        hist_enabled
+                        and (
+                            h_key not in self._last_old_results_poll
+                            or vanished_any
+                            or visible_tab == "history"
+                            or (now_hist_mono - self._last_old_results_poll.get(h_key, 0.0)) >= 20.0
+                        )
+                    )
+                    if need_old:
+                        old_res = boinc_rpc.get_old_results(
+                            cwd=self.data_dir,
+                            host=h_addr,
+                            passwd=h_pass,
+                            projects=projects,
+                            custom_prefixes=custom_pfx,
+                        )
+                        self._last_old_results_poll[h_key] = now_hist_mono
+                        if old_res:
+                            task_history.record_old_results(
+                                active.get("name") or h_addr or "Localhost",
+                                h_addr,
+                                old_res,
+                                enabled=hist_enabled,
+                                retention_days=hist_days,
+                                max_entries=hist_max,
+                            )
                 fleet_tasks_bundle = (
                     fleet_poller.poll_fleet_tasks(
                         all_hosts_cfg, data_dir=self.data_dir, custom_prefixes=custom_pfx

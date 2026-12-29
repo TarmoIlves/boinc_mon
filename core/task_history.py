@@ -14,7 +14,7 @@ import threading
 import time
 
 from core import config_manager
-from core.boinc_rpc import compact_resources, fmt_seconds, format_app_label, to_float
+from core.boinc_rpc import compact_resources, fmt_seconds, format_app_label, is_gpu_task, to_float
 
 HISTORY_FILENAME = "task_history.jsonl"
 
@@ -74,6 +74,8 @@ _LOADED_PATH = None
 _ENTRIES = []        # list of normalized history dicts
 _INDEX_BY_ID = {}    # entry_id -> index in _ENTRIES
 _SEEN_TASKS = {}     # host_key -> {task_key: task_snapshot}
+_TASK_META_CACHE = {}  # host_key -> {task_key: rich_meta_dict}
+_MAX_META_PER_HOST = 500
 _APPENDS_SINCE_COMPACT = 0
 _COMPACT_INTERVAL = 50
 
@@ -153,14 +155,88 @@ def _classify_terminal_status(task, vanished=False):
         if exit_code != 0:
             return "error", f"Error ({exit_code})"
         return "completed", "Completed"
+    if task_state == "FILES_UPLOADING":
+        if exit_code != 0:
+            return "error", f"Error ({exit_code})"
+        if vanished:
+            return "completed", "Reported"
+        return None, None
 
     if vanished:
         frac = to_float(task.get("fraction"), 0.0)
         elapsed = to_float(task.get("elapsed_sec"), 0.0)
         rem = to_float(task.get("remaining_sec"), 0.0)
-        if state_key == "running" and (frac >= 0.85 or (elapsed > 0 and rem <= 45.0)):
-            return "completed", "Reported"
+        if state_key == "running":
+            if frac >= 0.85 or (elapsed > 0 and rem <= 45.0):
+                return "completed", "Reported"
+            if is_gpu_task(task) and elapsed > 0 and (frac >= 0.50 or rem <= 120.0):
+                return "completed", "Reported"
     return None, None
+
+
+def _classify_old_result_status(old_res):
+    """Classify an authoritative BOINC <old_result> entry by exit_status."""
+    try:
+        exit_code = int(old_res.get("exit_status") or 0)
+    except (TypeError, ValueError):
+        exit_code = 0
+    if exit_code in _ABORT_EXIT_CODES:
+        return "aborted", "Aborted"
+    if exit_code != 0:
+        return "error", f"Error ({exit_code})"
+    return "completed", "Completed"
+
+
+def _stash_task_meta_locked(host_key, t_key, task):
+    cache = _TASK_META_CACHE.setdefault(host_key, {})
+    if t_key in cache:
+        del cache[t_key]
+    cache[t_key] = {
+        "project": (task.get("project") or "").strip(),
+        "app": (task.get("app") or "").strip(),
+        "ver_str": (task.get("ver_str") or "").strip(),
+        "app_display": (task.get("app_display") or "").strip(),
+        "plan_class": (task.get("plan_class") or "").strip(),
+        "wu_name": (task.get("wu_name") or "").strip(),
+        "resources": (task.get("resources") or "").strip(),
+        "resources_short": (task.get("resources_short") or "").strip(),
+    }
+    while len(cache) > _MAX_META_PER_HOST:
+        cache.pop(next(iter(cache)))
+
+
+def _is_better_project_label(candidate, fallback, proj_url):
+    cand = (candidate or "").strip()
+    if not cand or cand.lower() == "unknown":
+        return False
+    norm_u = (proj_url or "").strip().rstrip("/").lower()
+    if norm_u and cand.rstrip("/").lower() == norm_u:
+        return False
+    fb = (fallback or "").strip()
+    if not fb or fb.lower() == "unknown" or (norm_u and fb.rstrip("/").lower() == norm_u):
+        return True
+    return False
+
+
+def _flush_new_records_locked(hist_path, new_or_updated, retention_days, max_entries, ts_now):
+    global _APPENDS_SINCE_COMPACT
+    if not new_or_updated:
+        return
+    _APPENDS_SINCE_COMPACT += len(new_or_updated)
+    days, cap = clamp_history_settings(retention_days, max_entries)
+    needs_compact = len(_ENTRIES) > cap or _APPENDS_SINCE_COMPACT >= _COMPACT_INTERVAL
+    if needs_compact:
+        _prune_locked(days, cap, now=ts_now)
+        try:
+            _write_compacted_locked(hist_path)
+            _APPENDS_SINCE_COMPACT = 0
+        except OSError:
+            pass
+    else:
+        try:
+            _append_records_locked(hist_path, new_or_updated)
+        except OSError:
+            pass
 
 
 def _build_record(host_name, host_addr, task, status, status_label, now=None):
@@ -351,6 +427,7 @@ def reset_runtime_cache():
         _ENTRIES.clear()
         _INDEX_BY_ID.clear()
         _SEEN_TASKS.clear()
+        _TASK_META_CACHE.clear()
         _APPENDS_SINCE_COMPACT = 0
 
 
@@ -386,6 +463,7 @@ def record_poll(
             if not t_key[1]:
                 continue
             cur_seen[t_key] = dict(t)
+            _stash_task_meta_locked(host_key, t_key, t)
             status, status_label = _classify_terminal_status(t, vanished=False)
             if status:
                 rec = _build_record(host_name, host_addr, t, status, status_label, now=ts_now)
@@ -420,24 +498,96 @@ def record_poll(
                 new_or_updated.append(rec)
 
         _SEEN_TASKS[host_key] = cur_seen
+        _flush_new_records_locked(hist_path, new_or_updated, retention_days, max_entries, ts_now)
+        return len(new_or_updated)
 
-        if new_or_updated:
-            _APPENDS_SINCE_COMPACT += len(new_or_updated)
-            days, cap = clamp_history_settings(retention_days, max_entries)
-            needs_compact = len(_ENTRIES) > cap or _APPENDS_SINCE_COMPACT >= _COMPACT_INTERVAL
-            if needs_compact:
-                _prune_locked(days, cap, now=ts_now)
-                try:
-                    _write_compacted_locked(hist_path)
-                    _APPENDS_SINCE_COMPACT = 0
-                except OSError:
-                    pass
+
+def record_old_results(
+    host_name,
+    host_addr,
+    old_results,
+    enabled=True,
+    retention_days=DEFAULT_RETENTION_DAYS,
+    max_entries=DEFAULT_MAX_ENTRIES,
+    path=None,
+    now=None,
+):
+    """Ingest BOINC <get_old_results/> entries for one host, merging with cached task metadata.
+
+    Returns the number of newly recorded or updated history entries.
+    """
+    if not enabled or not old_results:
+        return 0
+    hist_path = get_history_path(path)
+    ts_now = time.time() if now is None else float(now)
+    host_key = _norm_host_key(host_name, host_addr)
+
+    with _LOCK:
+        _ensure_loaded_locked(hist_path, retention_days=retention_days, max_entries=max_entries, now=ts_now)
+        meta_cache = _TASK_META_CACHE.get(host_key, {})
+        new_or_updated = []
+
+        for raw in old_results:
+            name = (raw.get("name") or "").strip()
+            if not name:
+                continue
+            proj_url = (raw.get("project_url") or "").strip()
+            t_key = (proj_url.rstrip("/"), name)
+            entry_id = _make_entry_id(host_key, proj_url, name)
+            status, status_label = _classify_old_result_status(raw)
+
+            merged_task = dict(raw)
+            existing_idx = _INDEX_BY_ID.get(entry_id)
+            sources = []
+            if existing_idx is not None:
+                sources.append(_ENTRIES[existing_idx])
+            cached = meta_cache.get(t_key)
+            if cached:
+                sources.append(cached)
+
+            for src in sources:
+                if _is_better_project_label(src.get("project"), merged_task.get("project"), proj_url):
+                    merged_task["project"] = src["project"]
+                if src.get("ver_str") and not merged_task.get("ver_str"):
+                    merged_task["ver_str"] = src["ver_str"]
+                if src.get("app") and (not merged_task.get("app") or merged_task.get("app") == "Unknown"):
+                    merged_task["app"] = src["app"]
+                if src.get("app_display") and (
+                    not merged_task.get("app_display")
+                    or (src.get("ver_str") and src["ver_str"] not in (merged_task.get("app_display") or ""))
+                ):
+                    merged_task["app_display"] = src["app_display"]
+                for fld in ("plan_class", "wu_name", "resources", "resources_short"):
+                    if src.get(fld) and not merged_task.get(fld):
+                        merged_task[fld] = src[fld]
+
+            rec = _build_record(host_name, host_addr, merged_task, status, status_label, now=ts_now)
+            if existing_idx is None:
+                _INDEX_BY_ID[entry_id] = len(_ENTRIES)
+                _ENTRIES.append(rec)
+                new_or_updated.append(rec)
             else:
-                try:
-                    _append_records_locked(hist_path, new_or_updated)
-                except OSError:
-                    pass
+                old = _ENTRIES[existing_idx]
+                if rec["elapsed_sec"] <= 0.0 and old["elapsed_sec"] > 0.0:
+                    rec["elapsed_sec"] = old["elapsed_sec"]
+                if rec["cpu_sec"] <= 0.0 and old["cpu_sec"] > 0.0:
+                    rec["cpu_sec"] = old["cpu_sec"]
+                if to_float(raw.get("completed_ts"), 0.0) <= 0.0 and old["completed_ts"] > 0.0:
+                    rec["completed_ts"] = old["completed_ts"]
 
+                changed = (
+                    old["status"] != rec["status"]
+                    or old["status_label"] != rec["status_label"]
+                    or old["exit_status"] != rec["exit_status"]
+                    or abs(rec["elapsed_sec"] - old["elapsed_sec"]) > 1.0
+                    or abs(rec["cpu_sec"] - old["cpu_sec"]) > 1.0
+                    or (to_float(raw.get("completed_ts"), 0.0) > 0.0 and abs(rec["completed_ts"] - old["completed_ts"]) > 5.0)
+                )
+                if changed:
+                    _ENTRIES[existing_idx] = rec
+                    new_or_updated.append(rec)
+
+        _flush_new_records_locked(hist_path, new_or_updated, retention_days, max_entries, ts_now)
         return len(new_or_updated)
 
 

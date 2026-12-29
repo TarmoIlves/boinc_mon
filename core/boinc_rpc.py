@@ -4,7 +4,9 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
+from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from core.prefixes import KNOWN_PREFIXES, PROJECT_URL_NAMES
@@ -20,6 +22,12 @@ _msg_cache = {}
 _last_msg_seq = {}
 _seen_notice_seq = {}
 _default_timeout = 4.0
+
+_META_LOCK = threading.Lock()
+_host_proj_names = {}
+_global_proj_names = {}
+_host_app_friendly = {}
+_global_app_friendly = {}
 
 _HTML_BR_RE = re.compile(r"<\s*(?:br\s*/?|/p|/div|/li)\s*>", re.I)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -819,13 +827,127 @@ def _parse_projects_from_root(root):
     return projects
 
 
+def _norm_rpc_host_key(host):
+    return (host or "localhost").strip().lower() or "localhost"
+
+
+def _cache_project_names(host, projects):
+    if not projects:
+        return
+    h_key = _norm_rpc_host_key(host)
+    with _META_LOCK:
+        h_map = _host_proj_names.setdefault(h_key, {})
+        for p in projects:
+            p_url = (p.get("url") or "").strip().rstrip("/")
+            p_name = (p.get("name") or "").strip()
+            if p_url and p_name and p_name != p_url:
+                h_map[p_url] = p_name
+                _global_proj_names[p_url] = p_name
+
+
+def _cache_client_state_meta(host, root):
+    if root is None:
+        return
+    h_key = _norm_rpc_host_key(host)
+    proj_updates = {}
+    app_updates = {}
+    cur_proj_url = ""
+    for child in root:
+        if child.tag == "project":
+            p_url = (child.findtext("master_url") or "").strip().rstrip("/")
+            p_name = (child.findtext("project_name") or "").strip()
+            cur_proj_url = p_url
+            if p_url and p_name:
+                proj_updates[p_url] = p_name
+        elif child.tag == "app":
+            raw = (child.findtext("name") or "").strip()
+            friendly = (child.findtext("user_friendly_name") or "").strip()
+            p_url = (child.findtext("project_url") or cur_proj_url).strip().rstrip("/")
+            if raw and friendly:
+                if p_url:
+                    app_updates[(p_url, raw)] = friendly
+                app_updates[("", raw)] = friendly
+    if not proj_updates and not app_updates:
+        return
+    with _META_LOCK:
+        if proj_updates:
+            _host_proj_names.setdefault(h_key, {}).update(proj_updates)
+            _global_proj_names.update(proj_updates)
+        if app_updates:
+            _host_app_friendly.setdefault(h_key, {}).update(app_updates)
+            _global_app_friendly.update(app_updates)
+
+
+def _resolve_old_result_project(project_url, host=None, projects=None):
+    raw_url = (project_url or "").strip()
+    norm_url = raw_url.rstrip("/")
+    if projects and norm_url:
+        for p in projects:
+            if (p.get("url") or "").strip().rstrip("/") == norm_url:
+                pn = (p.get("name") or "").strip()
+                if pn:
+                    return pn
+    if norm_url:
+        h_key = _norm_rpc_host_key(host)
+        with _META_LOCK:
+            pn = _host_proj_names.get(h_key, {}).get(norm_url) or _global_proj_names.get(norm_url)
+        if pn:
+            return pn
+    url_low = raw_url.lower()
+    for domain, proj_name in PROJECT_URL_NAMES.items():
+        if domain in url_low:
+            return proj_name
+    if raw_url:
+        try:
+            host_part = (urlparse(raw_url).hostname or "").strip()
+            if host_part.lower().startswith("www."):
+                host_part = host_part[4:]
+            if host_part:
+                return host_part
+        except ValueError:
+            pass
+        return raw_url
+    return "Unknown"
+
+
+def _resolve_old_result_app(result_name, raw_app, project_url, host=None, custom_prefixes=None):
+    norm_url = (project_url or "").strip().rstrip("/")
+    r_app = (raw_app or "").strip()
+    lower_name = (result_name or "").lower()
+    if custom_prefixes:
+        for prefix, friendly in custom_prefixes.items():
+            p_low = prefix.lower()
+            if lower_name.startswith(p_low) or (r_app and r_app.lower().startswith(p_low)):
+                return friendly
+    if r_app:
+        h_key = _norm_rpc_host_key(host)
+        with _META_LOCK:
+            h_apps = _host_app_friendly.get(h_key, {})
+            friendly = (
+                h_apps.get((norm_url, r_app))
+                or h_apps.get(("", r_app))
+                or _global_app_friendly.get((norm_url, r_app))
+                or _global_app_friendly.get(("", r_app))
+            )
+        if friendly:
+            return friendly
+        r_low = r_app.lower()
+        for prefix, friendly in KNOWN_PREFIXES.items():
+            if r_low.startswith(prefix) or lower_name.startswith(prefix):
+                return friendly
+        return r_app
+    return resolve_app_name(result_name, "", "", project_url, {}, {}, custom_prefixes)
+
+
 def get_projects(cwd=None, host=None, passwd=None):
     try:
         reply = _call_rpc(host, passwd, cwd, "<get_project_status/>")
         root = _extract_xml_section(reply, "projects")
     except Exception:
         return []
-    return _parse_projects_from_root(root)
+    projects = _parse_projects_from_root(root)
+    _cache_project_names(host, projects)
+    return projects
 
 def get_wu_to_app_map(cwd=None, host=None, passwd=None):
     try:
@@ -1024,7 +1146,77 @@ def get_state_bundle(cwd=None, host=None, passwd=None, custom_prefixes=None):
     except OSError as e:
         return None, [], f"Error connecting to {host or 'localhost'}: {e}"
 
+    _cache_client_state_meta(host, root)
     return _parse_tasks_from_root(root, custom_prefixes=custom_prefixes), _parse_projects_from_root(root), None
+
+
+def _parse_old_results_from_root(root, host=None, projects=None, custom_prefixes=None):
+    """Parse <old_result> elements from a BOINC <get_old_results/> XML reply."""
+    results = []
+    for el in root.findall("old_result"):
+        def otag(name, default=""):
+            val = (el.findtext(name) or "").strip()
+            return val if val else default
+
+        name = otag("result_name")
+        if not name:
+            continue
+        project_url = otag("project_url")
+        raw_app = otag("app_name")
+        try:
+            exit_status = int(float(otag("exit_status", "0")))
+        except ValueError:
+            exit_status = 0
+        elapsed_sec = max(0.0, to_float(otag("elapsed_time", "0"), 0.0))
+        cpu_sec = max(0.0, to_float(otag("cpu_time", "0"), 0.0))
+        completed_ts = to_float(otag("completed_time", "0"), 0.0)
+        create_ts = to_float(otag("create_time", "0"), 0.0)
+        if completed_ts <= 0.0 and create_ts > 0.0:
+            completed_ts = create_ts
+
+        project_name = _resolve_old_result_project(project_url, host=host, projects=projects)
+        app_resolved = _resolve_old_result_app(
+            name, raw_app, project_url, host=host, custom_prefixes=custom_prefixes
+        )
+        results.append({
+            "name": name,
+            "wu_name": "",
+            "project": project_name,
+            "project_url": project_url,
+            "app": app_resolved,
+            "app_raw": raw_app,
+            "ver_str": "",
+            "app_display": format_app_label(app_resolved, ""),
+            "plan_class": "",
+            "resources": "",
+            "resources_short": "",
+            "exit_status": exit_status,
+            "elapsed_sec": elapsed_sec,
+            "cpu_sec": cpu_sec,
+            "completed_ts": completed_ts,
+            "create_ts": create_ts,
+            "from_old_results": True,
+        })
+    return results
+
+
+def get_old_results(cwd=None, host=None, passwd=None, projects=None, custom_prefixes=None):
+    """Fetch recently completed & reported tasks via BOINC <get_old_results/> XML RPC.
+
+    BOINC keeps reported results in memory for ~1 hour, allowing recovery of fast
+    CPU/GPU tasks that finish and report between polls or before boinc_mon started.
+    Returns [] cleanly if unsupported or unreachable.
+    """
+    try:
+        reply = _call_rpc(host, passwd, cwd, "<get_old_results/>")
+        if "<old_results/>" in reply or "<old_results />" in reply or "<old_results>" not in reply:
+            return []
+        root = _extract_xml_section(reply, "old_results")
+    except Exception:
+        return []
+    return _parse_old_results_from_root(
+        root, host=host, projects=projects, custom_prefixes=custom_prefixes
+    )
 
 
 def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):

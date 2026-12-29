@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
-from core import boinc_actions, boinc_rpc, sys_info
+from core import boinc_actions, boinc_rpc, sys_info, task_history
 
 _MAX_FLEET_WORKERS = 16
 
@@ -75,7 +75,7 @@ def _make_offline_row(idx, host_cfg, err_msg="Unreachable"):
     }
 
 
-def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
+def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes, history_cfg=None):
     name = host_cfg.get("name") or host_cfg.get("host") or "Localhost"
     h_addr = host_cfg.get("host")
     h_pass = host_cfg.get("passwd")
@@ -88,6 +88,16 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
         return _make_offline_row(idx, host_cfg, str(e))
     if err or tasks is None:
         return _make_offline_row(idx, host_cfg, err or "Unreachable")
+
+    if isinstance(history_cfg, dict) and history_cfg.get("history_enabled", True):
+        task_history.record_poll(
+            name,
+            h_addr,
+            tasks,
+            enabled=True,
+            retention_days=history_cfg.get("history_retention_days", task_history.DEFAULT_RETENTION_DAYS),
+            max_entries=history_cfg.get("history_max_entries", task_history.DEFAULT_MAX_ENTRIES),
+        )
 
     try:
         projects = boinc_rpc.get_projects(cwd=data_dir, host=h_addr, passwd=h_pass) or []
@@ -162,18 +172,94 @@ def _poll_single_host(idx, host_cfg, data_dir, custom_prefixes):
         "gpu_watts": watts if has_watts else None,
     }
 
-def poll_fleet(hosts, data_dir=None, custom_prefixes=None, host_timeout=None):
+def poll_fleet(hosts, data_dir=None, custom_prefixes=None, host_timeout=None, history_cfg=None):
     """Poll all configured BOINC hosts concurrently with per-host timeout isolation."""
     if not hosts:
         return []
     indexed = list(enumerate(hosts))
     return _run_isolated_pool(
         indexed,
-        fn=lambda pair: _poll_single_host(pair[0], pair[1], data_dir, custom_prefixes),
+        fn=lambda pair: _poll_single_host(pair[0], pair[1], data_dir, custom_prefixes, history_cfg=history_cfg),
         timeout_fn=lambda pair: _make_offline_row(pair[0], pair[1], "Poll timed out"),
         error_fn=lambda pair, exc: _make_offline_row(pair[0], pair[1], str(exc)),
         host_timeout=host_timeout,
     )
+
+
+def poll_fleet_history(
+    hosts,
+    data_dir=None,
+    custom_prefixes=None,
+    retention_days=task_history.DEFAULT_RETENTION_DAYS,
+    max_entries=task_history.DEFAULT_MAX_ENTRIES,
+    skip_hosts=None,
+    host_timeout=None,
+    path=None,
+):
+    """Concurrently sweep all configured hosts (state + <get_old_results/>) into task_history.
+
+    Captures completed/failed/aborted workunits across non-active hosts (e.g. GPU rigs)
+    and recovers fast tasks reported within BOINC's 1-hour old_results window.
+    Returns total newly recorded or updated history entries.
+    """
+    if not hosts:
+        return 0
+    skip_norm = {(s or "").strip().lower() for s in (skip_hosts or ())}
+    targets = []
+    for h_cfg in hosts:
+        h_addr = h_cfg.get("host")
+        addr_key = (h_addr or "").strip().lower()
+        if skip_hosts is not None and addr_key in skip_norm:
+            continue
+        targets.append(h_cfg)
+    if not targets:
+        return 0
+
+    def _one(h_cfg):
+        h_name = h_cfg.get("name") or h_cfg.get("host") or "Localhost"
+        h_addr = h_cfg.get("host")
+        h_pass = h_cfg.get("passwd")
+        tasks, projects, err = boinc_rpc.get_state_bundle(
+            cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_prefixes
+        )
+        if err or tasks is None:
+            return 0
+        added = task_history.record_poll(
+            h_name,
+            h_addr,
+            tasks,
+            enabled=True,
+            retention_days=retention_days,
+            max_entries=max_entries,
+            path=path,
+        )
+        old_res = boinc_rpc.get_old_results(
+            cwd=data_dir,
+            host=h_addr,
+            passwd=h_pass,
+            projects=projects,
+            custom_prefixes=custom_prefixes,
+        )
+        if old_res:
+            added += task_history.record_old_results(
+                h_name,
+                h_addr,
+                old_res,
+                enabled=True,
+                retention_days=retention_days,
+                max_entries=max_entries,
+                path=path,
+            )
+        return added
+
+    counts = _run_isolated_pool(
+        targets,
+        fn=_one,
+        timeout_fn=lambda _h: 0,
+        error_fn=lambda _h, _exc: 0,
+        host_timeout=host_timeout,
+    )
+    return sum(int(c or 0) for c in counts)
 
 
 def poll_fleet_tasks(hosts, data_dir=None, custom_prefixes=None, host_timeout=None):

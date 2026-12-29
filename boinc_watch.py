@@ -451,7 +451,44 @@ def main():
     hw_lock = threading.Lock()
     hw_cache = {}
     hw_inflight = set()
+    hist_lock = threading.Lock()
+    hist_state = {"inflight": False, "last_sweep": 0.0}
+    last_old_results_poll = {}
+    last_seen_task_keys = {}
     first_frame = True
+
+    def _trigger_history_sweep(hosts_snap, cfg_snap, min_interval=30.0):
+        if not hosts_snap or not cfg_snap.get("history_enabled", True):
+            return
+        now_m = time.monotonic()
+        with hist_lock:
+            if hist_state["inflight"]:
+                return
+            if min_interval > 0.0 and (now_m - hist_state["last_sweep"]) < min_interval:
+                return
+            hist_state["inflight"] = True
+            hist_state["last_sweep"] = now_m
+        h_list = [dict(h) for h in hosts_snap]
+        c_pfx = cfg_snap.get("custom_prefixes")
+        h_days = cfg_snap.get("history_retention_days", task_history.DEFAULT_RETENTION_DAYS)
+        h_max = cfg_snap.get("history_max_entries", task_history.DEFAULT_MAX_ENTRIES)
+
+        def _hist_worker():
+            try:
+                fleet_poller.poll_fleet_history(
+                    h_list,
+                    data_dir=data_dir,
+                    custom_prefixes=c_pfx,
+                    retention_days=h_days,
+                    max_entries=h_max,
+                )
+            except Exception:
+                pass
+            finally:
+                with hist_lock:
+                    hist_state["inflight"] = False
+
+        threading.Thread(target=_hist_worker, name="boinc-watch-history", daemon=True).start()
 
     def _trigger_hw_poll(host_cfg):
         hk = host_cfg.get("host") or "localhost"
@@ -539,6 +576,39 @@ def main():
                     retention_days=hist_days,
                     max_entries=hist_max,
                 )
+                cur_tkeys = {
+                    ((t.get("project_url") or "").rstrip("/"), t.get("name") or "")
+                    for t in all_tasks
+                }
+                prev_tkeys = last_seen_task_keys.get(h_key)
+                vanished_any = bool(prev_tkeys and (prev_tkeys - cur_tkeys))
+                last_seen_task_keys[h_key] = cur_tkeys
+                now_h_mono = time.monotonic()
+                if hist_enabled and (
+                    h_key not in last_old_results_poll
+                    or vanished_any
+                    or active_tab == 3
+                    or (now_h_mono - last_old_results_poll.get(h_key, 0.0)) >= 20.0
+                ):
+                    old_res = boinc_rpc.get_old_results(
+                        cwd=data_dir,
+                        host=h_addr,
+                        passwd=h_pass,
+                        projects=projects,
+                        custom_prefixes=custom_pfx,
+                    )
+                    last_old_results_poll[h_key] = now_h_mono
+                    if old_res:
+                        task_history.record_old_results(
+                            active.get("name") or h_addr or "Localhost",
+                            h_addr,
+                            old_res,
+                            enabled=hist_enabled,
+                            retention_days=hist_days,
+                            max_entries=hist_max,
+                        )
+            if not first_frame:
+                _trigger_history_sweep(hosts, cfg, min_interval=8.0 if active_tab == 3 else 30.0)
             cc_status = (
                 boinc_rpc.get_cc_status(cwd=data_dir, host=h_addr, passwd=h_pass)
                 if not err
@@ -600,7 +670,10 @@ def main():
 
             fleet_rows = (
                 fleet_poller.poll_fleet(
-                    hosts, data_dir=data_dir, custom_prefixes=cfg.get("custom_prefixes")
+                    hosts,
+                    data_dir=data_dir,
+                    custom_prefixes=cfg.get("custom_prefixes"),
+                    history_cfg=cfg,
                 )
                 if active_tab == 4
                 else None

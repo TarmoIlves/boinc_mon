@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from cli import terminal_box, terminal_theme, terminal_views
-from core import config_manager, task_history
+from core import boinc_rpc, config_manager, fleet_poller, task_history
 
 
 class TestTaskHistory(unittest.TestCase):
@@ -231,6 +231,220 @@ class TestTaskHistory(unittest.TestCase):
             if cols >= 120:
                 self.assertIn("Workstation", out)
                 self.assertIn("Server2", out)
+
+    def test_get_old_results_xml_parsing_and_name_resolution(self):
+        state_xml = """<boinc_gui_rpc_reply>
+<client_state>
+  <project>
+    <master_url>https://sech.me/boinc/Amicable/</master_url>
+    <project_name>Amicable Numbers</project_name>
+  </project>
+  <app>
+    <name>amicable_10_21</name>
+    <user_friendly_name>Amicable Numbers up to 10^21</user_friendly_name>
+  </app>
+</client_state>
+</boinc_gui_rpc_reply>"""
+        old_xml = """<boinc_gui_rpc_reply>
+<old_results>
+  <old_result>
+    <project_url>https://sech.me/boinc/Amicable/</project_url>
+    <result_name>amicable_10_21_999_0</result_name>
+    <app_name>amicable_10_21</app_name>
+    <exit_status>0</exit_status>
+    <elapsed_time>42.5</elapsed_time>
+    <cpu_time>4.2</cpu_time>
+    <completed_time>1735250100.0</completed_time>
+    <create_time>1735250105.0</create_time>
+  </old_result>
+  <old_result>
+    <project_url>https://einsteinathome.org/</project_url>
+    <result_name>LATeah0099_1</result_name>
+    <app_name>hsgamma_FGRPB1G</app_name>
+    <exit_status>195</exit_status>
+    <elapsed_time>18.0</elapsed_time>
+    <cpu_time>1.5</cpu_time>
+    <completed_time>0</completed_time>
+    <create_time>1735250200.0</create_time>
+  </old_result>
+</old_results>
+</boinc_gui_rpc_reply>"""
+
+        def fake_rpc(_host_cfg, _cwd, req_xml, timeout=4.0):
+            if req_xml == "<get_state/>":
+                return state_xml
+            if req_xml == "<get_old_results/>":
+                return old_xml
+            return ""
+
+        with patch("core.boinc_prefs._rpc_call", side_effect=fake_rpc):
+            _tasks, projects, err = boinc_rpc.get_state_bundle(host="10.0.0.55")
+            self.assertIsNone(err)
+            old = boinc_rpc.get_old_results(host="10.0.0.55", projects=projects)
+
+        self.assertEqual(len(old), 2)
+        self.assertEqual(old[0]["project"], "Amicable Numbers")
+        self.assertEqual(old[0]["app"], "Amicable Numbers up to 10^21")
+        self.assertAlmostEqual(old[0]["elapsed_sec"], 42.5)
+        self.assertAlmostEqual(old[0]["cpu_sec"], 4.2)
+        self.assertEqual(old[0]["exit_status"], 0)
+        self.assertEqual(old[1]["project"], "Einstein@Home")
+        self.assertEqual(old[1]["exit_status"], 195)
+        self.assertAlmostEqual(old[1]["completed_ts"], 1735250200.0)
+
+        with patch("core.boinc_prefs._rpc_call", return_value="<boinc_gui_rpc_reply><old_results/></boinc_gui_rpc_reply>"):
+            self.assertEqual(boinc_rpc.get_old_results(host="10.0.0.55"), [])
+
+    def test_record_old_results_merges_gpu_metadata_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h_path = os.path.join(tmp, "task_history.jsonl")
+            now = 1735250500.0
+
+            # Poll 1: GPU task seen early in execution (30% done)
+            gpu_task = self._make_task(
+                "gpu_fast_1",
+                state_key="running",
+                fraction=0.30,
+                elapsed_sec=15.0,
+                cpu_sec=2.0,
+                remaining_sec=240.0,
+            )
+            self.assertEqual(task_history.record_poll("GPU-Rig", "10.0.0.77", [gpu_task], path=h_path, now=now), 0)
+
+            # Poll 2: task finished + reported rapidly between polls and disappeared
+            self.assertEqual(task_history.record_poll("GPU-Rig", "10.0.0.77", [], path=h_path, now=now + 10), 0)
+
+            # BOINC <get_old_results/> reports exact completion metrics without GPU resource/version metadata
+            old_res = [{
+                "name": "gpu_fast_1",
+                "project": "Einstein@Home",
+                "project_url": "https://einsteinathome.org/",
+                "app": "hsgamma",
+                "app_display": "hsgamma",
+                "exit_status": 0,
+                "elapsed_sec": 48.2,
+                "cpu_sec": 5.4,
+                "completed_ts": now + 8.0,
+            }]
+            added = task_history.record_old_results("GPU-Rig", "10.0.0.77", old_res, path=h_path, now=now + 12)
+            self.assertEqual(added, 1)
+
+            # Repeat sweep must be idempotent (0 new writes)
+            added_again = task_history.record_old_results("GPU-Rig", "10.0.0.77", old_res, path=h_path, now=now + 40)
+            self.assertEqual(added_again, 0)
+
+            entries = task_history.get_history(path=h_path, now=now + 45)
+            self.assertEqual(len(entries), 1)
+            rec = entries[0]
+            self.assertEqual(rec["host_name"], "GPU-Rig")
+            self.assertEqual(rec["status"], "completed")
+            self.assertEqual(rec["status_label"], "Completed")
+            self.assertEqual(rec["resources"], "0.5 CPUs + 1 NVIDIA GPU")
+            self.assertEqual(rec["plan_class"], "opencl-nvidia")
+            self.assertEqual(rec["ver_str"], "1.05")
+            self.assertEqual(rec["app_display"], "BRP7 1.05")
+            self.assertAlmostEqual(rec["elapsed_sec"], 48.2)
+            self.assertAlmostEqual(rec["cpu_sec"], 5.4)
+
+    def test_vanished_uploading_and_fast_gpu_upgrade_on_old_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h_path = os.path.join(tmp, "task_history.jsonl")
+            now = 1735251000.0
+
+            t_upload = self._make_task(
+                "wu_uploading",
+                state_key="queued",
+                state_label="Queued",
+                task_state="FILES_UPLOADING",
+                fraction=1.0,
+                elapsed_sec=180.0,
+                cpu_sec=15.0,
+                remaining_sec=0.0,
+            )
+            t_gpu = self._make_task(
+                "wu_gpu_mid",
+                state_key="running",
+                fraction=0.55,
+                elapsed_sec=60.0,
+                cpu_sec=6.0,
+                remaining_sec=90.0,
+            )
+            self.assertEqual(task_history.record_poll("GPU-Rig", "10.0.0.88", [t_upload, t_gpu], path=h_path, now=now), 0)
+            # Both vanish after reporting
+            self.assertEqual(task_history.record_poll("GPU-Rig", "10.0.0.88", [], path=h_path, now=now + 5), 2)
+
+            # Authoritative old_result reveals wu_gpu_mid actually failed with exit 195
+            old_res = [{
+                "name": "wu_gpu_mid",
+                "project": "Einstein@Home",
+                "project_url": "https://einsteinathome.org/",
+                "app": "BRP7",
+                "app_display": "BRP7",
+                "exit_status": 195,
+                "elapsed_sec": 64.0,
+                "cpu_sec": 6.5,
+                "completed_ts": now + 3.0,
+            }]
+            self.assertEqual(task_history.record_old_results("GPU-Rig", "10.0.0.88", old_res, path=h_path, now=now + 6), 1)
+            entries = {r["name"]: r for r in task_history.get_history(path=h_path, now=now + 10)}
+            self.assertEqual(len(entries), 2)
+            self.assertEqual(entries["wu_uploading"]["status"], "completed")
+            self.assertEqual(entries["wu_gpu_mid"]["status"], "error")
+            self.assertEqual(entries["wu_gpu_mid"]["status_label"], "Error (195)")
+            self.assertEqual(entries["wu_gpu_mid"]["exit_status"], 195)
+
+    def test_poll_fleet_history_captures_all_hosts_and_gpu_rigs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h_path = os.path.join(tmp, "task_history.jsonl")
+            now = time.time()
+            hosts = [
+                {"name": "Workstation", "host": None, "passwd": None},
+                {"name": "GPU-Rig-1", "host": "10.0.0.20", "passwd": "secret"},
+                {"name": "Offline-Rig", "host": "10.0.0.99", "passwd": "secret"},
+            ]
+
+            def fake_state_bundle(cwd=None, host=None, passwd=None, custom_prefixes=None):
+                if host == "10.0.0.99":
+                    return None, [], "Error: timed out"
+                if host == "10.0.0.20":
+                    return [], [{"name": "Amicable Numbers", "url": "https://sech.me/boinc/Amicable/"}], None
+                t_cpu = self._make_task(
+                    "cpu_done_1",
+                    state_key="ready_to_report",
+                    state_label="Ready to Report",
+                    task_state="FILES_UPLOADED",
+                    completed_ts=now - 20,
+                    project="MilkyWay",
+                    project_url="https://milkyway.cs.rpi.edu/milkyway/",
+                )
+                return [t_cpu], [{"name": "MilkyWay", "url": "https://milkyway.cs.rpi.edu/milkyway/"}], None
+
+            def fake_old_results(cwd=None, host=None, passwd=None, projects=None, custom_prefixes=None):
+                if host == "10.0.0.20":
+                    return [{
+                        "name": "amicable_gpu_wu_42",
+                        "project": "Amicable Numbers",
+                        "project_url": "https://sech.me/boinc/Amicable/",
+                        "app": "Amicable Numbers",
+                        "app_display": "Amicable Numbers",
+                        "exit_status": 0,
+                        "elapsed_sec": 35.0,
+                        "cpu_sec": 3.0,
+                        "completed_ts": now - 15,
+                    }]
+                return []
+
+            with (
+                patch.object(boinc_rpc, "get_state_bundle", side_effect=fake_state_bundle),
+                patch.object(boinc_rpc, "get_old_results", side_effect=fake_old_results),
+            ):
+                total = fleet_poller.poll_fleet_history(hosts, path=h_path)
+
+            self.assertEqual(total, 2)
+            entries = task_history.get_history(path=h_path, now=now)
+            host_names = {e["host_name"] for e in entries}
+            self.assertEqual(host_names, {"Workstation", "GPU-Rig-1"})
+            self.assertIn("amicable_gpu_wu_42", {e["name"] for e in entries})
 
 
 if __name__ == "__main__":
