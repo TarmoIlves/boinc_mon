@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import getpass
+import os
 import shutil
 import sys
 import threading
@@ -447,16 +448,44 @@ def main():
     cached_notices = {}
     last_notice_poll = {}
     update_state = {"result": None, "saved_patch": False}
+    hw_lock = threading.Lock()
+    hw_cache = {}
+    hw_inflight = set()
+    first_frame = True
 
-    init_cfg = config_manager.load_config()
-    if init_cfg.get("check_updates", True):
+    def _trigger_hw_poll(host_cfg):
+        hk = host_cfg.get("host") or "localhost"
+        with hw_lock:
+            if hk in hw_inflight:
+                return
+            hw_inflight.add(hk)
+        snap_cfg = dict(host_cfg)
+
+        def _hw_worker():
+            try:
+                res = sys_info.get_system_snapshot(snap_cfg)
+            except Exception:
+                res = None
+            with hw_lock:
+                hw_cache[hk] = res
+                hw_inflight.discard(hk)
+
+        threading.Thread(target=_hw_worker, name="boinc-watch-hw", daemon=True).start()
+
+    cfg = config_manager.load_config()
+    try:
+        st_cfg = os.stat(config_manager.CONFIG_PATH)
+        cfg_sig = (st_cfg.st_mtime_ns, st_cfg.st_size)
+    except OSError:
+        cfg_sig = None
+
+    if cfg.get("check_updates", True):
         def _bg_update_check(cfg_snap):
             update_state["result"] = update_check.check_for_update(cfg_snap, force=False)
 
-        threading.Thread(target=_bg_update_check, args=(dict(init_cfg),), daemon=True).start()
+        threading.Thread(target=_bg_update_check, args=(dict(cfg),), daemon=True).start()
 
     sys_info.get_cpu_usage()
-    time.sleep(0.15)
 
     fd = sys.stdin.fileno() if sys.stdin.isatty() else None
     old_settings = termios.tcgetattr(fd) if fd is not None else None
@@ -467,7 +496,14 @@ def main():
             tty.setcbreak(fd)
 
         while True:
-            cfg = config_manager.load_config()
+            try:
+                st_now = os.stat(config_manager.CONFIG_PATH)
+                cur_sig = (st_now.st_mtime_ns, st_now.st_size)
+            except OSError:
+                cur_sig = None
+            if cur_sig != cfg_sig:
+                cfg = config_manager.load_config()
+                cfg_sig = cur_sig
             upd_res = update_state["result"]
             if upd_res and upd_res.get("config_changed") and not update_state["saved_patch"]:
                 update_state["saved_patch"] = True
@@ -484,7 +520,11 @@ def main():
             custom_pfx = cfg.get("custom_prefixes")
             msg_limit = max(int(cfg.get("message_count", 6)), 60)
 
-            all_tasks, err = boinc_rpc.get_all_tasks(
+            h_key = h_addr or "localhost"
+            if active.get("ssh_enabled", True):
+                _trigger_hw_poll(active)
+
+            all_tasks, projects, err = boinc_rpc.get_state_bundle(
                 cwd=data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
             )
             hist_enabled = bool(cfg.get("history_enabled", True))
@@ -499,7 +539,6 @@ def main():
                     retention_days=hist_days,
                     max_entries=hist_max,
                 )
-            projects = boinc_rpc.get_projects(cwd=data_dir, host=h_addr, passwd=h_pass) if not err else []
             cc_status = (
                 boinc_rpc.get_cc_status(cwd=data_dir, host=h_addr, passwd=h_pass)
                 if not err
@@ -528,15 +567,22 @@ def main():
                     if not err
                     else []
                 )
-            h_key = h_addr or "localhost"
             now_mono = time.monotonic()
-            if not err and (now_mono - last_notice_poll.get(h_key, 0.0)) >= 30.0:
+            if not err and not first_frame and (now_mono - last_notice_poll.get(h_key, 0.0)) >= 30.0:
                 notices, n_err = boinc_rpc.get_notices(cwd=data_dir, host=h_addr, passwd=h_pass)
                 if not n_err and notices is not None:
                     cached_notices[h_key] = notices
                 last_notice_poll[h_key] = now_mono
+            first_frame = False
             unread_notices = boinc_rpc.get_unread_notice_count(h_addr, cached_notices.get(h_key, []))
-            hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
+            if active.get("ssh_enabled", True):
+                with hw_lock:
+                    has_hw = h_key in hw_cache
+                    hw = hw_cache.get(h_key)
+                if not has_hw:
+                    hw = {"ssh_error": "Sampling hardware telemetry..."}
+            else:
+                hw = None
 
             rule_events = rules_engine.evaluate_host(
                 cfg.get("automation_rules", []),

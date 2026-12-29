@@ -791,8 +791,16 @@ class TrayManager:
     def _register_with_watcher(self):
         if self._conn is None or not self._started:
             return False
+
+        def _on_registered(conn, res):
+            try:
+                conn.call_finish(res)
+                self._registered = True
+            except Exception:
+                self._registered = False
+
         try:
-            self._conn.call_sync(
+            self._conn.call(
                 "org.kde.StatusNotifierWatcher",
                 "/StatusNotifierWatcher",
                 "org.kde.StatusNotifierWatcher",
@@ -802,8 +810,8 @@ class TrayManager:
                 Gio.DBusCallFlags.NONE,
                 1500,
                 None,
+                _on_registered,
             )
-            self._registered = True
             return True
         except Exception:
             self._registered = False

@@ -10,27 +10,8 @@ from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_po
 from core.notifications import NotificationTracker
 from core.rules_engine import RulesEngine
 from core.version import APP_VERSION, open_url
-from gui.gtk_prefs import ComputingPrefsDialog, ProxySettingsDialog
-from gui.gtk_props import (
-    AbortTaskConfirmDialog,
-    AbortTasksBatchConfirmDialog,
-    AbortTransferConfirmDialog,
-    AboutDialog,
-    DiskUsageDialog,
-    HelpDialog,
-    HostPropertiesDialog,
-    NoticesDialog,
-    ShutdownClientConfirmDialog,
-    StatisticsDialog,
-    TaskPropertiesDialog,
-    UpdateDialog,
-)
 from gui.gtk_projects import ProjectsPanel
-from gui.gtk_rules import RulesDialog
-from gui.gtk_settings import SettingsDialog
 from gui.gtk_tabs import RunningTasksPanel, populate_tasks_grid, populate_transfers_grid, task_selection_key
-from gui.gtk_app_config import AppConfigDialog
-from gui.gtk_cc_config import CcConfigDialog
 from gui.gtk_fleet import FleetPanel
 from gui.gtk_history import HistoryPanel
 from gui.gtk_telemetry import EventLogPanel, TelemetryPanel
@@ -57,6 +38,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self.host_idx = 0
         self._fetching = False
         self._pending_refresh = False
+        self._hw_fetching = False
+        self._hw_seq = 0
+        self._last_hw = {}
+        self._first_poll_done = False
         self._syncing_modes = False
         self._syncing_hosts = False
         self._host_labels_sig = ()
@@ -459,9 +444,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if self.cfg.get("tray_enabled", True):
             self.tray.start()
         self._poll_async()
+        self._poll_telemetry_async()
         self._restart_timer()
         if self.cfg.get("check_updates", True):
-            self._check_updates_async(force=False)
+            GLib.timeout_add(400, lambda: (self._check_updates_async(force=False), False)[1])
 
     def _toggle_window_visibility(self):
         if self.get_visible():
@@ -623,6 +609,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._prompted_ssh_hosts.clear()
             self._reset_panels()
             self._poll_async()
+            self._poll_telemetry_async()
         GLib.idle_add(self._clear_dropdown_focus)
 
     def _jump_to_host(self, target_idx):
@@ -632,8 +619,10 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._reset_panels()
         self.stack.set_visible_child_name("running")
         self._poll_async()
+        self._poll_telemetry_async()
 
     def _reset_panels(self):
+        self._hw_seq += 1
         self._last_all_tasks = []
         self._last_running_tasks = []
         self._selected_all_tasks.clear()
@@ -718,6 +707,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._clear_task_selection()
             return
         if action == "abort":
+            from gui.gtk_props import AbortTasksBatchConfirmDialog
             AbortTasksBatchConfirmDialog(
                 self,
                 chosen,
@@ -839,7 +829,14 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         if self._timer_id is not None:
             GLib.source_remove(self._timer_id)
         interval = max(1, int(self.cfg.get("refresh_seconds", 2)))
-        self._timer_id = GLib.timeout_add_seconds(interval, self._poll_async)
+        self._timer_id = GLib.timeout_add_seconds(interval, self._on_timer_tick)
+
+    def _on_timer_tick(self):
+        if self._closing:
+            return False
+        self._poll_async()
+        self._poll_telemetry_async()
+        return True
 
     def _on_key_pressed_capture(self, _ctrl, keyval, _keycode, state):
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
@@ -961,12 +958,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._prompted_ssh_hosts.clear()
             self._reset_panels()
             self._poll_async()
+            self._poll_telemetry_async()
 
     def _open_host_info(self, *_):
+        from gui.gtk_props import HostPropertiesDialog
         active, _ = self._active_host()
         HostPropertiesDialog(self, active, self.data_dir, self._on_action_done).present()
 
     def _confirm_shutdown_client(self, *_):
+        from gui.gtk_props import ShutdownClientConfirmDialog
         active, _ = self._active_host()
         host_name = active.get("name") or active.get("host") or "Localhost"
         ShutdownClientConfirmDialog(
@@ -976,14 +976,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         ).present()
 
     def _open_disk_usage(self, *_):
+        from gui.gtk_props import DiskUsageDialog
         active, _ = self._active_host()
         DiskUsageDialog(self, active, self.data_dir, self._last_projects).present()
 
     def _open_statistics(self, *_):
+        from gui.gtk_props import StatisticsDialog
         active, _ = self._active_host()
         StatisticsDialog(self, active, self.data_dir, self._last_projects).present()
 
     def _open_notices(self, *_):
+        from gui.gtk_props import NoticesDialog
         active, _ = self._active_host()
         NoticesDialog(self, active, self.data_dir, on_read=self._refresh_notice_badges).present()
 
@@ -1000,10 +1003,12 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._mi_notices.set_label("🔔 Project Notices")
 
     def _open_cc_config(self, *_):
+        from gui.gtk_cc_config import CcConfigDialog
         active, _ = self._active_host()
         CcConfigDialog(self, active, self.data_dir, self._on_action_done).present()
 
     def _open_app_config(self, *_args, project_url=None):
+        from gui.gtk_app_config import AppConfigDialog
         active, _ = self._active_host()
         AppConfigDialog(
             self,
@@ -1016,14 +1021,17 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         ).present()
 
     def _open_computing_prefs(self, *_):
+        from gui.gtk_prefs import ComputingPrefsDialog
         active, _ = self._active_host()
         ComputingPrefsDialog(self, active, self.data_dir, self._on_action_done).present()
 
     def _open_proxy_settings(self, *_):
+        from gui.gtk_prefs import ProxySettingsDialog
         active, _ = self._active_host()
         ProxySettingsDialog(self, active, self.data_dir, self._on_action_done).present()
 
     def _open_rules(self, *_):
+        from gui.gtk_rules import RulesDialog
         RulesDialog(
             self,
             self.cfg,
@@ -1032,12 +1040,15 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         ).present()
 
     def _open_settings(self, *_args, initial_tab=None):
+        from gui.gtk_settings import SettingsDialog
         SettingsDialog(self, self.cfg, self._on_settings_saved, initial_tab=initial_tab).present()
 
     def _open_help(self, *_):
+        from gui.gtk_props import HelpDialog
         HelpDialog(self).present()
 
     def _open_about(self, *_):
+        from gui.gtk_props import AboutDialog
         AboutDialog(
             self,
             on_open_url=self._open_url,
@@ -1086,6 +1097,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self.update_banner.set_visible(False)
 
         if force:
+            from gui.gtk_props import UpdateDialog
             UpdateDialog(
                 self,
                 res,
@@ -1117,6 +1129,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._sync_host_dropdown()
         self._reset_panels()
         self._poll_async()
+        self._poll_telemetry_async()
 
     def _prompt_ssh_secret(self, host_cfg):
         bastion_only = bool(host_cfg.get("ssh_jump")) and not bool(host_cfg.get("ssh_enabled", True))
@@ -1153,6 +1166,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             if sec:
                 ssh_telemetry.set_session_secret(host, user, port, sec)
                 self._poll_async()
+                self._poll_telemetry_async()
         b_cancel.connect("clicked", lambda *_: dlg.close())
         b_ok.connect("clicked", submit)
         entry.connect("activate", submit)
@@ -1224,10 +1238,12 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _on_task_action(self, task, action):
         if action == "properties":
+            from gui.gtk_props import TaskPropertiesDialog
             TaskPropertiesDialog(self, task).present()
             return
         h_ov = (task["host_addr"], task.get("host_passwd")) if "host_addr" in task else None
         if action == "abort":
+            from gui.gtk_props import AbortTaskConfirmDialog
             AbortTaskConfirmDialog(
                 self,
                 task,
@@ -1243,6 +1259,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         self._run_action(boinc_actions.retry_transfer, ft["project_url"], ft["name"], host_override=h_ov)
 
     def _on_abort_transfer(self, ft):
+        from gui.gtk_props import AbortTransferConfirmDialog
         h_ov = (ft["host_addr"], ft.get("host_passwd")) if "host_addr" in ft else None
         AbortTransferConfirmDialog(
             self,
@@ -1273,6 +1290,53 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             self._poll_async()
         return False
 
+    def _poll_telemetry_async(self):
+        """Fetch OS/GPU hardware telemetry independently so slow SSH/PowerShell never delays BOINC RPCs."""
+        if self._closing or self._hw_fetching:
+            return False
+        active, _host_count = self._active_host()
+        h_key = active.get("host") or "localhost"
+        if not active.get("ssh_enabled", True):
+            self._last_hw[h_key] = None
+            self.telemetry_panel.update(None, active)
+            return False
+
+        self._hw_fetching = True
+        req_seq = self._hw_seq
+        host_snap = dict(active)
+
+        def worker():
+            try:
+                hw = sys_info.get_system_snapshot(host_snap)
+            except Exception:
+                hw = None
+            GLib.idle_add(self._on_telemetry_ready, req_seq, h_key, host_snap, hw)
+
+        threading.Thread(target=worker, name="boinc-mon-telemetry", daemon=True).start()
+        return False
+
+    def _on_telemetry_ready(self, req_seq, h_key, host_snap, hw):
+        self._hw_fetching = False
+        if self._closing or req_seq != self._hw_seq:
+            return False
+        self._last_hw[h_key] = hw
+        self.telemetry_panel.update(hw, host_snap)
+        if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":
+            s_key = (ssh_telemetry.strip_host_port(host_snap.get("host")), host_snap.get("ssh_user"), host_snap.get("ssh_port", 22))
+            if s_key not in self._prompted_ssh_hosts:
+                self._prompted_ssh_hosts.add(s_key)
+                self._prompt_ssh_secret(host_snap)
+        elif isinstance(hw, dict) and not hw.get("ssh_error"):
+            cpu_lim = float(self.cfg.get("temp_alert_cpu_c", 85))
+            gpu_lim = float(self.cfg.get("temp_alert_gpu_c", 90))
+            if self.cfg.get("notify_high_temp", True):
+                temp_alert = self._notif_tracker.check_temperatures(
+                    h_key, host_snap.get("name") or h_key, hw, cpu_limit=cpu_lim, gpu_limit=gpu_lim
+                )
+                if temp_alert is not None:
+                    send_desktop_notification(self.get_application(), temp_alert[0], temp_alert[1], notif_id=f"temp-{h_key}")
+        return False
+
     def _poll_async(self):
         if self._closing:
             return False
@@ -1291,6 +1355,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         multi_transfers = self._all_hosts_transfers_mode and host_count > 1 and visible_tab == "transfers"
         log_panel = getattr(self, "log_panel", None)
         multi_log = bool(log_panel is not None and log_panel.is_all_hosts_mode() and host_count > 1)
+        is_first_poll = not self._first_poll_done
+        cached_hw = self._last_hw.get(h_addr or "localhost")
 
         def worker():
             try:
@@ -1301,7 +1367,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                     if visible_tab == "fleet"
                     else None
                 )
-                all_tasks, err = boinc_rpc.get_all_tasks(
+                all_tasks, projects, err = boinc_rpc.get_state_bundle(
                     cwd=self.data_dir, host=h_addr, passwd=h_pass, custom_prefixes=custom_pfx
                 )
                 hist_enabled = bool(self.cfg.get("history_enabled", True))
@@ -1330,7 +1396,6 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                         retention_days=hist_days,
                         max_entries=hist_max,
                     )
-                projects = boinc_rpc.get_projects(cwd=self.data_dir, host=h_addr, passwd=h_pass) if not err else []
                 cc_status = (
                     boinc_rpc.get_cc_status(cwd=self.data_dir, host=h_addr, passwd=h_pass)
                     if not err
@@ -1358,12 +1423,12 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                     )
                 h_key = h_addr or "localhost"
                 now_mono = time.monotonic()
-                if not err and (now_mono - self._last_notice_poll.get(h_key, 0.0)) >= 30.0:
+                if not err and not is_first_poll and (now_mono - self._last_notice_poll.get(h_key, 0.0)) >= 30.0:
                     notices, n_err = boinc_rpc.get_notices(cwd=self.data_dir, host=h_addr, passwd=h_pass)
                     if not n_err and notices is not None:
                         self._last_notices[h_key] = notices
                     self._last_notice_poll[h_key] = now_mono
-                hw = sys_info.get_system_snapshot(active) if active.get("ssh_enabled", True) else None
+                hw = cached_hw if active.get("ssh_enabled", True) else None
                 rule_events = self._rules_engine.evaluate_host(
                     self.cfg.get("automation_rules", []),
                     bool(self.cfg.get("automation_enabled", True)),
@@ -1410,6 +1475,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
 
     def _update_ui(self, active, host_count, visible_tab, cc_status, all_tasks, projects, transfers, messages, hw, fleet_rows, fleet_tasks_bundle, fleet_transfers_bundle, rule_events, err):
         self._fetching = False
+        self._first_poll_done = True
         if self._closing:
             return False
         if self._pending_refresh:
@@ -1609,12 +1675,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
                                 self.get_application(), f_tmp[0], f_tmp[1], notif_id=f"temp-fleet-{fr_key}"
                             )
 
-        self.telemetry_panel.update(hw, active)
-        if isinstance(hw, dict) and hw.get("ssh_error") == "auth_required":
-            h_key = (ssh_telemetry.strip_host_port(active.get("host")), active.get("ssh_user"), active.get("ssh_port", 22))
-            if h_key not in self._prompted_ssh_hosts:
-                self._prompted_ssh_hosts.add(h_key)
-                self._prompt_ssh_secret(active)
+        if hw is not None or not active.get("ssh_enabled", True):
+            self.telemetry_panel.update(hw, active)
         log_title = "All Hosts" if self.log_panel.is_all_hosts_mode() else active["name"]
         self.log_panel.update(messages, host_name=log_title)
         return False
