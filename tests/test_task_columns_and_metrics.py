@@ -173,6 +173,17 @@ class TestTaskColumnsAndMetrics(unittest.TestCase):
         self.assertFalse(cfg["highlight_low_efficiency"])
         self.assertEqual(len(saved), 1)
 
+    def test_normalize_task_columns(self):
+        res = config_manager.normalize_task_columns({"cpu_eff": 1, "ram": False, "unknown": True})
+        self.assertTrue(res["cpu_eff"])
+        self.assertFalse(res["ram"])
+        self.assertFalse(res["swap"])
+        self.assertNotIn("unknown", res)
+        self.assertEqual(
+            config_manager.normalize_task_columns(None),
+            dict(config_manager.DEFAULT_TASK_COLUMNS),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

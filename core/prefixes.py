@@ -3,10 +3,7 @@ import os
 import re
 import subprocess
 import sys
-import urllib.request
-import xml.etree.ElementTree as ET
 from core import config_manager
-from core.version import create_ssl_context
 
 KNOWN_PREFIXES = {}
 PROJECT_URL_NAMES = {}
@@ -24,6 +21,8 @@ if sys.platform == "win32":
     LOCAL_XML_PATHS.insert(0, os.path.join(_pd, "BOINC", "all_projects_list.xml"))
 
 def _parse_projects_xml(xml_text):
+    import xml.etree.ElementTree as ET
+
     root = ET.fromstring(xml_text)
     projects = []
     for proj in root.findall("project"):
@@ -95,6 +94,9 @@ def get_official_boinc_projects(force_refresh=False, timeout=5.0):
     # 3. Fallback to Berkeley XML endpoint
     if not projects:
         try:
+            import urllib.request
+            from core.version import create_ssl_context
+
             req = urllib.request.Request(
                 BOINC_PROJECT_LIST_URL,
                 headers={"User-Agent": "Mozilla/5.0"},

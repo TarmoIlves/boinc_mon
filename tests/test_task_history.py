@@ -214,7 +214,7 @@ class TestTaskHistory(unittest.TestCase):
                     active_host=active,
                     host_idx=0,
                     host_count=2,
-                    active_tab=4,
+                    active_tab=3,
                     cfg=cfg,
                     error=None,
                     selected_row=0,
@@ -225,7 +225,7 @@ class TestTaskHistory(unittest.TestCase):
             lines = out.splitlines()
             widths = {terminal_theme.visible_width(ln) for ln in lines}
             self.assertEqual(len(widths), 1, f"Misaligned TUI box at {cols} cols: {widths}")
-            self.assertIn("5: History", out)
+            self.assertIn("4: History", out)
             self.assertIn("Today:", out)
             self.assertIn("Error (195)", out)
             if cols >= 120:

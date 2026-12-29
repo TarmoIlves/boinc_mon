@@ -1,7 +1,9 @@
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+from core import config_manager
 from core.boinc_rpc import (
     format_app_version,
     format_cpu_eff,
@@ -67,10 +69,20 @@ def _apply_optional_cell(lbl, col_key, task, highlight_eff=True):
         lbl.set_tooltip_text(f"Project scheduling priority: {txt}")
 
 
-def _make_col_header(title, align, expand, sort_key=None, sort_state=("default", False), on_sort=None):
+def _make_col_header(
+    title,
+    align,
+    expand,
+    sort_key=None,
+    sort_state=("default", False),
+    on_sort=None,
+    has_col_menu=False,
+):
     if not sort_key or on_sort is None:
         h_lbl = Gtk.Label(label=title, xalign=align, hexpand=expand)
         h_lbl.add_css_class("muted")
+        if has_col_menu:
+            h_lbl.set_tooltip_text("Right-click to configure Task Columns")
         return h_lbl
     cur_key, cur_desc = sort_state
     active = cur_key == sort_key
@@ -82,9 +94,124 @@ def _make_col_header(title, align, expand, sort_key=None, sort_state=("default",
     lbl_child = btn.get_child()
     if isinstance(lbl_child, Gtk.Label):
         lbl_child.set_xalign(align)
-    btn.set_tooltip_text(f"Sort by {title.title()}")
+    if has_col_menu:
+        btn.set_tooltip_text(f"Left-click to sort by {title.title()} • Right-click to configure Task Columns")
+    else:
+        btn.set_tooltip_text(f"Sort by {title.title()}")
     btn.connect("clicked", lambda *_, k=sort_key: on_sort(k))
     return btn
+
+
+def _dismiss_col_popover(anchor):
+    pop = getattr(anchor, "_col_ctx_popover", None)
+    if pop is not None:
+        anchor._col_ctx_popover = None
+        try:
+            pop.popdown()
+        except Exception:
+            pass
+        try:
+            if pop.get_parent() is not None:
+                pop.unparent()
+        except Exception:
+            pass
+
+
+def _attach_column_context_menu(
+    hdr_row,
+    popover_parent,
+    get_state,
+    on_columns_changed,
+    on_open_column_settings,
+):
+    if on_columns_changed is None and on_open_column_settings is None:
+        return
+    anchor = popover_parent if popover_parent is not None else hdr_row
+    gesture = Gtk.GestureClick()
+    gesture.set_button(3)
+    gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+    def _on_right_click(g, _n_press, x, y):
+        g.set_state(Gtk.EventSequenceState.CLAIMED)
+        _dismiss_col_popover(anchor)
+
+        cols_state, hl_state = get_state()
+        cols_dict = dict(cols_state or {})
+        hl_box = [bool(hl_state)]
+
+        pop = Gtk.Popover()
+        pop.set_has_arrow(True)
+        pop.set_autohide(True)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        pop.set_parent(anchor)
+        anchor._col_ctx_popover = pop
+
+        res = hdr_row.translate_coordinates(anchor, x, y)
+        px, py = x, y
+        if isinstance(res, tuple):
+            if len(res) == 2:
+                px, py = res
+            elif len(res) == 3 and res[0]:
+                px, py = res[1], res[2]
+        rect = Gdk.Rectangle()
+        rect.x = int(px)
+        rect.y = int(py)
+        rect.width = 1
+        rect.height = 1
+        pop.set_pointing_to(rect)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(8)
+
+        lbl_title = Gtk.Label(label="TASK COLUMNS", xalign=0)
+        lbl_title.add_css_class("menu-section-title")
+        box.append(lbl_title)
+
+        if on_columns_changed is not None:
+            for col_key, col_label, col_desc in config_manager.OPTIONAL_TASK_COLUMNS:
+                chk = Gtk.CheckButton(label=col_label, active=bool(cols_dict.get(col_key, False)))
+                chk.set_tooltip_text(col_desc)
+
+                def _on_col_toggled(btn, ck=col_key):
+                    cols_dict[ck] = bool(btn.get_active())
+                    on_columns_changed(dict(cols_dict), hl_box[0])
+
+                chk.connect("toggled", _on_col_toggled)
+                box.append(chk)
+
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            chk_hl = Gtk.CheckButton(label="Highlight low CPU eff (<50%)", active=hl_box[0])
+            chk_hl.set_tooltip_text("Highlight CPU-only tasks running ≥ 1 min with CPU efficiency below 50%")
+
+            def _on_hl_toggled(btn):
+                hl_box[0] = bool(btn.get_active())
+                on_columns_changed(dict(cols_dict), hl_box[0])
+
+            chk_hl.connect("toggled", _on_hl_toggled)
+            box.append(chk_hl)
+
+        if on_open_column_settings is not None:
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            btn_more = Gtk.Button(label="⚙ Column Settings...")
+            btn_more.add_css_class("menu-item-btn")
+            child = btn_more.get_child()
+            if isinstance(child, Gtk.Label):
+                child.set_xalign(0)
+            btn_more.connect("clicked", lambda *_: (pop.popdown(), on_open_column_settings()))
+            box.append(btn_more)
+
+        def _on_closed(_p):
+            if getattr(anchor, "_col_ctx_popover", None) is pop:
+                anchor._col_ctx_popover = None
+            GLib.idle_add(lambda p=pop: (p.unparent() if p.get_parent() is not None else None, False)[1])
+
+        pop.connect("closed", _on_closed)
+        pop.set_child(box)
+        pop.popup()
+
+    gesture.connect("pressed", _on_right_click)
+    hdr_row.add_controller(gesture)
 
 
 def _make_size_groups(col_specs):
@@ -108,14 +235,18 @@ def _append_aligned_row(parent, widgets, size_groups, spacing=12, css_classes=()
 
 
 class RunningTasksPanel(Gtk.Box):
-    def __init__(self, on_task_action, on_sort=None):
+    def __init__(self, on_task_action, on_sort=None, on_columns_changed=None, on_open_column_settings=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4, vexpand=True)
         self.on_task_action = on_task_action
         self.on_sort = on_sort
+        self.on_columns_changed = on_columns_changed
+        self.on_open_column_settings = on_open_column_settings
         self._widgets = {}
         self._hdr_btns = {}
         self._size_groups = []
         self._opt_col_sig = ()
+        self._task_columns_state = {}
+        self._highlight_eff_state = True
         self._built = False
 
         self.hdr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -129,6 +260,7 @@ class RunningTasksPanel(Gtk.Box):
         self.append(self._scroll)
 
     def reset(self):
+        _dismiss_col_popover(self)
         self._widgets.clear()
         self._hdr_btns.clear()
         self._size_groups = []
@@ -137,6 +269,8 @@ class RunningTasksPanel(Gtk.Box):
         clear_box(self.hdr_box)
 
     def update(self, running, sort_state=("default", False), task_columns=None, highlight_eff=True):
+        self._task_columns_state = dict(task_columns or {})
+        self._highlight_eff_state = bool(highlight_eff)
         if not running:
             self.reset()
             clear_box(self.container)
@@ -171,14 +305,24 @@ class RunningTasksPanel(Gtk.Box):
             sgs = _make_size_groups([expand for _, _, expand, _ in headers])
             self._size_groups = sgs
 
+            has_col_menu = (self.on_columns_changed is not None) or (self.on_open_column_settings is not None)
             hdr_widgets = []
             for title, align, expand, s_key in headers:
-                hdr_w = _make_col_header(title, align, expand, s_key, sort_state, self.on_sort)
+                hdr_w = _make_col_header(
+                    title, align, expand, s_key, sort_state, self.on_sort, has_col_menu=has_col_menu
+                )
                 hdr_widgets.append(hdr_w)
                 if s_key:
                     self._hdr_btns[s_key] = (hdr_w, title)
-            _append_aligned_row(
+            hdr_row = _append_aligned_row(
                 self.hdr_box, hdr_widgets, sgs, spacing=14, css_classes=("table-header-row",)
+            )
+            _attach_column_context_menu(
+                hdr_row,
+                self,
+                lambda: (self._task_columns_state, self._highlight_eff_state),
+                self.on_columns_changed,
+                self.on_open_column_settings,
             )
             self.hdr_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
@@ -344,6 +488,9 @@ def populate_tasks_grid(
     header_container=None,
     task_columns=None,
     highlight_eff=True,
+    on_columns_changed=None,
+    on_open_column_settings=None,
+    popover_parent=None,
 ):
     clear_box(container)
     if header_container is not None:
@@ -387,11 +534,19 @@ def populate_tasks_grid(
             chk_all.connect("toggled", lambda b, ks=visible_keys: on_toggle_all(ks, b.get_active()))
         hdr_widgets.append(chk_all)
 
+    has_col_menu = (on_columns_changed is not None) or (on_open_column_settings is not None)
     for title, align, expand, s_key in headers:
-        hdr_widgets.append(_make_col_header(title, align, expand, s_key, sort_state, on_sort))
+        hdr_widgets.append(_make_col_header(title, align, expand, s_key, sort_state, on_sort, has_col_menu=has_col_menu))
 
     hdr_target = header_container if header_container is not None else container
-    _append_aligned_row(hdr_target, hdr_widgets, sgs, spacing=12, css_classes=("table-header-row",))
+    hdr_row = _append_aligned_row(hdr_target, hdr_widgets, sgs, spacing=12, css_classes=("table-header-row",))
+    _attach_column_context_menu(
+        hdr_row,
+        popover_parent if popover_parent is not None else hdr_target,
+        lambda tc=dict(task_columns or {}), hl=bool(highlight_eff): (tc, hl),
+        on_columns_changed,
+        on_open_column_settings,
+    )
     hdr_target.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
     for idx, t in enumerate(tasks):

@@ -142,7 +142,28 @@ class TestWindowsPlatformLayer(unittest.TestCase):
             # Cached for 4s
             self.assertAlmostEqual(sys_info._get_windows_cpu_temp(now=202.0), 68.5)
             self.assertEqual(mock_co.call_count, 1)
-        sys_info._win_lhm_state.update({"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0})
+
+        # Async probe returns immediately without blocking startup and populates cache
+        sys_info._win_lhm_state.update({"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0, "probing": False})
+        import threading as _th
+        done_ev = _th.Event()
+
+        def _slow_ps(*_a, **_kw):
+            done_ev.set()
+            return single_json
+
+        with patch.object(sys_info.subprocess, "check_output", side_effect=_slow_ps):
+            first = sys_info._get_windows_cpu_temp(now=300.0, async_probe=True)
+            self.assertIsNone(first)
+            self.assertTrue(done_ev.wait(timeout=2.0))
+        # Wait briefly for background state update
+        for _ in range(40):
+            if not sys_info._win_lhm_state.get("probing"):
+                break
+            import time as _t
+            _t.sleep(0.01)
+        self.assertAlmostEqual(sys_info._get_windows_cpu_temp(now=301.0, async_probe=True), 68.5)
+        sys_info._win_lhm_state.update({"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0, "probing": False})
 
     def test_ssh_command_and_askpass_windows_vs_posix(self):
         win_cmd = ssh_telemetry.build_ssh_command("10.0.0.5", "tarmo", 2222, timeout=4.0, platform_name="win32")

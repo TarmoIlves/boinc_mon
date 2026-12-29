@@ -727,13 +727,8 @@ def run_boinccmd(args, cwd=None, host=None, passwd=None):
         check=True,
     ).stdout
 
-def get_projects(cwd=None, host=None, passwd=None):
-    try:
-        reply = _call_rpc(host, passwd, cwd, "<get_project_status/>")
-        root = _extract_xml_section(reply, "projects")
-    except Exception:
-        return []
-
+def _parse_projects_from_root(root):
+    """Parse <project> elements from either <get_project_status/> or <get_state/> XML."""
     now = time.time()
     projects = []
     for p_el in root.findall("project"):
@@ -823,6 +818,15 @@ def get_projects(cwd=None, host=None, passwd=None):
         })
     return projects
 
+
+def get_projects(cwd=None, host=None, passwd=None):
+    try:
+        reply = _call_rpc(host, passwd, cwd, "<get_project_status/>")
+        root = _extract_xml_section(reply, "projects")
+    except Exception:
+        return []
+    return _parse_projects_from_root(root)
+
 def get_wu_to_app_map(cwd=None, host=None, passwd=None):
     try:
         reply = _call_rpc(host, passwd, cwd, "<get_state/>")
@@ -871,21 +875,7 @@ def _classify_task_state(active_state, task_state, suspended_gui, ready_report):
         return "error", task_state.replace("_", " ").title()
     return "queued", "Queued"
 
-def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
-    try:
-        reply = _call_rpc(host, passwd, cwd, "<get_state/>")
-        if "<error>" in reply and "<client_state>" not in reply:
-            return None, f"Error from BOINC RPC: {reply.strip()}"
-        root = _extract_xml_section(reply, "client_state")
-    except (socket.timeout, TimeoutError):
-        return None, f"Error: Connection to {host or 'localhost'} timed out."
-    except PermissionError as e:
-        return None, f"Error: {e}"
-    except (ET.ParseError, ValueError) as e:
-        return None, f"Error parsing BOINC RPC state: {e}"
-    except OSError as e:
-        return None, f"Error connecting to {host or 'localhost'}: {e}"
-
+def _parse_tasks_from_root(root, custom_prefixes=None):
     wu_to_app, ver_to_app = _parse_client_state_app_maps(root)
     proj_names = {}
     proj_priorities = {}
@@ -1015,7 +1005,33 @@ def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
             "swap_str": format_mb_compact(swap_mb),
         })
 
-    return all_tasks, None
+    return all_tasks
+
+
+def get_state_bundle(cwd=None, host=None, passwd=None, custom_prefixes=None):
+    """Fetch both all_tasks and projects in a single <get_state/> RPC round-trip."""
+    try:
+        reply = _call_rpc(host, passwd, cwd, "<get_state/>")
+        if "<error>" in reply and "<client_state>" not in reply:
+            return None, [], f"Error from BOINC RPC: {reply.strip()}"
+        root = _extract_xml_section(reply, "client_state")
+    except (socket.timeout, TimeoutError):
+        return None, [], f"Error: Connection to {host or 'localhost'} timed out."
+    except PermissionError as e:
+        return None, [], f"Error: {e}"
+    except (ET.ParseError, ValueError) as e:
+        return None, [], f"Error parsing BOINC RPC state: {e}"
+    except OSError as e:
+        return None, [], f"Error connecting to {host or 'localhost'}: {e}"
+
+    return _parse_tasks_from_root(root, custom_prefixes=custom_prefixes), _parse_projects_from_root(root), None
+
+
+def get_all_tasks(cwd=None, host=None, passwd=None, custom_prefixes=None):
+    all_tasks, _projects, err = get_state_bundle(
+        cwd=cwd, host=host, passwd=passwd, custom_prefixes=custom_prefixes
+    )
+    return all_tasks, err
 
 def get_file_transfers(cwd=None, host=None, passwd=None):
     try:

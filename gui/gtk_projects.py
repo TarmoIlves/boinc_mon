@@ -6,7 +6,6 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 from core import boinc_actions, config_manager
 from core.prefixes import get_official_boinc_projects
-from gui.gtk_props import ProjectPropertiesDialog
 from gui.gtk_theme import clear_box, get_project_hex, scale_dialog_size, style_dialog_window
 
 class AttachProjectDialog(Gtk.Window):
@@ -543,7 +542,11 @@ class ProjectsPanel(Gtk.Box):
                 btn_info = Gtk.Button(label="ℹ")
                 btn_info.add_css_class("mini-btn")
                 btn_info.set_tooltip_text("Project Properties")
-                btn_info.connect("clicked", lambda *_, k=key: ProjectPropertiesDialog(self.get_root(), self._widgets[k]["data"]).present())
+                def _open_p_info(_b, k=key):
+                    from gui.gtk_props import ProjectPropertiesDialog
+                    ProjectPropertiesDialog(self.get_root(), self._widgets[k]["data"]).present()
+
+                btn_info.connect("clicked", _open_p_info)
 
                 btn_appcfg = Gtk.Button(label="⚙")
                 btn_appcfg.add_css_class("mini-btn")

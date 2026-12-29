@@ -201,6 +201,45 @@ class TestBoincRpcAndFleet(unittest.TestCase):
         # get_all_tasks uses a single <get_state/> RPC (no separate call)
         self.assertEqual(mock_rpc.call_count, 3)
 
+    def test_get_state_bundle_parses_tasks_and_projects_in_one_rpc(self):
+        state_xml = """<boinc_gui_rpc_reply>
+<client_state>
+  <project>
+    <master_url>https://proj.example/</master_url>
+    <project_name>ExampleProj</project_name>
+    <user_total_credit>12345.5</user_total_credit>
+    <host_total_credit>678.0</host_total_credit>
+    <user_expavg_credit>420.2</user_expavg_credit>
+    <sched_priority>-1.5</sched_priority>
+  </project>
+  <app><name>alpha</name><user_friendly_name>Alpha Solver</user_friendly_name></app>
+  <workunit><name>wu_1</name><app_name>alpha</app_name></workunit>
+  <result>
+    <name>res_1</name>
+    <wu_name>wu_1</wu_name>
+    <version_num>101</version_num>
+    <project_url>https://proj.example/</project_url>
+    <state>2</state>
+    <active_task>
+      <active_task_state>1</active_task_state>
+      <fraction_done>0.5</fraction_done>
+      <current_cpu_time>100</current_cpu_time>
+      <elapsed_time>105</elapsed_time>
+    </active_task>
+  </result>
+</client_state>
+</boinc_gui_rpc_reply>"""
+        with patch("core.boinc_prefs._rpc_call", return_value=state_xml) as mock_rpc:
+            tasks, projects, err = boinc_rpc.get_state_bundle(host="h1")
+
+        self.assertIsNone(err)
+        self.assertEqual(mock_rpc.call_count, 1)
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]["app"], "Alpha Solver")
+        self.assertEqual(len(projects), 1)
+        self.assertEqual(projects[0]["name"], "ExampleProj")
+        self.assertAlmostEqual(projects[0]["rac_raw"], 420.2)
+
     def test_get_cc_status_snooze_countdown(self):
         cc_xml = """<boinc_gui_rpc_reply>
 <cc_status>

@@ -6,13 +6,15 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from core.ssh_telemetry import fetch_remote_snapshot, format_uptime, is_local_host
 
 _prev_cpu_times = None
 _prev_win_cpu_times = None
 _cached_cpu_topology = None
-_win_lhm_state = {"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0}
+_win_lhm_lock = threading.Lock()
+_win_lhm_state = {"temp": None, "ts": 0.0, "available": None, "next_probe": 0.0, "probing": False}
 
 
 def _subprocess_kwargs():
@@ -537,18 +539,8 @@ def _select_win_cpu_temp(sensors):
     return max(v for (_nm, _id, v) in valid)
 
 
-def _get_windows_cpu_temp(now=None):
-    """Optionally read CPU temperature on Windows from LibreHardwareMonitor / OpenHardwareMonitor WMI.
-
-    Requires zero bundled drivers: only queries WMI if LHM/OHM is already running,
-    caching unavailable status for 60s and readings for 4s to avoid polling overhead.
-    """
-    ts = time.monotonic() if now is None else float(now)
-    if _win_lhm_state["available"] is False and ts < _win_lhm_state["next_probe"]:
-        return None
-    if _win_lhm_state["available"] is True and (ts - _win_lhm_state["ts"]) < 4.0:
-        return _win_lhm_state["temp"]
-
+def _probe_windows_cpu_temp(ts):
+    """Run the PowerShell WMI probe for LibreHardwareMonitor / OpenHardwareMonitor."""
     ps_script = (
         "$ErrorActionPreference='SilentlyContinue';"
         "$res=$null;"
@@ -568,11 +560,13 @@ def _get_windows_cpu_temp(now=None):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).strip()
     except (FileNotFoundError, subprocess.SubprocessError, OSError):
-        _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0})
+        with _win_lhm_lock:
+            _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0, "probing": False})
         return None
 
     if not out:
-        _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0})
+        with _win_lhm_lock:
+            _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0, "probing": False})
         return None
 
     try:
@@ -583,12 +577,40 @@ def _get_windows_cpu_temp(now=None):
     except (ValueError, TypeError):
         temp = None
 
-    if temp is not None:
-        _win_lhm_state.update({"temp": temp, "ts": ts, "available": True, "next_probe": ts})
-        return temp
+    with _win_lhm_lock:
+        if temp is not None:
+            _win_lhm_state.update({"temp": temp, "ts": ts, "available": True, "next_probe": ts, "probing": False})
+        else:
+            _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0, "probing": False})
+    return temp
 
-    _win_lhm_state.update({"temp": None, "ts": ts, "available": False, "next_probe": ts + 60.0})
-    return None
+
+def _get_windows_cpu_temp(now=None, async_probe=False):
+    """Optionally read CPU temperature on Windows from LibreHardwareMonitor / OpenHardwareMonitor WMI.
+
+    Requires zero bundled drivers: only queries WMI if LHM/OHM is already running,
+    caching unavailable status for 60s and readings for 4s to avoid polling overhead.
+    When async_probe=True, returns the cached value immediately and runs the PowerShell
+    WMI probe on a background thread so UI startup and polling never block for 1.5–2.5s.
+    """
+    ts = time.monotonic() if now is None else float(now)
+    with _win_lhm_lock:
+        if _win_lhm_state["available"] is False and ts < _win_lhm_state["next_probe"]:
+            return None
+        if _win_lhm_state["available"] is True and (ts - _win_lhm_state["ts"]) < 4.0:
+            return _win_lhm_state["temp"]
+        if async_probe:
+            cached_temp = _win_lhm_state["temp"] if _win_lhm_state["available"] is True else None
+            if not _win_lhm_state.get("probing"):
+                _win_lhm_state["probing"] = True
+                threading.Thread(
+                    target=_probe_windows_cpu_temp,
+                    args=(ts,),
+                    name="boinc-mon-win-lhm",
+                    daemon=True,
+                ).start()
+            return cached_temp
+    return _probe_windows_cpu_temp(ts)
 
 
 def get_system_snapshot(host_cfg=None):
@@ -620,7 +642,7 @@ def get_system_snapshot(host_cfg=None):
             "mem_pct": mem_pct,
             "mem_used_gb": used_gb,
             "mem_total_gb": total_gb,
-            "cpu_temp": _get_windows_cpu_temp(),
+            "cpu_temp": _get_windows_cpu_temp(async_probe=True),
             "gpus": get_all_gpus(),
             "source": "local",
             "ssh_error": None,
