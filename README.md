@@ -6,6 +6,8 @@
 
 A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windows 10/11**, and **macOS (over SSH)**, featuring a unified launcher (**`boinc-mon`**), a native **GTK 4 desktop GUI** (**`boinc-gtk`** / standalone Windows x64 installer), and an interactive **Terminal UI** (**`boinc-watch`**).
 
+> Sibling project to [Gridcoin Monitor (`gridcoin_mon`)](https://github.com/TarmoIlves/gridcoin_mon).
+
 ## Contents
 
 - [Screenshots](#screenshots)
