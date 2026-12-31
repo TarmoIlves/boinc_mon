@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
-A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windows 10/11**, and **macOS (over SSH)**, featuring a native **GTK 4 desktop GUI** (`boinc_gtk.py` / standalone Windows x64 installer) and an interactive **Terminal UI** (`boinc_watch.py`).
+A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windows 10/11**, and **macOS (over SSH)**, featuring a unified launcher (**`boinc-mon`**), a native **GTK 4 desktop GUI** (**`boinc-gtk`** / standalone Windows x64 installer), and an interactive **Terminal UI** (**`boinc-watch`**).
 
 ## Contents
 
@@ -16,14 +16,15 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
   - [Linux — Debian / Ubuntu / Mint APT Repository](#linux--option-1-debian--ubuntu--linux-mint-apt-repository-auto-updates--recommended)
   - [Linux — `pipx` / `pip`](#linux--option-2-install-via-pipx-or-pip)
   - [Linux — Run from Source](#linux--option-3-run-from-source)
-- [Terminal UI Shortcuts](#terminal-ui-boinc_watchpy-shortcuts)
+- [Launching](#launching)
+- [Terminal UI Shortcuts](#terminal-ui-boinc-watch-shortcuts)
 - [Configuration & Permissions](#configuration--permissions)
 - [Testing](#testing)
 - [License](#license)
 
 ## Screenshots
 
-| GTK 4 Desktop UI (`boinc_gtk.py`) | Terminal UI (`boinc_watch.py`) |
+| GTK 4 Desktop UI (`boinc-gtk`) | Terminal UI (`boinc-watch`) |
 | :---: | :---: |
 | ![GTK 4 Desktop UI](docs/screenshot-gtk.png) | ![Terminal UI](docs/screenshot-cli.png) |
 
@@ -57,7 +58,7 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
 - **Python 3.9+** (standard library only — zero `pip` packages required)
 - **BOINC Client** (listening on GUI RPC port `31416`; `boinccmd` is no longer required)
 - **OpenSSH Client** (`ssh`, optional — required only for remote host hardware telemetry)
-- **GTK 4 Python bindings** (required only for `boinc_gtk.py`):
+- **GTK 4 Python bindings** (required only for the desktop GUI `boinc-gtk`; installed **automatically** by the Debian/Ubuntu/Mint APT / `.deb` package and bundled in the Windows installer):
   - **Debian / Ubuntu**: `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 boinc-client`
   - **Fedora**: `sudo dnf install python3-gobject gtk4 boinc-client`
   - **Arch Linux**: `sudo pacman -S python-gobject gtk4 boinc`
@@ -92,6 +93,8 @@ EOF
 sudo apt update && sudo apt install boinc-mon
 ```
 
+*(To opt into `dev` pre-release test builds, set `Suites: dev` in `/etc/apt/sources.list.d/tarmoilves.sources`.)*
+
 Or download `boinc-mon_<version>_all.deb` manually from [GitHub Releases](https://github.com/TarmoIlves/boinc_mon/releases):
 
 ```bash
@@ -111,25 +114,31 @@ pipx install --system-site-packages git+https://github.com/TarmoIlves/boinc_mon.
 pip install --user git+https://github.com/TarmoIlves/boinc_mon.git
 ```
 
-Once installed, run `boinc-mon` (auto-launches GTK 4 on desktop or Terminal UI on SSH/TTY; supports `--gtk` / `--tui`), `boinc-gtk` (GTK 4 Desktop UI), or `boinc-watch` (Terminal UI) from anywhere.
-
 ### Linux — Option 3: Run from Source
 
 ```bash
 git clone https://github.com/TarmoIlves/boinc_mon.git
 cd boinc_mon
 
-# Run Terminal UI
-./boinc_watch.py
-
-# Run GTK 4 Desktop UI
-./boinc_gtk.py
-
-# Optional: install ~/.local/bin symlinks & desktop menu entry
+# Optional: install ~/.local/bin launchers (boinc-mon, boinc-gtk, boinc-watch) & desktop menu entry
 ./install.sh
+
+# Or run directly without installing
+./boinc_gtk.py     # GTK 4 Desktop UI
+./boinc_watch.py   # Terminal UI
 ```
 
-## Terminal UI (`boinc_watch.py`) Shortcuts
+## Launching
+
+After installing via **APT**, **`.deb`**, **`pipx`/`pip`**, or **`./install.sh`**, launch from your application menu or run from any terminal:
+
+```bash
+boinc-mon          # Smart launcher: opens GTK 4 on desktop or Terminal UI on SSH/TTY (supports --gtk / --tui)
+boinc-gtk          # Launch GTK 4 Desktop UI directly
+boinc-watch        # Launch Terminal UI directly
+```
+
+## Terminal UI (`boinc-watch`) Shortcuts
 
 | Key / Mouse | Action |
 | :--- | :--- |
