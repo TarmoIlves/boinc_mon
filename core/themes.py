@@ -1,5 +1,6 @@
 PRESET_THEMES = {
     "Xed Cobalt": {"bg_hex": "#001b33", "accent_hex": "#00d7ff"},
+    "Gridcoin": {"bg_hex": "#160d29", "accent_hex": "#b08cff"},
     "Dracula": {"bg_hex": "#282a36", "accent_hex": "#ff79c6"},
     "Nord": {"bg_hex": "#2e3440", "accent_hex": "#88c0d0"},
     "Gruvbox Dark": {"bg_hex": "#282828", "accent_hex": "#fabd2f"},

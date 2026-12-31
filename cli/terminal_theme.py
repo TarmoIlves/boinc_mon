@@ -2,6 +2,8 @@ import os
 import re
 import unicodedata
 
+from core.themes import APP_HEX_PALETTE, PRESET_THEMES, resolve_theme
+
 RESET = "\033[0m"
 BOLD = "\033[1m"
 
@@ -15,16 +17,7 @@ WHITE = "\033[97m"
 GRAY = "\033[90m"
 
 APP_PALETTE = [CYAN, MAGENTA, BLUE, YELLOW, GREEN]
-APP_HEX_PALETTE = ["#00d7ff", "#ff79c6", "#60a5fa", "#facc15", "#4ade80"]
 PARTIAL_BLOCKS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
-
-PRESET_THEMES = {
-    "Xed Cobalt": {"bg_hex": "#001b33", "accent_hex": "#00d7ff"},
-    "Dracula": {"bg_hex": "#282a36", "accent_hex": "#ff79c6"},
-    "Nord": {"bg_hex": "#2e3440", "accent_hex": "#88c0d0"},
-    "Gruvbox Dark": {"bg_hex": "#282828", "accent_hex": "#fabd2f"},
-    "Matrix": {"bg_hex": "#0d1117", "accent_hex": "#3fb950"},
-}
 
 ICON_TITLE = "⚡"
 ICON_PROJECT = "◈"
@@ -34,18 +27,6 @@ ICON_SYS = "💻"
 ICON_GPU = "📟"
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-
-def resolve_theme(cfg):
-    th = cfg.get("theme", {}) if isinstance(cfg, dict) else {}
-    preset = th.get("preset", "Xed Cobalt")
-    if preset in PRESET_THEMES:
-        return PRESET_THEMES[preset]
-    if preset == "Custom" and th.get("bg_hex"):
-        return {
-            "bg_hex": th.get("bg_hex", "#001b33"),
-            "accent_hex": th.get("accent_hex", "#00d7ff"),
-        }
-    return PRESET_THEMES["Xed Cobalt"]
 
 def hex_to_ansi_bg(hex_color, fallback="\033[48;2;0;27;51m"):
     if not isinstance(hex_color, str):

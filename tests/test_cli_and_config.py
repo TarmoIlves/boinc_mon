@@ -1090,6 +1090,27 @@ class TestCliAndConfig(unittest.TestCase):
         dlg.handlers["destroy"]()
         self.assertEqual(parent.depth, 0)
 
+    def test_gridcoin_theme_preset_shared_across_core_cli_and_gtk(self):
+        from core import themes as core_themes
+        from gui import gtk_theme
+
+        self.assertIs(terminal_theme.PRESET_THEMES, core_themes.PRESET_THEMES)
+        self.assertIs(gtk_theme.PRESET_THEMES, core_themes.PRESET_THEMES)
+        self.assertIn("Gridcoin", core_themes.PRESET_THEMES)
+        self.assertEqual(
+            core_themes.PRESET_THEMES["Gridcoin"],
+            {"bg_hex": "#160d29", "accent_hex": "#b08cff"},
+        )
+        self.assertEqual(
+            core_themes.resolve_theme({"theme": {"preset": "Gridcoin"}}),
+            {"bg_hex": "#160d29", "accent_hex": "#b08cff"},
+        )
+        # Default fallback remains Xed Cobalt in boinc_mon
+        self.assertEqual(
+            core_themes.resolve_theme({}),
+            core_themes.PRESET_THEMES["Xed Cobalt"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
