@@ -476,7 +476,16 @@ def render_unicode_chart(days, metric="host_total", width=56, height=8, color=CY
     return lines
 
 
-def show_statistics(active_host, data_dir, projects=None):
+def show_statistics(active_host, data_dir, projects=None, cfg=None):
+    import sys
+
+    if (
+        getattr(sys.stdin, "isatty", None) and sys.stdin.isatty()
+        and getattr(sys.stdout, "isatty", None) and sys.stdout.isatty()
+    ):
+        from cli.terminal_charts import run_statistics_viewer
+        return run_statistics_viewer(active_host, data_dir, cfg=cfg, projects=projects)
+
     host_label = active_host.get("name") or active_host.get("host") or "Localhost"
     h_addr, h_pass = active_host.get("host"), active_host.get("passwd")
     proj_idx = 0

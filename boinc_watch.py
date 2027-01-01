@@ -1031,7 +1031,7 @@ def main():
             elif action == "DISK_USAGE" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_disk_usage(active, data_dir, projects))
             elif action == "STATISTICS" and not err:
-                notice = _cooked_input(fd, old_settings, lambda: show_statistics(active, data_dir, projects))
+                notice = _cooked_input(fd, old_settings, lambda: show_statistics(active, data_dir, projects, cfg=cfg))
             elif action == "NOTICES" and not err:
                 notice = _cooked_input(fd, old_settings, lambda: show_notices(active, data_dir))
                 last_notice_poll[h_addr or "localhost"] = 0.0

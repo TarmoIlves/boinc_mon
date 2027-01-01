@@ -45,9 +45,13 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
 | :---: | :---: |
 | ![Task History GTK](docs/history-gtk.png) | ![Task History TUI](docs/history-cli.png) |
 
-| Credit Statistics (Cairo) | Disk Usage Breakdown |
+| Credit Statistics (GTK 4 Cairo) | Credit Statistics (TUI `btop` Braille) |
 | :---: | :---: |
-| ![Credit Statistics](docs/statistics-gtk.png) | ![Disk Usage](docs/disk-usage-gtk.png) |
+| ![Credit Statistics GTK](docs/statistics-gtk.png) | ![Credit Statistics TUI](docs/statistics-cli.png) |
+
+| Disk Usage Breakdown | Settings &rarr; Live Color Theme Previews |
+| :---: | :---: |
+| ![Disk Usage](docs/disk-usage-gtk.png) | ![Live Color Theme Previews](docs/settings-theme-gtk.png) |
 
 | Per-Project `app_config.xml` Editor | `cc_config.xml` Editor |
 | :---: | :---: |

@@ -1119,12 +1119,14 @@ class TestCliAndConfig(unittest.TestCase):
         import io
         from cli import terminal_box, terminal_props
 
-        # Verify 't' vs 'T' keybindings
-        with patch("sys.stdin.fileno", return_value=0), \
+        # Verify 't' vs 'T' keybindings (works in headless CI where sys.stdin.isatty() is False)
+        with patch("sys.stdin.isatty", return_value=True), \
+             patch("sys.stdin.fileno", return_value=0), \
              patch("select.select", return_value=([0], [], [])), \
              patch("os.read", return_value=b"t"):
             self.assertEqual(terminal_box.read_input(0.05), "CYCLE_THEME")
-        with patch("sys.stdin.fileno", return_value=0), \
+        with patch("sys.stdin.isatty", return_value=True), \
+             patch("sys.stdin.fileno", return_value=0), \
              patch("select.select", return_value=([0], [], [])), \
              patch("os.read", return_value=b"T"):
             self.assertEqual(terminal_box.read_input(0.05), "THEME_PICKER")

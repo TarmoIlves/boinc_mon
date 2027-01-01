@@ -184,6 +184,39 @@ class TestDemoMode(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("--demo", buf.getvalue())
 
+    def test_btop_tui_statistics_charts_braille_and_tty1_alignment(self):
+        from cli import terminal_charts
+
+        self.assertTrue(terminal_charts.supports_braille({"TERM": "xterm-256color"}))
+        self.assertFalse(terminal_charts.supports_braille({"TERM": "linux"}))
+
+        cfg = config_manager.load_config()
+        active = cfg["hosts"][0]
+        _tasks, projects, _err = boinc_rpc.get_state_bundle(host=active["host"], passwd=active["passwd"])
+        stats, err = boinc_rpc.get_statistics(host=active["host"], passwd=active["passwd"], projects=projects)
+        self.assertIsNone(err)
+        self.assertGreaterEqual(len(stats), 2)
+
+        for use_braille, tc in ((True, True), (False, False)):
+            for w, h in ((76, 26), (118, 34)):
+                lines, hitboxes = terminal_charts.build_statistics_frame(
+                    active, cfg, stats, {"proj_idx": 0, "metric_idx": 0, "err": ""},
+                    width=w, height=h, use_braille=use_braille, truecolor=tc,
+                )
+                self.assertGreaterEqual(len(hitboxes), 6)
+                widths = {terminal_theme.visible_width(ln) for ln in lines}
+                self.assertEqual(
+                    widths, {w},
+                    f"Statistics chart misaligned (braille={use_braille}, tc={tc}, {w}x{h}): {widths}",
+                )
+                joined = "\n".join(lines)
+                if use_braille:
+                    self.assertTrue(any(0x2800 <= ord(ch) <= 0x28FF for ch in joined))
+                if tc:
+                    self.assertIn("\033[38;2;", joined)
+                else:
+                    self.assertNotIn("\033[38;2;", joined)
+
 
 if __name__ == "__main__":
     unittest.main()
