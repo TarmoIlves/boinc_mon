@@ -222,6 +222,11 @@ def _flush_new_records_locked(hist_path, new_or_updated, retention_days, max_ent
     global _APPENDS_SINCE_COMPACT
     if not new_or_updated:
         return
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        days, cap = clamp_history_settings(retention_days, max_entries)
+        _prune_locked(days, cap, now=ts_now)
+        return
     _APPENDS_SINCE_COMPACT += len(new_or_updated)
     days, cap = clamp_history_settings(retention_days, max_entries)
     needs_compact = len(_ENTRIES) > cap or _APPENDS_SINCE_COMPACT >= _COMPACT_INTERVAL
@@ -385,6 +390,21 @@ def _append_records_locked(hist_path, records):
 
 def _ensure_loaded_locked(hist_path, retention_days=DEFAULT_RETENTION_DAYS, max_entries=DEFAULT_MAX_ENTRIES, now=None):
     global _LOADED_PATH, _APPENDS_SINCE_COMPACT
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        if _LOADED_PATH == "__demo__":
+            return
+        _ENTRIES.clear()
+        _INDEX_BY_ID.clear()
+        _APPENDS_SINCE_COMPACT = 0
+        _LOADED_PATH = "__demo__"
+        for rec in demo_data.get_demo_history_records():
+            norm = _normalize_loaded_record(rec)
+            if norm is not None:
+                _ENTRIES.append(norm)
+        _ENTRIES.sort(key=lambda r: r["completed_ts"])
+        _rebuild_index_locked()
+        return
     norm_path = os.path.abspath(hist_path)
     if _LOADED_PATH == norm_path:
         return
@@ -648,6 +668,9 @@ def clear_history(host_name=None, path=None):
             _ENTRIES.clear()
         _rebuild_index_locked()
         removed = before - len(_ENTRIES)
+        from core import demo_data
+        if demo_data.is_demo_mode():
+            return removed
         try:
             _write_compacted_locked(hist_path)
         except OSError:

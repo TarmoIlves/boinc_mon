@@ -615,6 +615,10 @@ def _get_windows_cpu_temp(now=None, async_probe=False):
 
 def get_system_snapshot(host_cfg=None):
     """Return structured, UI-agnostic hardware telemetry for local or remote hosts."""
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        return demo_data.get_demo_system_snapshot(host_cfg)
+
     if isinstance(host_cfg, str):
         host, ssh_user, ssh_port, ssh_jump = host_cfg, None, 22, None
     elif isinstance(host_cfg, dict):

@@ -75,6 +75,10 @@ def _fetch_via_boinccmd():
 
 def get_official_boinc_projects(force_refresh=False, timeout=5.0):
     """Load official BOINC project directory from local cache, BOINC XML, or Berkeley."""
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        return demo_data.get_demo_projects_catalog()
+
     if not force_refresh and os.path.isfile(CACHE_PATH):
         try:
             with open(CACHE_PATH, "r", encoding="utf-8") as f:

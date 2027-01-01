@@ -418,6 +418,21 @@ def _prompt_fleet_bulk(hosts, data_dir, fleet_rows, custom_prefixes=None, select
     return res["summary"]
 
 def main():
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        from core.version import APP_NAME, APP_VERSION
+        sys.stdout.write(
+            f"{APP_NAME} (Terminal TUI) v{APP_VERSION}\n\n"
+            "Usage: boinc-watch [--demo] [-h|--help]\n\n"
+            "Options:\n"
+            "  --demo       Run offline with synthetic demo fleet data (no network/RPC)\n"
+            "  -h, --help   Show this help message and exit\n"
+        )
+        return 0
+
+    if "--demo" in sys.argv[1:]:
+        from core import demo_data
+        demo_data.enable_demo_mode()
+
     data_dir = boinc_rpc.find_data_dir()
     host_idx = 0
     active_tab = 0

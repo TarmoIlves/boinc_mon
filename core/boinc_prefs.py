@@ -327,6 +327,10 @@ def parse_rpc_host_port(raw_host, default_port=31416):
 
 def _rpc_call(host_cfg, cwd, request_xml, timeout=4.0):
     """Send an authenticated BOINC GUI RPC request over TCP (port 31416) with socket reuse."""
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        return demo_data.handle_demo_rpc(host_cfg, request_xml)
+
     raw_host = (host_cfg.get("host") if isinstance(host_cfg, dict) else None) or "127.0.0.1"
     passwd = (host_cfg.get("passwd") if isinstance(host_cfg, dict) else None) or cwd or find_local_passwd() or ""
     h_name, port = parse_rpc_host_port(raw_host)

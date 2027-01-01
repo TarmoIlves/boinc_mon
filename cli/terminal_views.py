@@ -284,8 +284,10 @@ def build_dashboard(all_tasks, projects, transfers, messages, hw, cc_status, act
     rows = []
     hitboxes = []
 
+    from core import demo_data
     ver_tag = f" {GRAY}v{APP_VERSION}{RESET}" if target_w >= 90 else ""
-    title = f"{BOLD}{accent}{ICON_TITLE} BOINC MONITOR{RESET}{ver_tag}"
+    demo_tag = f" {BOLD}{YELLOW}[DEMO]{RESET}" if demo_data.is_demo_mode() else ""
+    title = f"{BOLD}{accent}{ICON_TITLE} BOINC MONITOR{RESET}{ver_tag}{demo_tag}"
     if all_tasks is not None:
         alert_parts = []
         if alerts["error"] > 0:

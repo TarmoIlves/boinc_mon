@@ -208,6 +208,10 @@ DEFAULT_CONFIG = {
 
 def load_config():
     """Load config from ~/.config/boinc-watch/config.json with safe defaults."""
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        return demo_data.get_demo_config()
+
     ensure_private_dir(CONFIG_DIR, secure=not is_portable_mode())
 
     if not os.path.isfile(CONFIG_PATH):
@@ -241,6 +245,11 @@ def load_config():
 
 def save_config(cfg):
     """Write configuration dictionary cleanly and atomically to JSON (0600 on POSIX)."""
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        demo_data.save_demo_config(cfg)
+        return
+
     atomic_write_json(CONFIG_PATH, cfg, secure=True, secure_dir=not is_portable_mode())
     try:
         from core import ssh_tunnel

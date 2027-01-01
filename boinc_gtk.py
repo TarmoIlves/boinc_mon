@@ -282,6 +282,22 @@ def _run_smoke_test(out_file=None):
 
 
 def main():
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        from core.version import APP_NAME, APP_VERSION
+        sys.stdout.write(
+            f"{APP_NAME} (GTK 4) v{APP_VERSION}\n\n"
+            "Usage: boinc-gtk [--demo] [--smoke-test] [-h|--help]\n\n"
+            "Options:\n"
+            "  --demo         Run offline with synthetic demo fleet data (no network/RPC)\n"
+            "  --smoke-test   Run automated headless/GUI startup smoke test\n"
+            "  -h, --help     Show this help message and exit\n"
+        )
+        return 0
+
+    if "--demo" in sys.argv[1:]:
+        from core import demo_data
+        demo_data.enable_demo_mode()
+
     if "--smoke-test" in sys.argv:
         out_file = None
         if "--smoke-test-out" in sys.argv:

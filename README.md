@@ -30,6 +30,43 @@ A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windo
 | :---: | :---: |
 | ![GTK 4 Desktop UI](docs/screenshot-gtk.png) | ![Terminal UI](docs/screenshot-cli.png) |
 
+<details>
+<summary><strong>More screenshots (Fleet, All-Computers Tasks, History, Statistics, XML Editors &amp; Rules)</strong></summary>
+
+| Multi-Host Fleet (GTK 4) | Multi-Host Fleet (Terminal TUI) |
+| :---: | :---: |
+| ![Fleet Overview GTK](docs/fleet-gtk.png) | ![Fleet Overview TUI](docs/fleet-cli.png) |
+
+| All-Computers Tasks (GTK 4) | All-Computers Tasks (Terminal TUI) |
+| :---: | :---: |
+| ![All Computers Tasks GTK](docs/all-tasks-gtk.png) | ![All Computers Tasks TUI](docs/all-tasks-cli.png) |
+
+| Completed Task History (GTK 4) | Completed Task History (Terminal TUI) |
+| :---: | :---: |
+| ![Task History GTK](docs/history-gtk.png) | ![Task History TUI](docs/history-cli.png) |
+
+| Credit Statistics (Cairo) | Disk Usage Breakdown |
+| :---: | :---: |
+| ![Credit Statistics](docs/statistics-gtk.png) | ![Disk Usage](docs/disk-usage-gtk.png) |
+
+| Per-Project `app_config.xml` Editor | `cc_config.xml` Editor |
+| :---: | :---: |
+| ![app_config.xml Editor](docs/app-config-gtk.png) | ![cc_config.xml Editor](docs/cc-config-gtk.png) |
+
+| Computing Preferences (`global_prefs_override.xml`) | Automation Rules &amp; Alerts |
+| :---: | :---: |
+| ![Computing Preferences](docs/computing-prefs-gtk.png) | ![Automation Rules](docs/rules-gtk.png) |
+
+| Settings &rarr; Hosts (SSH &amp; Tunnel Cards) | Project Notices |
+| :---: | :---: |
+| ![Host Settings](docs/settings-hosts-gtk.png) | ![Project Notices](docs/notices-gtk.png) |
+
+| Host Properties &amp; Benchmarks | Project Properties &amp; Quick Links |
+| :---: | :---: |
+| ![Host Properties](docs/host-info-gtk.png) | ![Project Properties](docs/project-props-gtk.png) |
+
+</details>
+
 ## Features
 
 - **Dual Interfaces**: Native GTK 4 desktop application and full-featured ANSI/SGR-mouse terminal dashboard sharing a unified core over direct persistent TCP GUI RPC (port `31416` XML, zero `boinccmd` runtime dependency).
@@ -138,6 +175,7 @@ After installing via **APT**, **`.deb`**, **`pipx`/`pip`**, or **`./install.sh`*
 boinc-mon          # Smart launcher: opens GTK 4 on desktop or Terminal UI on SSH/TTY (supports --gtk / --tui)
 boinc-gtk          # Launch GTK 4 Desktop UI directly
 boinc-watch        # Launch Terminal UI directly
+boinc-mon --demo   # Offline synthetic 3-host demo mode (zero network/SSH/disk writes; works with boinc-gtk/boinc-watch too)
 ```
 
 ## Terminal UI (`boinc-watch`) Shortcuts

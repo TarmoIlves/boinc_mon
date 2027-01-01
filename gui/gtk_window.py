@@ -6,7 +6,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, task_history, update_check
+from core import boinc_actions, boinc_prefs, boinc_rpc, config_manager, demo_data, fleet_poller, ssh_telemetry, ssh_tunnel, sys_info, task_history, update_check
 from core.notifications import NotificationTracker
 from core.rules_engine import RulesEngine
 from core.version import APP_VERSION, open_url
@@ -20,7 +20,8 @@ from gui.gtk_tray import ICONS_DIR, TrayManager, send_desktop_notification
 
 class BoincMonitorWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title=f"BOINC Monitor v{APP_VERSION}")
+        demo_suffix = " [DEMO]" if demo_data.is_demo_mode() else ""
+        super().__init__(application=app, title=f"BOINC Monitor v{APP_VERSION}{demo_suffix}")
         self.cfg = config_manager.load_config()
         if self.cfg.get("remember_window_size", False):
             w = max(800, int(self.cfg.get("window_width", config_manager.DEFAULT_WINDOW_WIDTH)))
@@ -124,6 +125,11 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         lbl_ver.add_css_class("muted")
         title_box.append(lbl_title)
         title_box.append(lbl_ver)
+        if demo_data.is_demo_mode():
+            lbl_demo = Gtk.Label(label="DEMO")
+            lbl_demo.add_css_class("host-mode-pill")
+            lbl_demo.set_tooltip_text("Offline synthetic demo mode (zero network/SSH/disk writes)")
+            title_box.append(lbl_demo)
         self.lbl_stats = Gtk.Label(label="Loading...")
         self.lbl_theme_toast = Gtk.Label(label="", visible=False)
         self.lbl_theme_toast.add_css_class("theme-toast")

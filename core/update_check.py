@@ -155,6 +155,11 @@ def check_for_update(cfg, current_version=APP_VERSION, force=False, now=None, fe
         "error": "",
     }
 
+    from core import demo_data
+    if demo_data.is_demo_mode():
+        base["status"] = "disabled"
+        return base
+
     if not force and not cfg.get("check_updates", True):
         base["status"] = "disabled"
         return base

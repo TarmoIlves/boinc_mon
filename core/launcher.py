@@ -48,6 +48,7 @@ def _print_help():
         "Options:\n"
         "  --gtk, --gui       Launch GTK 4 desktop GUI (same as `boinc-gtk`)\n"
         "  --tui, --cli       Launch interactive Terminal UI (same as `boinc-watch`)\n"
+        "  --demo             Run offline with synthetic demo fleet data (no network/RPC)\n"
         "  -V, --version      Show version and exit\n"
         "  -h, --help         Show this help message and exit\n\n"
         "Without flags, launches GTK 4 when a graphical display is available and\n"
@@ -63,6 +64,10 @@ def main(argv=None):
     if any(a in ("-V", "--version") for a in args):
         sys.stdout.write(f"{APP_NAME} {APP_VERSION}\n")
         return 0
+
+    if any(a == "--demo" for a in args):
+        from core import demo_data
+        demo_data.enable_demo_mode()
 
     mode = select_frontend(argv=args)
     if mode == "tui":
