@@ -12,7 +12,7 @@ HELP_SECTIONS = (
             ("PgUp / PgDn  or  Wheel", "Scroll long task or transfer lists in TUI"),
             ("?  or  F1  (or ☰ → Help)", "Open this Help & Shortcuts reference"),
             ("V  (or ☰ → About / Updates)", "About BOINC Monitor, version/links, check for updates, or toggle startup check"),
-            ("t  /  Ctrl+,  (☰ → Settings)", "Cycle color theme live (t in GTK 4 & TUI) / open Settings dialog (Ctrl+,)"),
+            ("t / T / Ctrl+,  (☰ → Settings)", "Cycle theme (t), TUI theme preview picker (T), or Settings with live preview (Ctrl+,)"),
             ("q  /  Ctrl+C", "Quit and cleanly close RPC & SSH sockets"),
         ),
     ),

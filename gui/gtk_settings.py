@@ -14,9 +14,168 @@ from gui.gtk_theme import (
     MIN_UI_FONT_SCALE,
     PRESET_THEMES,
     clamp_font_settings,
+    hex_to_rgb,
     scale_dialog_size,
     style_dialog_window,
 )
+
+
+def _rgb_f(hex_color, fallback=(0, 27, 51)):
+    r, g, b = hex_to_rgb(hex_color, fallback=fallback)
+    return r / 255.0, g / 255.0, b / 255.0
+
+
+def _lift(rgb, amt):
+    return tuple(min(1.0, c + amt) for c in rgb)
+
+
+def _draw_theme_swatch(cr, w, h, bg_hex, acc_hex, active=False):
+    """Draw a compact Cairo color swatch (background + card + accent strip)."""
+    bg = _rgb_f(bg_hex, (0, 27, 51))
+    acc = _rgb_f(acc_hex, (0, 215, 255))
+    card = _lift(bg, 0.08)
+
+    cr.set_source_rgb(*bg)
+    cr.rectangle(0, 0, w, h)
+    cr.fill()
+
+    cr.set_source_rgb(*card)
+    cr.rectangle(3, 4, w - 6, h - 8)
+    cr.fill()
+
+    cr.set_source_rgb(*acc)
+    cr.rectangle(3, 4, w - 6, 3.5)
+    cr.fill()
+    cr.arc(9, h - 8, 2.5, 0, 6.2831853)
+    cr.fill()
+    cr.set_source_rgba(0.90, 0.94, 0.98, 0.72)
+    cr.rectangle(15, h - 9.5, max(5, w - 21), 3.0)
+    cr.fill()
+
+    cr.set_source_rgba(*(acc if active else (1.0, 1.0, 1.0)), 0.95 if active else 0.22)
+    cr.set_line_width(2.0 if active else 1.0)
+    cr.rectangle(0.5, 0.5, w - 1, h - 1)
+    cr.stroke()
+
+
+def _draw_boinc_theme_preview(cr, w, h, preset_name, bg_hex, acc_hex):
+    """Render a compact live BOINC Monitor dashboard preview using the selected colors."""
+    bg = _rgb_f(bg_hex, (0, 27, 51))
+    acc = _rgb_f(acc_hex, (0, 215, 255))
+    hdr = _lift(bg, 0.05)
+    card = _lift(bg, 0.08)
+    alt = _lift(bg, 0.12)
+
+    cr.set_source_rgb(*bg)
+    cr.rectangle(0, 0, w, h)
+    cr.fill()
+
+    # Mini HeaderBar
+    hh = 26.0
+    cr.set_source_rgb(*hdr)
+    cr.rectangle(0, 0, w, hh)
+    cr.fill()
+    cr.set_source_rgba(*acc, 0.50)
+    cr.set_line_width(1.0)
+    cr.move_to(0, hh)
+    cr.line_to(w, hh)
+    cr.stroke()
+
+    cr.select_font_face("Sans", 0, 1)
+    cr.set_font_size(11)
+    cr.set_source_rgb(*acc)
+    cr.move_to(12, 17)
+    cr.show_text("⚡ BOINC MONITOR")
+
+    cr.select_font_face("Monospace", 0, 0)
+    cr.set_font_size(9.5)
+    cr.set_source_rgba(0.86, 0.92, 0.96, 0.88)
+    cr.move_to(156, 17)
+    cr.show_text(f"Theme: {preset_name}   •   BG {bg_hex.upper()}   •   Accent {acc_hex.upper()}")
+
+    # Active toggle button pill on right of header
+    btn_w = 104.0
+    cr.set_source_rgba(*acc, 0.25)
+    cr.rectangle(w - btn_w - 10, 4, btn_w, 18)
+    cr.fill()
+    cr.set_source_rgba(*acc, 0.90)
+    cr.rectangle(w - btn_w - 10, 4, btn_w, 18)
+    cr.stroke()
+    cr.set_source_rgb(*acc)
+    cr.set_font_size(9.0)
+    cr.move_to(w - btn_w - 2, 16)
+    cr.show_text("All Computers")
+
+    # Mini tasks card with zebra striping + progress bars
+    pad = 8.0
+    y1 = hh + 7.0
+    ch = max(54.0, h - y1 - pad)
+    cr.set_source_rgb(*card)
+    cr.rectangle(pad, y1, w - 2 * pad, ch)
+    cr.fill()
+    cr.set_source_rgba(*acc, 0.30)
+    cr.rectangle(pad, y1, w - 2 * pad, ch)
+    cr.stroke()
+
+    # Active tab bar strip
+    tab_x = pad + 10
+    for idx, tname in enumerate(("Running Tasks", "All Tasks", "Transfers", "History", "Fleet")):
+        tw = len(tname) * 6.3 + 14
+        if idx == 0:
+            cr.set_source_rgba(*acc, 0.22)
+            cr.rectangle(tab_x, y1 + 4, tw, 16)
+            cr.fill()
+            cr.set_source_rgb(*acc)
+            cr.rectangle(tab_x, y1 + 19, tw, 2)
+            cr.fill()
+        else:
+            cr.set_source_rgba(0.74, 0.82, 0.88, 0.72)
+        cr.set_font_size(9.0)
+        cr.move_to(tab_x + 6, y1 + 15)
+        cr.show_text(tname)
+        tab_x += tw + 6
+
+    sample_rows = [
+        ("Genefer 17 Mega 23.09", "0.5C + 1 NV", 0.74, (0.96, 0.78, 0.22), "0:07:13", True),
+        ("Mapping Cancer Markers 7.61", "1 CPU", 0.86, (0.28, 0.88, 0.52), "0:24:41", False),
+    ]
+    ry = y1 + 25.0
+    for app_lbl, res_lbl, frac, bar_rgb, rem_lbl, is_alt in sample_rows:
+        if ry + 18 > y1 + ch - 3:
+            break
+        if is_alt:
+            cr.set_source_rgb(*alt)
+            cr.rectangle(pad + 2, ry, w - 2 * pad - 4, 18)
+            cr.fill()
+        cr.set_font_size(9.5)
+        cr.set_source_rgb(*acc)
+        cr.move_to(pad + 10, ry + 13)
+        cr.show_text(app_lbl)
+
+        cr.set_source_rgba(0.84, 0.90, 0.96, 0.85)
+        cr.move_to(pad + 235, ry + 13)
+        cr.show_text(res_lbl)
+
+        # Progress bar
+        bx = pad + 335
+        bw = max(90.0, w - bx - 120)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.35)
+        cr.rectangle(bx, ry + 4, bw, 10)
+        cr.fill()
+        cr.set_source_rgb(*bar_rgb)
+        cr.rectangle(bx, ry + 4, bw * frac, 10)
+        cr.fill()
+
+        cr.set_source_rgba(0.90, 0.95, 1.0, 0.92)
+        cr.move_to(bx + bw + 12, ry + 13)
+        cr.show_text(f"{int(frac * 100)}%   {rem_lbl}")
+        ry += 20.0
+
+    # Outer border
+    cr.set_source_rgba(*acc, 0.45)
+    cr.set_line_width(1.2)
+    cr.rectangle(0.5, 0.5, w - 1, h - 1)
+    cr.stroke()
 
 class SettingsDialog(Gtk.Window):
     _TAB_KEYS = {
@@ -28,7 +187,7 @@ class SettingsDialog(Gtk.Window):
 
     def __init__(self, parent, cfg, on_saved, initial_tab=None):
         super().__init__(title="BOINC Monitor Settings", transient_for=parent, modal=True)
-        self.set_default_size(*scale_dialog_size(cfg, 900, 580))
+        self.set_default_size(*scale_dialog_size(cfg, 920, 690))
         self.set_titlebar(Gtk.HeaderBar())
         style_dialog_window(self, parent)
         self.cfg = cfg
@@ -54,9 +213,11 @@ class SettingsDialog(Gtk.Window):
         root.append(notebook)
         self.notebook = notebook
 
-        gen_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        gen_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
-            getattr(gen_cols, f"set_margin_{m}")(16)
+            getattr(gen_page, f"set_margin_{m}")(14)
+
+        gen_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
 
         left_grid = Gtk.Grid(column_spacing=12, row_spacing=10)
         left_hdr = Gtk.Label(label="POLLING & APPEARANCE", xalign=0)
@@ -212,7 +373,47 @@ class SettingsDialog(Gtk.Window):
         gen_cols.append(left_grid)
         gen_cols.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         gen_cols.append(right_box)
-        notebook.append_page(gen_cols, Gtk.Label(label="General & Theme"))
+        gen_page.append(gen_cols)
+
+        gen_page.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+
+        prev_hdr = Gtk.Label(label="LIVE COLOR THEME PREVIEW", xalign=0)
+        prev_hdr.add_css_class("section-title")
+        gen_page.append(prev_hdr)
+
+        swatch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)
+        self._preset_swatches = {}
+        self._preset_buttons = {}
+        for p_name, p_cols in PRESET_THEMES.items():
+            btn_p = Gtk.Button()
+            btn_p.add_css_class("mini-btn")
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            sw = Gtk.DrawingArea()
+            sw.set_content_width(34)
+            sw.set_content_height(22)
+            sw.set_draw_func(
+                lambda _a, cr, w, h, pn=p_name, pc=p_cols: _draw_theme_swatch(
+                    cr, w, h, pc["bg_hex"], pc["accent_hex"],
+                    active=(self.preset_names[self.dd_preset.get_selected()] == pn),
+                )
+            )
+            lbl_p = Gtk.Label(label=p_name, xalign=0)
+            inner.append(sw)
+            inner.append(lbl_p)
+            btn_p.set_child(inner)
+            btn_p.set_tooltip_text(f"{p_name} ({p_cols['bg_hex']} / {p_cols['accent_hex']})")
+            btn_p.connect("clicked", lambda _b, pn=p_name: self._select_preset_by_name(pn))
+            swatch_row.append(btn_p)
+            self._preset_swatches[p_name] = sw
+            self._preset_buttons[p_name] = btn_p
+        gen_page.append(swatch_row)
+
+        self.theme_preview = Gtk.DrawingArea(hexpand=True)
+        self.theme_preview.set_content_height(106)
+        self.theme_preview.set_draw_func(self._draw_live_preview)
+        gen_page.append(self.theme_preview)
+
+        notebook.append_page(gen_page, Gtk.Label(label="General & Theme"))
 
         hosts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         hosts_box.set_margin_top(12)
@@ -339,6 +540,22 @@ class SettingsDialog(Gtk.Window):
     def _rgba_to_hex(rgba):
         return f"#{int(rgba.red * 255):02x}{int(rgba.green * 255):02x}{int(rgba.blue * 255):02x}"
 
+    def _select_preset_by_name(self, name):
+        if name in self.preset_names:
+            self.dd_preset.set_selected(self.preset_names.index(name))
+
+    def _refresh_theme_preview(self):
+        if hasattr(self, "theme_preview") and self.theme_preview is not None:
+            self.theme_preview.queue_draw()
+        for sw in getattr(self, "_preset_swatches", {}).values():
+            sw.queue_draw()
+
+    def _draw_live_preview(self, _area, cr, w, h):
+        preset = self.preset_names[self.dd_preset.get_selected()]
+        bg_hex = self._rgba_to_hex(self.btn_bg.get_rgba())
+        acc_hex = self._rgba_to_hex(self.btn_acc.get_rgba())
+        _draw_boinc_theme_preview(cr, w, h, preset, bg_hex, acc_hex)
+
     def _on_preset_changed(self, *_):
         name = self.preset_names[self.dd_preset.get_selected()]
         if name in PRESET_THEMES:
@@ -346,10 +563,12 @@ class SettingsDialog(Gtk.Window):
             self._set_btn_hex(self.btn_bg, PRESET_THEMES[name]["bg_hex"])
             self._set_btn_hex(self.btn_acc, PRESET_THEMES[name]["accent_hex"])
             self._updating_preset = False
+        self._refresh_theme_preview()
 
     def _on_color_picked(self, *_):
         if not self._updating_preset:
             self.dd_preset.set_selected(self.preset_names.index("Custom"))
+        self._refresh_theme_preview()
 
     @staticmethod
     def _ssh_mode_label(ssh_enabled, ssh_tunnel, ssh_jump):

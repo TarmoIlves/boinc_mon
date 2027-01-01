@@ -2,7 +2,22 @@ import datetime
 import os
 import shutil
 from cli.terminal_box import make_progress_bar, truncate
-from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, RED, RESET, WHITE, YELLOW, get_app_color
+from cli.terminal_theme import (
+    BOLD,
+    CYAN,
+    GRAY,
+    GREEN,
+    PRESET_THEMES,
+    RED,
+    RESET,
+    WHITE,
+    YELLOW,
+    get_app_color,
+    hex_to_ansi_bg,
+    hex_to_ansi_fg,
+    resolve_theme,
+    supports_truecolor,
+)
 from core import boinc_actions, boinc_rpc, config_manager, task_history, update_check
 from core.help_text import HELP_SECTIONS
 from core.version import APP_VERSION, RELEASES_URL, get_about_info, open_url
@@ -710,4 +725,72 @@ def show_update_screen(cfg, cached_info=None):
             notice = f"Startup update check: {'ON' if cfg['check_updates'] else 'OFF'}"
         else:
             return info, notice
+
+
+def _is_valid_hex_color(val):
+    s = (val or "").strip()
+    if len(s) != 7 or not s.startswith("#"):
+        return False
+    return all(ch in "0123456789abcdefABCDEF" for ch in s[1:])
+
+
+def prompt_theme_picker(cfg):
+    """Interactive TUI color theme picker with live truecolor ANSI preview bars."""
+    preset_names = list(PRESET_THEMES.keys())
+    cur_theme = cfg.get("theme") if isinstance(cfg.get("theme"), dict) else {}
+    cur_preset = cur_theme.get("preset", "Xed Cobalt")
+    cur_resolved = resolve_theme(cfg)
+    tc = supports_truecolor()
+
+    print("\033[2J\033[H", end="")
+    print(f"{BOLD}{CYAN}🎨 COLOR THEME PREVIEW & PICKER{RESET}\n")
+    print(f"  {GRAY}Active:{RESET} {BOLD}{WHITE}{cur_preset}{RESET}  {GRAY}({cur_resolved['bg_hex']} / {cur_resolved['accent_hex']}){RESET}\n")
+
+    for idx, name in enumerate(preset_names, 1):
+        cols = PRESET_THEMES[name]
+        bg_hex = cols["bg_hex"]
+        acc_hex = cols["accent_hex"]
+        mark = f"{GREEN}*{RESET}" if name == cur_preset else " "
+        if tc:
+            bg_code = hex_to_ansi_bg(bg_hex)
+            fg_code = hex_to_ansi_fg(acc_hex)
+            swatch = f"{bg_code}{BOLD}{fg_code} ⚡ BOINC  ████░░ 74% {RESET}"
+        else:
+            swatch = f"{CYAN}[ ⚡ BOINC  ####-- 74% ]{RESET}"
+        print(f"  {mark} {CYAN}[{idx}]{RESET} {WHITE}{name:<14}{RESET} {swatch}  {GRAY}{bg_hex} / {acc_hex}{RESET}")
+
+    custom_mark = f"{GREEN}*{RESET}" if cur_preset == "Custom" else " "
+    print(f"  {custom_mark} {CYAN}[c]{RESET} {WHITE}{'Custom Hex':<14}{RESET} {GRAY}Enter custom #RRGGBB background & accent colors{RESET}")
+    print()
+
+    choice = input(f"{WHITE}Select theme [1-{len(preset_names)}, c=Custom, Enter=Cancel]: {RESET}").strip().lower()
+    if not choice:
+        return ""
+    if choice.isdigit():
+        num = int(choice)
+        if 1 <= num <= len(preset_names):
+            chosen = preset_names[num - 1]
+            theme_cfg = cfg.setdefault("theme", {})
+            theme_cfg["preset"] = chosen
+            theme_cfg["bg_hex"] = PRESET_THEMES[chosen]["bg_hex"]
+            theme_cfg["accent_hex"] = PRESET_THEMES[chosen]["accent_hex"]
+            config_manager.save_config(cfg)
+            return f"Theme: {chosen}"
+        return "Invalid theme number"
+    if choice == "c":
+        bg_in = input(f"{WHITE}Background hex [{cur_resolved['bg_hex']}]: {RESET}").strip() or cur_resolved["bg_hex"]
+        if not bg_in.startswith("#"):
+            bg_in = "#" + bg_in
+        acc_in = input(f"{WHITE}Accent hex [{cur_resolved['accent_hex']}]: {RESET}").strip() or cur_resolved["accent_hex"]
+        if not acc_in.startswith("#"):
+            acc_in = "#" + acc_in
+        if not (_is_valid_hex_color(bg_in) and _is_valid_hex_color(acc_in)):
+            return "Invalid hex color (expected #RRGGBB)"
+        theme_cfg = cfg.setdefault("theme", {})
+        theme_cfg["preset"] = "Custom"
+        theme_cfg["bg_hex"] = bg_in.lower()
+        theme_cfg["accent_hex"] = acc_in.lower()
+        config_manager.save_config(cfg)
+        return f"Theme: Custom ({bg_in.lower()} / {acc_in.lower()})"
+    return "Invalid theme choice"
 

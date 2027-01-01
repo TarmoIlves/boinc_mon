@@ -1,4 +1,4 @@
-from core.themes import APP_HEX_PALETTE, PRESET_THEMES, get_project_hex, resolve_theme
+from core.themes import APP_HEX_PALETTE, PRESET_THEMES, get_project_hex, hex_to_rgb, resolve_theme
 
 def clear_box(box):
     child = box.get_first_child()
@@ -159,6 +159,16 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_F
     }}
     button:hover {{
         background-color: shade({bg_hex}, 1.38);
+        border-color: {accent_hex};
+    }}
+    button:checked, button.toggle:checked {{
+        background-color: alpha({accent_hex}, 0.26);
+        color: {accent_hex};
+        border-color: {accent_hex};
+        font-weight: bold;
+    }}
+    button:checked:hover, button.toggle:checked:hover {{
+        background-color: alpha({accent_hex}, 0.36);
         border-color: {accent_hex};
     }}
     button.suggested-action {{

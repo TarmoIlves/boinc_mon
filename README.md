@@ -200,7 +200,7 @@ boinc-mon --demo   # Offline synthetic 3-host demo mode (zero network/SSH/disk w
 | `D` / `G` / `N` | Disk Usage Breakdown (`D`) / Credit Statistics & Graphs (`G`) / Project Notices (`N`) |
 | `p` / `R` / `@` / `y` / `!` | Computing Prefs (`p`) / `cc_config` (`R`) / `app_config` (`@`) / Proxy (`y`) / Rules & Alerts (`!`) |
 | `i` / `b` / `W` | Host Info (`i`) / CPU Benchmarks (`b`) / Shut down BOINC (`W`) |
-| `s` / `t` / `V` / `q` | Enter SSH password or passphrase / Cycle theme / About & Check for updates (`V`) / Quit |
+| `s` / `t` / `T` / `V` / `q` | Enter SSH password / Cycle theme (`t`) / Theme preview picker (`T`) / About & Updates (`V`) / Quit |
 
 ## Configuration & Permissions
 

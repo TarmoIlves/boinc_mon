@@ -26,6 +26,7 @@ from cli.terminal_props import (
     prompt_select_host,
     prompt_task_columns,
     prompt_task_search,
+    prompt_theme_picker,
     show_disk_usage,
     show_help_screen,
     show_history_properties,
@@ -1081,6 +1082,8 @@ def main():
                 notice = _cooked_input(fd, old_settings, lambda: _prompt_detach(projects, data_dir, h_addr, h_pass))
             elif action == "CYCLE_THEME":
                 notice = f"Theme: {_cycle_theme(cfg)}"
+            elif action == "THEME_PICKER":
+                notice = _cooked_input(fd, old_settings, lambda: prompt_theme_picker(cfg))
             elif action == "HELP":
                 notice = _cooked_input(fd, old_settings, show_help_screen)
             elif action == "UPDATE_INFO":

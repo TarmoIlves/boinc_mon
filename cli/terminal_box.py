@@ -207,8 +207,10 @@ def read_input(timeout):
         return "DETACH_PROJECT"
     if data == b"D":
         return "DISK_USAGE"
-    if data in (b"t", b"T"):
+    if data == b"t":
         return "CYCLE_THEME"
+    if data == b"T":
+        return "THEME_PICKER"
     if data in (b"s", b"S"):
         return "SSH_AUTH"
     if data == b"p":

@@ -1110,6 +1110,51 @@ class TestCliAndConfig(unittest.TestCase):
             core_themes.resolve_theme({}),
             core_themes.PRESET_THEMES["Xed Cobalt"],
         )
+        # Active ToggleButton accent CSS rules present
+        css = gtk_theme.build_css("#160d29", "#b08cff")
+        self.assertIn("button:checked, button.toggle:checked", css)
+        self.assertIn("#b08cff", css)
+
+    def test_tui_theme_picker_truecolor_preview_and_custom_hex(self):
+        import io
+        from cli import terminal_box, terminal_props
+
+        # Verify 't' vs 'T' keybindings
+        with patch("sys.stdin.fileno", return_value=0), \
+             patch("select.select", return_value=([0], [], [])), \
+             patch("os.read", return_value=b"t"):
+            self.assertEqual(terminal_box.read_input(0.05), "CYCLE_THEME")
+        with patch("sys.stdin.fileno", return_value=0), \
+             patch("select.select", return_value=([0], [], [])), \
+             patch("os.read", return_value=b"T"):
+            self.assertEqual(terminal_box.read_input(0.05), "THEME_PICKER")
+
+        # Select Gridcoin preset (#2) in truecolor mode
+        cfg = {"theme": {"preset": "Xed Cobalt", "bg_hex": "#001b33", "accent_hex": "#00d7ff"}}
+        buf = io.StringIO()
+        with patch.dict(os.environ, {"COLORTERM": "truecolor", "TERM": "xterm-256color"}), \
+             patch("sys.stdout", buf), \
+             patch("builtins.input", return_value="2"), \
+             patch.object(config_manager, "save_config") as mock_save:
+            msg = terminal_props.prompt_theme_picker(cfg)
+        self.assertEqual(msg, "Theme: Gridcoin")
+        self.assertEqual(cfg["theme"]["preset"], "Gridcoin")
+        self.assertEqual(cfg["theme"]["bg_hex"], "#160d29")
+        self.assertEqual(cfg["theme"]["accent_hex"], "#b08cff")
+        mock_save.assert_called_once()
+        # Verify truecolor ANSI escape for Gridcoin background appeared in preview output
+        self.assertIn("\033[48;2;22;13;41m", buf.getvalue())
+
+        # Select Custom hex colors
+        with patch("sys.stdout", io.StringIO()), \
+             patch("builtins.input", side_effect=["c", "#112233", "aabbcc"]), \
+             patch.object(config_manager, "save_config") as mock_save2:
+            msg2 = terminal_props.prompt_theme_picker(cfg)
+        self.assertIn("Custom", msg2)
+        self.assertEqual(cfg["theme"]["preset"], "Custom")
+        self.assertEqual(cfg["theme"]["bg_hex"], "#112233")
+        self.assertEqual(cfg["theme"]["accent_hex"], "#aabbcc")
+        mock_save2.assert_called_once()
 
 
 if __name__ == "__main__":
