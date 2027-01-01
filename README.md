@@ -3,9 +3,12 @@
 [![CI](https://github.com/TarmoIlves/boinc_mon/actions/workflows/ci.yml/badge.svg)](https://github.com/TarmoIlves/boinc_mon/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
+[![Website & Manual](https://img.shields.io/badge/Docs-projects.tarmoilves.eu-00d7ff)](https://projects.tarmoilves.eu/boinc/manual/)
 
 A fast, zero-pip-dependency **BOINC Manager** alternative for **Linux**, **Windows 10/11**, and **macOS (over SSH)**, featuring a unified launcher (**`boinc-mon`**), a native **GTK 4 desktop GUI** (**`boinc-gtk`** / standalone Windows x64 installer), and an interactive **Terminal UI** (**`boinc-watch`**).
 
+> 🌐 **Website & Gallery:** [projects.tarmoilves.eu/boinc](https://projects.tarmoilves.eu/boinc/) &middot; 📖 **Full User Manual:** [projects.tarmoilves.eu/boinc/manual](https://projects.tarmoilves.eu/boinc/manual/) &middot; 📦 **APT Repository:** [projects.tarmoilves.eu/apt](https://projects.tarmoilves.eu/apt/)
+>
 > Sibling project to [Gridcoin Monitor (`gridcoin_mon`)](https://github.com/TarmoIlves/gridcoin_mon).
 
 ## Contents
