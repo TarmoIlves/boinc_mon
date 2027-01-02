@@ -67,15 +67,25 @@ jobs:
           Write-Host "Bundle stats: $($files.Count) files, $totalMB MB uncompressed"
           $files | Sort-Object Length -Descending | Select-Object -First 20 | Format-Table @{N='MB';E={[math]::Round($_.Length/1MB,2)}}, Name -AutoSize
 
-      - name: Clean-PATH smoke test of frozen boinc-mon.exe
+      - name: Clean-PATH smoke test of frozen boinc-mon.exe and boinc-watch.exe
         shell: pwsh
         run: |
           $oldPath = $env:PATH
           $env:PATH = "C:\Windows\System32;C:\Windows"
           $proc = Start-Process -FilePath ".\dist\boinc-mon\boinc-mon.exe" -ArgumentList "--smoke-test", "--smoke-test-out", "dist\smoke.log" -Wait -PassThru
-          $env:PATH = $oldPath
           if (Test-Path "dist\smoke.log") { Get-Content "dist\smoke.log" } else { Write-Host "No smoke.log produced!" }
-          if ($proc.ExitCode -ne 0) { throw "Frozen boinc-mon.exe smoke test failed with exit code $($proc.ExitCode)" }
+          if ($proc.ExitCode -ne 0) {
+            $env:PATH = $oldPath
+            throw "Frozen boinc-mon.exe smoke test failed with exit code $($proc.ExitCode)"
+          }
+          $tuiOut = & ".\dist\boinc-mon\boinc-watch.exe" --smoke-test 2>&1
+          $tuiCode = $LASTEXITCODE
+          $env:PATH = $oldPath
+          if ($tuiCode -ne 0) {
+            Write-Host ($tuiOut -join "`n")
+            throw "Frozen boinc-watch.exe smoke test failed with exit code $tuiCode"
+          }
+          Write-Host "boinc-watch.exe --smoke-test OK ($($tuiOut.Count) rendered lines)"
 
       - name: Build Inno Setup installer (.exe)
         shell: pwsh

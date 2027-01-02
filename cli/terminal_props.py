@@ -783,6 +783,7 @@ def prompt_theme_picker(cfg):
             theme_cfg["preset"] = chosen
             theme_cfg["bg_hex"] = PRESET_THEMES[chosen]["bg_hex"]
             theme_cfg["accent_hex"] = PRESET_THEMES[chosen]["accent_hex"]
+            theme_cfg["terminal_style"] = bool(PRESET_THEMES[chosen].get("terminal_style", False))
             config_manager.save_config(cfg)
             return f"Theme: {chosen}"
         return "Invalid theme number"

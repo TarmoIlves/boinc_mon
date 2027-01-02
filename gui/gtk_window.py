@@ -833,6 +833,8 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
             th["accent_hex"],
             ui_font_scale=self.cfg.get("ui_font_scale", 100),
             log_font_size=self.cfg.get("log_font_size", 12),
+            text_hex=th.get("text_hex"),
+            terminal_style=th.get("terminal_style", False),
         )
         load_css_provider(self.css_provider, css)
 
@@ -985,6 +987,7 @@ class BoincMonitorWindow(Gtk.ApplicationWindow):
         theme_cfg["preset"] = nxt
         theme_cfg["bg_hex"] = PRESET_THEMES[nxt]["bg_hex"]
         theme_cfg["accent_hex"] = PRESET_THEMES[nxt]["accent_hex"]
+        theme_cfg["terminal_style"] = bool(PRESET_THEMES[nxt].get("terminal_style", False))
         config_manager.save_config(self.cfg)
         self._apply_theme()
         self._show_theme_toast(f"Theme: {nxt}")

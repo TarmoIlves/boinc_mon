@@ -8,6 +8,7 @@
 #define AppPublisher "Tarmo Ilves"
 #define AppURL "https://github.com/TarmoIlves/boinc_mon"
 #define AppExeName "boinc-mon.exe"
+#define AppTuiExeName "boinc-watch.exe"
 
 [Setup]
 AppId={{7E8E6A4C-2B6D-4D39-9E55-19C4A5F8D011}
@@ -47,6 +48,7 @@ Source: "..\..\dist\boinc-mon\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"
+Name: "{group}\{#AppName} (Terminal TUI)"; Filename: "{app}\{#AppTuiExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppTuiExeName}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
@@ -66,6 +68,7 @@ var
   ResultCode: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppTuiExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(300);
 end;
 

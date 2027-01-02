@@ -1158,6 +1158,74 @@ class TestCliAndConfig(unittest.TestCase):
         self.assertEqual(cfg["theme"]["accent_hex"], "#aabbcc")
         mock_save2.assert_called_once()
 
+    def test_matrix_crt_preset_and_terminal_style_css(self):
+        from core import themes as core_themes
+        from gui import gtk_theme
+
+        self.assertIn("Matrix CRT", core_themes.PRESET_THEMES)
+        th = core_themes.resolve_theme({"theme": {"preset": "Matrix CRT"}})
+        self.assertEqual(th["bg_hex"], "#030a04")
+        self.assertEqual(th["accent_hex"], "#00ff41")
+        self.assertEqual(th["text_hex"], "#b7ffc7")
+        self.assertTrue(th["terminal_style"])
+
+        # Explicit override works on any preset (and can disable on Matrix CRT)
+        th_off = core_themes.resolve_theme({"theme": {"preset": "Matrix CRT", "terminal_style": False}})
+        self.assertFalse(th_off["terminal_style"])
+        th_on = core_themes.resolve_theme({"theme": {"preset": "Matrix", "terminal_style": True}})
+        self.assertTrue(th_on["terminal_style"])
+
+        css = gtk_theme.build_css(
+            th["bg_hex"], th["accent_hex"],
+            text_hex=th["text_hex"], terminal_style=True,
+        )
+        self.assertIn("#00ff41", css)
+        self.assertIn("#b7ffc7", css)
+        self.assertIn("border-radius: 2px", css)
+        self.assertIn("monospace", css)
+
+    def test_windows_tui_key_translation_and_truecolor_detection(self):
+        from cli import terminal_box, terminal_theme
+
+        # Windows extended scan codes (msvcrt '\xe0' / '\x00' prefix)
+        self.assertEqual(terminal_box._translate_windows_key("\xe0", lambda: "H"), b"\x1b[A")
+        self.assertEqual(terminal_box._translate_windows_key("\xe0", lambda: "P"), b"\x1b[B")
+        self.assertEqual(terminal_box._translate_windows_key("\xe0", lambda: "K"), b"\x1b[D")
+        self.assertEqual(terminal_box._translate_windows_key("\xe0", lambda: "M"), b"\x1b[C")
+        self.assertEqual(terminal_box._translate_windows_key("\xe0", lambda: "I"), b"\x1b[5~")
+        self.assertEqual(terminal_box._translate_windows_key("\xe0", lambda: "Q"), b"\x1b[6~")
+        self.assertEqual(terminal_box._translate_windows_key("\xe0", lambda: "S"), b"\x1b[3~")
+        self.assertEqual(terminal_box._translate_windows_key("\x00", lambda: ";"), b"\x1bOP")
+        self.assertEqual(terminal_box._translate_windows_key("t"), b"t")
+
+        # VT sequence tail drained cleanly (e.g. Windows Terminal SGR/arrows)
+        tail = ["[", "A"]
+        self.assertEqual(
+            terminal_box._translate_windows_key("\x1b", lambda: tail.pop(0), lambda: bool(tail)),
+            b"\x1b[A",
+        )
+
+        # Windows Terminal truecolor enabled while tty1 stays 16-color
+        self.assertTrue(terminal_theme.supports_truecolor({"WT_SESSION": "abc-123"}))
+        self.assertFalse(terminal_theme.supports_truecolor({"TERM": "linux"}))
+
+    def test_boinc_watch_smoke_test_exits_cleanly_without_tty(self):
+        import sys
+        import boinc_watch
+        from core import demo_data
+
+        buf = io.StringIO()
+        try:
+            with patch.object(sys, "argv", ["boinc-watch", "--smoke-test"]), \
+                 patch("sys.stdout", buf):
+                rc = boinc_watch.main()
+        finally:
+            demo_data.disable_demo_mode()
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("BOINC MONITOR", out)
+        self.assertIn("[DEMO]", out)
+
 
 if __name__ == "__main__":
     unittest.main()

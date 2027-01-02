@@ -20,7 +20,7 @@ except ImportError:
     termios = None
     tty = None
 
-from cli.terminal_box import MIN_BOX_WIDTH, get_target_box_width, truncate
+from cli.terminal_box import MIN_BOX_WIDTH, get_target_box_width, read_raw_bytes, truncate
 from cli.terminal_theme import (
     ANSI_RE,
     BOLD,
@@ -476,10 +476,13 @@ def build_statistics_frame(
 
 def _read_chart_input(fd, hitboxes, timeout=0.2):
     """Read a single raw-mode keypress or SGR mouse click for the interactive chart viewer."""
-    rlist, _, _ = select.select([fd], [], [], timeout)
-    if not rlist:
-        return None
-    data = os.read(fd, 64)
+    if sys.platform == "win32":
+        data = read_raw_bytes(timeout)
+    else:
+        rlist, _, _ = select.select([fd], [], [], timeout)
+        if not rlist:
+            return None
+        data = os.read(fd, 64)
     if not data:
         return None
     text = data.decode("utf-8", errors="ignore")

@@ -11,7 +11,7 @@ try:
 except ImportError:
     termios = None
     tty = None
-from cli.terminal_box import compute_scroll_window, read_input
+from cli.terminal_box import compute_scroll_window, enable_windows_vt_mode, read_input
 from cli.terminal_theme import BOLD, CYAN, GRAY, GREEN, PRESET_THEMES, RED, RESET, WHITE, YELLOW
 from cli.terminal_app_config import prompt_app_config
 from cli.terminal_prefs import prompt_cc_config, prompt_computing_prefs, prompt_proxy_settings
@@ -52,6 +52,7 @@ def _cycle_theme(cfg):
     cfg["theme"]["preset"] = nxt
     cfg["theme"]["bg_hex"] = PRESET_THEMES[nxt]["bg_hex"]
     cfg["theme"]["accent_hex"] = PRESET_THEMES[nxt]["accent_hex"]
+    cfg["theme"]["terminal_style"] = bool(PRESET_THEMES[nxt].get("terminal_style", False))
     config_manager.save_config(cfg)
     return nxt
 
@@ -62,7 +63,7 @@ def _next_mode(current):
 
 def _cooked_input(fd, old_settings, prompt_fn):
     """Temporarily restore normal terminal input for interactive prompts."""
-    if old_settings is not None:
+    if old_settings is not None and termios is not None:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
     sys.stdout.write("\033[?1006l\033[?1000l\033[?25h\033[2J\033[H")
     sys.stdout.flush()
@@ -71,7 +72,7 @@ def _cooked_input(fd, old_settings, prompt_fn):
     finally:
         sys.stdout.write("\033[?25l\033[?1000h\033[?1006h")
         sys.stdout.flush()
-        if fd is not None:
+        if fd is not None and tty is not None:
             tty.setcbreak(fd)
 
 def parse_host_selection(choice, host_count, active_idx=0):
@@ -419,15 +420,37 @@ def _prompt_fleet_bulk(hosts, data_dir, fleet_rows, custom_prefixes=None, select
     return res["summary"]
 
 def main():
+    enable_windows_vt_mode()
     if any(a in ("-h", "--help") for a in sys.argv[1:]):
         from core.version import APP_NAME, APP_VERSION
         sys.stdout.write(
             f"{APP_NAME} (Terminal TUI) v{APP_VERSION}\n\n"
-            "Usage: boinc-watch [--demo] [-h|--help]\n\n"
+            "Usage: boinc-watch [--demo] [-V|--version] [-h|--help]\n\n"
             "Options:\n"
-            "  --demo       Run offline with synthetic demo fleet data (no network/RPC)\n"
-            "  -h, --help   Show this help message and exit\n"
+            "  --demo        Run offline with synthetic demo fleet data (no network/RPC)\n"
+            "  --smoke-test  Render one offline demo frame and exit (for packaging checks)\n"
+            "  -V, --version Show version and exit\n"
+            "  -h, --help    Show this help message and exit\n"
         )
+        return 0
+
+    if any(a in ("-V", "--version") for a in sys.argv[1:]):
+        from core.version import APP_NAME, APP_VERSION
+        sys.stdout.write(f"{APP_NAME} (Terminal TUI) {APP_VERSION}\n")
+        return 0
+
+    if "--smoke-test" in sys.argv[1:]:
+        from core import demo_data
+        demo_data.enable_demo_mode()
+        cfg = config_manager.load_config()
+        hosts = cfg.get("hosts") or [{"name": "Localhost", "host": None, "passwd": None}]
+        active = hosts[0]
+        tasks, projects, err = boinc_rpc.get_state_bundle(host=active.get("host"))
+        cc_st = boinc_rpc.get_cc_status(host=active.get("host"))
+        hw = sys_info.get_system_snapshot(active.get("host"))
+        frame = build_dashboard(tasks, projects, [], [], hw, cc_st, active, 0, len(hosts), 0, cfg, err)
+        sys.stdout.write(frame + "\n")
+        sys.stdout.flush()
         return 0
 
     if "--demo" in sys.argv[1:]:
@@ -541,11 +564,13 @@ def main():
     sys_info.get_cpu_usage()
 
     fd = sys.stdin.fileno() if sys.stdin.isatty() else None
-    old_settings = termios.tcgetattr(fd) if fd is not None else None
+    old_settings = (
+        termios.tcgetattr(fd) if (fd is not None and termios is not None) else None
+    )
 
     sys.stdout.write("\033[?25l\033[?1000h\033[?1006h")
     try:
-        if fd is not None:
+        if fd is not None and tty is not None:
             tty.setcbreak(fd)
 
         while True:
@@ -1240,7 +1265,7 @@ def main():
     finally:
         boinc_prefs.close_all_rpc_sockets()
         ssh_telemetry.close_all_sockets()
-        if old_settings is not None:
+        if old_settings is not None and termios is not None:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
         sys.stdout.write("\033[?1006l\033[?1000l\033[?25h")
         sys.stdout.flush()

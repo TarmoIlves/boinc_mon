@@ -4,6 +4,10 @@ import re
 import select
 import sys
 import time
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from cli.terminal_theme import (
     BOLD,
     GRAY,
@@ -96,16 +100,102 @@ def render_box(items, bg_ansi, min_width=MIN_BOX_WIDTH):
     lines.append(paint_bg(f"{GRAY}╰{'─' * (inner_width + 2)}╯{RESET}", bg_ansi))
     return "\n".join(lines)
 
-def read_input(timeout):
+# Windows console extended scan codes (after '\x00' or '\xe0' from msvcrt.getwch)
+_WINDOWS_EXT_KEY_MAP = {
+    "H": b"\x1b[A",   # Up
+    "P": b"\x1b[B",   # Down
+    "K": b"\x1b[D",   # Left
+    "M": b"\x1b[C",   # Right
+    "I": b"\x1b[5~",  # PageUp
+    "Q": b"\x1b[6~",  # PageDown
+    "S": b"\x1b[3~",  # Delete
+    "R": b"\x1b[2~",  # Insert
+    ";": b"\x1bOP",   # F1
+}
+
+
+def enable_windows_vt_mode():
+    """Enable UTF-8 and ANSI/VT100 24-bit color processing on Windows 10/11 consoles."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetConsoleOutputCP(65001)
+        kernel32.SetConsoleCP(65001)
+    except Exception:
+        pass
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if handle and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+            kernel32.SetConsoleMode(handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _translate_windows_key(first_ch, read_next_fn=None, has_more_fn=None):
+    """Translate a Windows msvcrt.getwch() character (plus extended/VT tail) to POSIX bytes."""
+    if not first_ch:
+        return b""
+    if first_ch in ("\x00", "\xe0"):
+        code = read_next_fn() if callable(read_next_fn) else ""
+        return _WINDOWS_EXT_KEY_MAP.get(code, b"")
+    if first_ch == "\x1b" and callable(read_next_fn) and callable(has_more_fn):
+        buf = [first_ch]
+        for _ in range(32):
+            if not has_more_fn():
+                break
+            buf.append(read_next_fn())
+        return "".join(buf).encode("utf-8", errors="ignore")
+    return first_ch.encode("utf-8", errors="ignore")
+
+
+def _read_raw_bytes_windows(timeout):
+    """Non-blocking console keypress reader on Windows using stdlib msvcrt."""
+    if msvcrt is None:
+        time.sleep(timeout)
+        return b""
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        if msvcrt.kbhit():
+            ch = msvcrt.getwch()
+            return _translate_windows_key(ch, msvcrt.getwch, msvcrt.kbhit)
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            return b""
+        time.sleep(min(0.015, rem))
+
+
+def read_raw_bytes(timeout):
+    """Cross-platform non-blocking raw terminal input reader (POSIX select / Windows msvcrt)."""
     if not sys.stdin.isatty():
         time.sleep(timeout)
-        return None
-
+        return b""
+    if sys.platform == "win32":
+        return _read_raw_bytes_windows(timeout)
     rlist, _, _ = select.select([sys.stdin], [], [], timeout)
     if not rlist:
-        return None
+        return b""
+    return os.read(sys.stdin.fileno(), 64)
 
-    data = os.read(sys.stdin.fileno(), 64)
+
+def read_input(timeout):
+    data = read_raw_bytes(timeout)
+    if not data:
+        return None
 
     m = MOUSE_SGR_RE.search(data)
     if m:

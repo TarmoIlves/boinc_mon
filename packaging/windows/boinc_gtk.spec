@@ -333,10 +333,51 @@ exe = EXE(
     icon=os.path.join(SPECPATH, "boinc-mon.ico"),
 )
 
+# Standalone Windows Terminal TUI entrypoint (`boinc-watch.exe`) sharing _internal/
+a_tui = Analysis(
+    [os.path.join(ROOT_DIR, "boinc_watch.py")],
+    pathex=[ROOT_DIR],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        "gi", "cairo", "gui", "boinc_gtk",
+        "tkinter", "unittest", "test",
+        "pydoc", "doctest", "pdb", "lib2to3", "distutils", "setuptools",
+        "pkg_resources", "pip", "ensurepip", "idlelib", "turtle", "turtledemo",
+        "venv", "sqlite3", "xmlrpc", "ftplib", "imaplib", "poplib", "smtplib",
+        "telnetlib", "nntplib", "curses", "multiprocessing",
+    ],
+    noarchive=False,
+)
+
+pyz_tui = PYZ(a_tui.pure)
+
+exe_tui = EXE(
+    pyz_tui,
+    a_tui.scripts,
+    [],
+    exclude_binaries=True,
+    name="boinc-watch",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    disable_windowed_traceback=False,
+    icon=os.path.join(SPECPATH, "boinc-mon.ico"),
+)
+
 coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    exe_tui,
+    a_tui.binaries,
+    a_tui.datas,
     strip=False,
     upx=False,
     upx_exclude=[],

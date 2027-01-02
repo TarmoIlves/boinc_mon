@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import unicodedata
 
 from core.themes import APP_HEX_PALETTE, PRESET_THEMES, resolve_theme
@@ -55,13 +56,19 @@ def visible_width(text):
         width += 2 if eaw in ("W", "F") else 1
     return width
 def supports_truecolor(env=None):
-    """Return True only on truecolor/24-bit terminals (keeps 16-color tty1 clean)."""
+    """Return True on truecolor/24-bit terminals (keeps 16-color tty1 clean)."""
     e = os.environ if env is None else env
     term = (e.get("TERM") or "").strip().lower()
     if term in ("linux", "dumb", "vt100", "vt220"):
         return False
     ct = (e.get("COLORTERM") or "").strip().lower()
-    return ct in ("truecolor", "24bit")
+    if ct in ("truecolor", "24bit"):
+        return True
+    if e.get("WT_SESSION") or (e.get("ConEmuANSI") or "").strip().upper() == "ON":
+        return True
+    if env is None and sys.platform == "win32":
+        return True
+    return False
 
 
 def hex_to_ansi_bg_tinted(hex_color, delta=10, fallback=None):

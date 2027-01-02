@@ -111,19 +111,51 @@ def style_dialog_window(dialog, parent=None):
             pass
 
 
-def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_FONT_SCALE, log_font_size=DEFAULT_LOG_FONT_SIZE):
+def build_css(
+    bg_hex="#001b33",
+    accent_hex="#00d7ff",
+    ui_font_scale=DEFAULT_UI_FONT_SCALE,
+    log_font_size=DEFAULT_LOG_FONT_SIZE,
+    text_hex=None,
+    terminal_style=False,
+):
     scale, log_pt = clamp_font_settings(ui_font_scale, log_font_size)
+    fg = text_hex or "#f0f4f8"
+    term_css = ""
+    if terminal_style:
+        term_css = f"""
+    window, dialog, label, button, entry, textview, popover {{
+        font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace;
+    }}
+    .card-box, .host-card, button, entry, passwordentry, searchentry, spinbutton, progressbar trough, progressbar progress {{
+        border-radius: 2px;
+    }}
+    .card-box, .host-card {{
+        background-color: shade({bg_hex}, 1.08);
+        border: 1px solid alpha({accent_hex}, 0.52);
+    }}
+    button {{
+        background-color: shade({bg_hex}, 1.06);
+        border: 1px solid alpha({accent_hex}, 0.45);
+    }}
+    headerbar {{
+        border-bottom: 1px solid alpha({accent_hex}, 0.55);
+    }}
+    .muted {{
+        color: alpha({fg}, 0.62);
+    }}
+    """
     return f"""
     window, dialog {{
         font-size: {scale}%;
     }}
     window, dialog, .background {{
         background-color: {bg_hex};
-        color: #f0f4f8;
+        color: {fg};
     }}
     window.dialog-popup, window.dialog-popup .background {{
         background-color: shade({bg_hex}, 1.24);
-        color: #f0f4f8;
+        color: {fg};
     }}
     window.dialog-popup {{
         border: 1px solid alpha({accent_hex}, 0.55);
@@ -153,7 +185,7 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_F
     button {{
         background-color: shade({bg_hex}, 1.18);
         background-image: none;
-        color: #f0f4f8;
+        color: {fg};
         border: 1px solid alpha({accent_hex}, 0.3);
         box-shadow: none;
     }}
@@ -404,9 +436,10 @@ def build_css(bg_hex="#001b33", accent_hex="#00d7ff", ui_font_scale=DEFAULT_UI_F
     }}
     textview.log-view, textview.log-view text {{
         background-color: shade({bg_hex}, 0.88);
-        color: #e2e8f0;
+        color: {fg};
         font-family: "Consolas", "Cascadia Mono", monospace;
         font-size: {log_pt}pt;
     }}
+    {term_css}
     """
 

@@ -15,6 +15,7 @@ from gui.gtk_theme import (
     PRESET_THEMES,
     clamp_font_settings,
     hex_to_rgb,
+    resolve_theme,
     scale_dialog_size,
     style_dialog_window,
 )
@@ -29,11 +30,11 @@ def _lift(rgb, amt):
     return tuple(min(1.0, c + amt) for c in rgb)
 
 
-def _draw_theme_swatch(cr, w, h, bg_hex, acc_hex, active=False):
+def _draw_theme_swatch(cr, w, h, bg_hex, acc_hex, active=False, terminal_style=False):
     """Draw a compact Cairo color swatch (background + card + accent strip)."""
     bg = _rgb_f(bg_hex, (0, 27, 51))
     acc = _rgb_f(acc_hex, (0, 215, 255))
-    card = _lift(bg, 0.08)
+    card = _lift(bg, 0.05 if terminal_style else 0.08)
 
     cr.set_source_rgb(*bg)
     cr.rectangle(0, 0, w, h)
@@ -46,9 +47,15 @@ def _draw_theme_swatch(cr, w, h, bg_hex, acc_hex, active=False):
     cr.set_source_rgb(*acc)
     cr.rectangle(3, 4, w - 6, 3.5)
     cr.fill()
+    if terminal_style:
+        cr.set_source_rgba(*acc, 0.72)
+        cr.set_line_width(1.0)
+        cr.rectangle(3.5, 4.5, w - 7, h - 9)
+        cr.stroke()
+    cr.set_source_rgb(*acc)
     cr.arc(9, h - 8, 2.5, 0, 6.2831853)
     cr.fill()
-    cr.set_source_rgba(0.90, 0.94, 0.98, 0.72)
+    cr.set_source_rgba(*(acc if terminal_style else (0.90, 0.94, 0.98)), 0.75)
     cr.rectangle(15, h - 9.5, max(5, w - 21), 3.0)
     cr.fill()
 
@@ -58,24 +65,26 @@ def _draw_theme_swatch(cr, w, h, bg_hex, acc_hex, active=False):
     cr.stroke()
 
 
-def _draw_boinc_theme_preview(cr, w, h, preset_name, bg_hex, acc_hex):
-    """Render a compact live BOINC Monitor dashboard preview using the selected colors."""
+def _draw_boinc_theme_preview(cr, w, h, preset_name, bg_hex, acc_hex, text_hex="#f0f4f8", terminal_style=False):
+    """Render a live BOINC Monitor dashboard preview using the selected theme & style."""
     bg = _rgb_f(bg_hex, (0, 27, 51))
     acc = _rgb_f(acc_hex, (0, 215, 255))
-    hdr = _lift(bg, 0.05)
-    card = _lift(bg, 0.08)
-    alt = _lift(bg, 0.12)
+    fg = _rgb_f(text_hex or "#f0f4f8", (240, 244, 248))
+    hdr = _lift(bg, 0.04 if terminal_style else 0.05)
+    card = _lift(bg, 0.04 if terminal_style else 0.08)
+    alt = _lift(bg, 0.08 if terminal_style else 0.12)
+    ui_font = "Monospace" if terminal_style else "Sans"
 
     cr.set_source_rgb(*bg)
     cr.rectangle(0, 0, w, h)
     cr.fill()
 
     # Mini HeaderBar
-    hh = 26.0
+    hh = 30.0
     cr.set_source_rgb(*hdr)
     cr.rectangle(0, 0, w, hh)
     cr.fill()
-    cr.set_source_rgba(*acc, 0.50)
+    cr.set_source_rgba(*acc, 0.65 if terminal_style else 0.50)
     cr.set_line_width(1.0)
     cr.move_to(0, hh)
     cr.line_to(w, hh)
@@ -83,122 +92,144 @@ def _draw_boinc_theme_preview(cr, w, h, preset_name, bg_hex, acc_hex):
 
     # Crisp vector lightning bolt icon (avoids missing emoji glyph in toy Cairo font)
     cr.set_source_rgb(*acc)
-    cr.move_to(17.5, 5.5)
-    cr.line_to(11.5, 14.0)
-    cr.line_to(15.5, 14.0)
-    cr.line_to(13.5, 21.0)
-    cr.line_to(20.0, 12.0)
-    cr.line_to(16.0, 12.0)
+    cr.move_to(18.5, 6.5)
+    cr.line_to(12.5, 15.5)
+    cr.line_to(16.5, 15.5)
+    cr.line_to(14.5, 23.0)
+    cr.line_to(21.0, 13.5)
+    cr.line_to(17.0, 13.5)
     cr.close_path()
     cr.fill()
 
-    cr.select_font_face("Sans", 0, 1)
-    cr.set_font_size(11)
+    cr.select_font_face(ui_font, 0, 1)
+    cr.set_font_size(11.5)
     cr.set_source_rgb(*acc)
-    cr.move_to(24, 17)
+    cr.move_to(26, 19)
     cr.show_text("BOINC MONITOR")
 
+    style_tag = "Terminal/Mono" if terminal_style else "Desktop GTK"
     cr.select_font_face("Monospace", 0, 0)
     cr.set_font_size(9.5)
-    cr.set_source_rgba(0.86, 0.92, 0.96, 0.88)
-    cr.move_to(156, 17)
-    cr.show_text(f"Theme: {preset_name}   •   BG {bg_hex.upper()}   •   Accent {acc_hex.upper()}")
+    cr.set_source_rgba(*fg, 0.88)
+    cr.move_to(164, 19)
+    cr.show_text(f"{preset_name}  •  {style_tag}  •  BG {bg_hex.upper()}  •  Accent {acc_hex.upper()}")
 
     # Active toggle button pill on right of header
-    btn_w = 104.0
-    cr.set_source_rgba(*acc, 0.25)
-    cr.rectangle(w - btn_w - 10, 4, btn_w, 18)
+    btn_w = 112.0
+    cr.set_source_rgba(*acc, 0.24)
+    cr.rectangle(w - btn_w - 10, 5, btn_w, 20)
     cr.fill()
-    cr.set_source_rgba(*acc, 0.90)
-    cr.rectangle(w - btn_w - 10, 4, btn_w, 18)
+    cr.set_source_rgba(*acc, 0.92)
+    cr.rectangle(w - btn_w - 10, 5, btn_w, 20)
     cr.stroke()
+    cr.select_font_face(ui_font, 0, 1)
     cr.set_source_rgb(*acc)
     cr.set_font_size(9.0)
-    cr.move_to(w - btn_w - 2, 16)
+    cr.move_to(w - btn_w - 1, 18)
     cr.show_text("All Computers")
 
+    # Mini telemetry strip
+    pad = 10.0
+    ty = hh + 8.0
+    th_bar = 22.0
+    cr.set_source_rgb(*card)
+    cr.rectangle(pad, ty, w - 2 * pad, th_bar)
+    cr.fill()
+    cr.set_source_rgba(*acc, 0.55 if terminal_style else 0.30)
+    cr.rectangle(pad, ty, w - 2 * pad, th_bar)
+    cr.stroke()
+    cr.select_font_face("Monospace", 0, 0)
+    cr.set_font_size(9.5)
+    cr.set_source_rgb(*acc)
+    cr.move_to(pad + 10, ty + 14.5)
+    cr.show_text("CPU 84%  58°C   •   RTX 4080  98%  62°C  218W   •   RAC 42,810")
+
     # Mini tasks card with zebra striping + progress bars
-    pad = 8.0
-    y1 = hh + 7.0
-    ch = max(54.0, h - y1 - pad)
+    y1 = ty + th_bar + 8.0
+    ch = max(72.0, h - y1 - pad)
     cr.set_source_rgb(*card)
     cr.rectangle(pad, y1, w - 2 * pad, ch)
     cr.fill()
-    cr.set_source_rgba(*acc, 0.30)
+    cr.set_source_rgba(*acc, 0.58 if terminal_style else 0.30)
     cr.rectangle(pad, y1, w - 2 * pad, ch)
     cr.stroke()
 
     # Active tab bar strip
     tab_x = pad + 10
+    cr.select_font_face(ui_font, 0, 1)
     for idx, tname in enumerate(("Running Tasks", "All Tasks", "Transfers", "History", "Fleet")):
-        tw = len(tname) * 6.3 + 14
+        tw = len(tname) * 6.8 + 14
         if idx == 0:
             cr.set_source_rgba(*acc, 0.22)
-            cr.rectangle(tab_x, y1 + 4, tw, 16)
+            cr.rectangle(tab_x, y1 + 5, tw, 17)
             cr.fill()
             cr.set_source_rgb(*acc)
-            cr.rectangle(tab_x, y1 + 19, tw, 2)
+            cr.rectangle(tab_x, y1 + 21, tw, 2)
             cr.fill()
         else:
-            cr.set_source_rgba(0.74, 0.82, 0.88, 0.72)
-        cr.set_font_size(9.0)
-        cr.move_to(tab_x + 6, y1 + 15)
+            cr.set_source_rgba(*fg, 0.65)
+        cr.set_font_size(9.2)
+        cr.move_to(tab_x + 6, y1 + 16.5)
         cr.show_text(tname)
         tab_x += tw + 6
 
     sample_rows = [
-        ("Genefer 17 Mega 23.09", "0.5C + 1 NV", 0.74, (0.96, 0.78, 0.22), "0:07:13", True),
-        ("Mapping Cancer Markers 7.61", "1 CPU", 0.86, (0.28, 0.88, 0.52), "0:24:41", False),
+        ("Genefer 17 Mega 23.09", "0.5C + 1 NV", 0.74, acc if terminal_style else (0.96, 0.78, 0.22), "0:07:13", True),
+        ("Mapping Cancer Markers 7.61", "1 CPU", 0.86, acc if terminal_style else (0.28, 0.88, 0.52), "0:24:41", False),
+        ("Einstein@Home O3AS 1.07", "0.5C + 1 NV", 0.42, acc if terminal_style else (0.35, 0.76, 0.98), "0:38:15", True),
     ]
-    ry = y1 + 25.0
+    ry = y1 + 28.0
+    cr.select_font_face(ui_font, 0, 0)
     for app_lbl, res_lbl, frac, bar_rgb, rem_lbl, is_alt in sample_rows:
-        if ry + 18 > y1 + ch - 3:
+        if ry + 19 > y1 + ch - 4:
             break
         if is_alt:
             cr.set_source_rgb(*alt)
-            cr.rectangle(pad + 2, ry, w - 2 * pad - 4, 18)
+            cr.rectangle(pad + 2, ry, w - 2 * pad - 4, 20)
             cr.fill()
         cr.set_font_size(9.5)
         cr.set_source_rgb(*acc)
-        cr.move_to(pad + 10, ry + 13)
+        cr.move_to(pad + 10, ry + 14)
         cr.show_text(app_lbl)
 
-        cr.set_source_rgba(0.84, 0.90, 0.96, 0.85)
-        cr.move_to(pad + 235, ry + 13)
+        cr.set_source_rgba(*fg, 0.84)
+        cr.move_to(pad + 255, ry + 14)
         cr.show_text(res_lbl)
 
         # Progress bar
-        bx = pad + 335
-        bw = max(90.0, w - bx - 120)
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.35)
-        cr.rectangle(bx, ry + 4, bw, 10)
+        bx = pad + 360
+        bw = max(95.0, w - bx - 125)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.38)
+        cr.rectangle(bx, ry + 5, bw, 10)
         cr.fill()
         cr.set_source_rgb(*bar_rgb)
-        cr.rectangle(bx, ry + 4, bw * frac, 10)
+        cr.rectangle(bx, ry + 5, bw * frac, 10)
         cr.fill()
 
-        cr.set_source_rgba(0.90, 0.95, 1.0, 0.92)
-        cr.move_to(bx + bw + 12, ry + 13)
+        cr.set_source_rgba(*fg, 0.92)
+        cr.move_to(bx + bw + 12, ry + 14)
         cr.show_text(f"{int(frac * 100)}%   {rem_lbl}")
-        ry += 20.0
+        ry += 22.0
 
     # Outer border
-    cr.set_source_rgba(*acc, 0.45)
+    cr.set_source_rgba(*acc, 0.72 if terminal_style else 0.45)
     cr.set_line_width(1.2)
     cr.rectangle(0.5, 0.5, w - 1, h - 1)
     cr.stroke()
 
+
 class SettingsDialog(Gtk.Window):
     _TAB_KEYS = {
         "general": 0,
-        "hosts": 1,
-        "prefixes": 2,
-        "task_columns": 3,
+        "themes": 1,
+        "hosts": 2,
+        "prefixes": 3,
+        "task_columns": 4,
     }
 
     def __init__(self, parent, cfg, on_saved, initial_tab=None):
         super().__init__(title="BOINC Monitor Settings", transient_for=parent, modal=True)
-        self.set_default_size(*scale_dialog_size(cfg, 920, 690))
+        self.set_default_size(*scale_dialog_size(cfg, 920, 640))
         self.set_titlebar(Gtk.HeaderBar())
         style_dialog_window(self, parent)
         self.cfg = cfg
@@ -224,14 +255,15 @@ class SettingsDialog(Gtk.Window):
         root.append(notebook)
         self.notebook = notebook
 
-        gen_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        # ── Tab 0: General ───────────────────────────────────────────────
+        gen_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         for m in ("top", "bottom", "start", "end"):
-            getattr(gen_page, f"set_margin_{m}")(14)
+            getattr(gen_page, f"set_margin_{m}")(16)
 
-        gen_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        gen_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
 
-        left_grid = Gtk.Grid(column_spacing=12, row_spacing=10)
-        left_hdr = Gtk.Label(label="POLLING & APPEARANCE", xalign=0)
+        left_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        left_hdr = Gtk.Label(label="POLLING & FONTS", xalign=0)
         left_hdr.add_css_class("section-title")
         left_grid.attach(left_hdr, 0, 0, 2, 1)
 
@@ -252,45 +284,23 @@ class SettingsDialog(Gtk.Window):
         self.spin_timeout.set_value(float(cfg.get("rpc_timeout_seconds", 4.0)))
         left_grid.attach(self.spin_timeout, 1, 3, 1, 1)
 
-        left_grid.attach(Gtk.Label(label="Color Theme Preset:", xalign=0), 0, 4, 1, 1)
-        self.preset_names = list(PRESET_THEMES.keys()) + ["Custom"]
-        self.dd_preset = Gtk.DropDown.new_from_strings(self.preset_names)
-        current_preset = cfg.get("theme", {}).get("preset", "Xed Cobalt")
-        if current_preset not in self.preset_names:
-            current_preset = "Xed Cobalt"
-        self.dd_preset.set_selected(self.preset_names.index(current_preset))
-        self.dd_preset.connect("notify::selected", self._on_preset_changed)
-        left_grid.attach(self.dd_preset, 1, 4, 1, 1)
-
-        left_grid.attach(Gtk.Label(label="Background Color:", xalign=0), 0, 5, 1, 1)
-        self.btn_bg = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-        self._set_btn_hex(self.btn_bg, cfg.get("theme", {}).get("bg_hex", "#001b33"))
-        self.btn_bg.connect("notify::rgba", self._on_color_picked)
-        left_grid.attach(self.btn_bg, 1, 5, 1, 1)
-
-        left_grid.attach(Gtk.Label(label="Accent Color:", xalign=0), 0, 6, 1, 1)
-        self.btn_acc = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-        self._set_btn_hex(self.btn_acc, cfg.get("theme", {}).get("accent_hex", "#00d7ff"))
-        self.btn_acc.connect("notify::rgba", self._on_color_picked)
-        left_grid.attach(self.btn_acc, 1, 6, 1, 1)
-
         ui_scale, log_pt = clamp_font_settings(
             cfg.get("ui_font_scale", DEFAULT_UI_FONT_SCALE),
             cfg.get("log_font_size", DEFAULT_LOG_FONT_SIZE),
         )
-        left_grid.attach(Gtk.Label(label="UI Font Scale (%):", xalign=0), 0, 7, 1, 1)
+        left_grid.attach(Gtk.Label(label="UI Font Scale (%):", xalign=0), 0, 4, 1, 1)
         self.spin_ui_scale = Gtk.SpinButton.new_with_range(MIN_UI_FONT_SCALE, MAX_UI_FONT_SCALE, 5)
         self.spin_ui_scale.set_value(ui_scale)
         self.spin_ui_scale.set_tooltip_text("Scale overall UI font size (80% – 200%, helpful on 4K / HiDPI displays)")
-        left_grid.attach(self.spin_ui_scale, 1, 7, 1, 1)
+        left_grid.attach(self.spin_ui_scale, 1, 4, 1, 1)
 
-        left_grid.attach(Gtk.Label(label="Event Log Font Size (pt):", xalign=0), 0, 8, 1, 1)
+        left_grid.attach(Gtk.Label(label="Event Log Font Size (pt):", xalign=0), 0, 5, 1, 1)
         self.spin_log_font = Gtk.SpinButton.new_with_range(MIN_LOG_FONT_SIZE, MAX_LOG_FONT_SIZE, 1)
         self.spin_log_font.set_value(log_pt)
         self.spin_log_font.set_tooltip_text("Monospace font size in pt for Event Log and Raw XML views (8 – 24 pt)")
-        left_grid.attach(self.spin_log_font, 1, 8, 1, 1)
+        left_grid.attach(self.spin_log_font, 1, 5, 1, 1)
 
-        right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True)
+        right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, hexpand=True)
         lbl_win = Gtk.Label(label="WINDOW & SYSTEM TRAY", xalign=0)
         lbl_win.add_css_class("section-title")
         right_box.append(lbl_win)
@@ -385,47 +395,100 @@ class SettingsDialog(Gtk.Window):
         gen_cols.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         gen_cols.append(right_box)
         gen_page.append(gen_cols)
+        notebook.append_page(gen_page, Gtk.Label(label="General"))
 
-        gen_page.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        # ── Tab 1: Themes & Appearance (dedicated spacious tab) ──────────
+        theme_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(theme_page, f"set_margin_{m}")(16)
 
-        prev_hdr = Gtk.Label(label="LIVE COLOR THEME PREVIEW", xalign=0)
-        prev_hdr.add_css_class("section-title")
-        gen_page.append(prev_hdr)
+        lbl_th = Gtk.Label(label="COLOR THEME PRESETS", xalign=0)
+        lbl_th.add_css_class("section-title")
+        theme_page.append(lbl_th)
 
-        swatch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)
+        resolved_th = resolve_theme(cfg)
+        self.preset_names = list(PRESET_THEMES.keys()) + ["Custom"]
+        current_preset = cfg.get("theme", {}).get("preset", "Xed Cobalt")
+        if current_preset not in self.preset_names:
+            current_preset = "Xed Cobalt"
+
+        swatch_grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
         self._preset_swatches = {}
         self._preset_buttons = {}
-        for p_name, p_cols in PRESET_THEMES.items():
+        for idx, (p_name, p_cols) in enumerate(PRESET_THEMES.items()):
             btn_p = Gtk.Button()
-            btn_p.add_css_class("mini-btn")
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            btn_p.add_css_class("host-card")
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             sw = Gtk.DrawingArea()
-            sw.set_content_width(34)
-            sw.set_content_height(22)
+            sw.set_content_width(40)
+            sw.set_content_height(26)
             sw.set_draw_func(
                 lambda _a, cr, w, h, pn=p_name, pc=p_cols: _draw_theme_swatch(
                     cr, w, h, pc["bg_hex"], pc["accent_hex"],
                     active=(self.preset_names[self.dd_preset.get_selected()] == pn),
+                    terminal_style=bool(pc.get("terminal_style", False)),
                 )
             )
+            lbl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
             lbl_p = Gtk.Label(label=p_name, xalign=0)
+            lbl_sub = Gtk.Label(
+                label="CRT Mono" if p_cols.get("terminal_style") else p_cols["accent_hex"].upper(),
+                xalign=0,
+            )
+            lbl_sub.add_css_class("muted")
+            lbl_box.append(lbl_p)
+            lbl_box.append(lbl_sub)
             inner.append(sw)
-            inner.append(lbl_p)
+            inner.append(lbl_box)
             btn_p.set_child(inner)
             btn_p.set_tooltip_text(f"{p_name} ({p_cols['bg_hex']} / {p_cols['accent_hex']})")
             btn_p.connect("clicked", lambda _b, pn=p_name: self._select_preset_by_name(pn))
-            swatch_row.append(btn_p)
+            swatch_grid.attach(btn_p, idx % 4, idx // 4, 1, 1)
             self._preset_swatches[p_name] = sw
             self._preset_buttons[p_name] = btn_p
-        gen_page.append(swatch_row)
+        theme_page.append(swatch_grid)
 
-        self.theme_preview = Gtk.DrawingArea(hexpand=True)
-        self.theme_preview.set_content_height(106)
+        ctrl_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        ctrl_row.add_css_class("host-card")
+        ctrl_row.append(Gtk.Label(label="Active Preset:", xalign=0))
+        self.dd_preset = Gtk.DropDown.new_from_strings(self.preset_names)
+        self.dd_preset.set_selected(self.preset_names.index(current_preset))
+        self.dd_preset.connect("notify::selected", self._on_preset_changed)
+        ctrl_row.append(self.dd_preset)
+
+        ctrl_row.append(Gtk.Label(label="Background:", xalign=0))
+        self.btn_bg = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
+        self._set_btn_hex(self.btn_bg, cfg.get("theme", {}).get("bg_hex", resolved_th["bg_hex"]))
+        self.btn_bg.connect("notify::rgba", self._on_color_picked)
+        ctrl_row.append(self.btn_bg)
+
+        ctrl_row.append(Gtk.Label(label="Accent:", xalign=0))
+        self.btn_acc = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
+        self._set_btn_hex(self.btn_acc, cfg.get("theme", {}).get("accent_hex", resolved_th["accent_hex"]))
+        self.btn_acc.connect("notify::rgba", self._on_color_picked)
+        ctrl_row.append(self.btn_acc)
+        theme_page.append(ctrl_row)
+
+        self.chk_terminal_style = Gtk.CheckButton(
+            label="Terminal / Monospace UI style (TUI-inspired sharp borders & monospace font — auto-enabled on Matrix CRT)"
+        )
+        self.chk_terminal_style.set_active(bool(resolved_th.get("terminal_style", False)))
+        self.chk_terminal_style.connect("toggled", lambda *_: self._refresh_theme_preview())
+        theme_page.append(self.chk_terminal_style)
+
+        theme_page.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        prev_hdr = Gtk.Label(label="LIVE DASHBOARD PREVIEW", xalign=0)
+        prev_hdr.add_css_class("section-title")
+        theme_page.append(prev_hdr)
+
+        self.theme_preview = Gtk.DrawingArea(hexpand=True, vexpand=True)
+        self.theme_preview.set_content_height(175)
         self.theme_preview.set_draw_func(self._draw_live_preview)
-        gen_page.append(self.theme_preview)
+        theme_page.append(self.theme_preview)
 
-        notebook.append_page(gen_page, Gtk.Label(label="General & Theme"))
+        notebook.append_page(theme_page, Gtk.Label(label="Themes"))
 
+        # ── Tab 2: Hosts ─────────────────────────────────────────────────
         hosts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         hosts_box.set_margin_top(12)
         hosts_box.set_margin_start(12)
@@ -472,6 +535,7 @@ class SettingsDialog(Gtk.Window):
         hosts_box.append(btn_add_host)
         notebook.append_page(hosts_box, Gtk.Label(label="Hosts"))
 
+        # ── Tab 3: Custom Prefixes ───────────────────────────────────────
         pfx_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         pfx_box.set_margin_top(12)
         pfx_box.set_margin_start(12)
@@ -492,6 +556,7 @@ class SettingsDialog(Gtk.Window):
         pfx_box.append(btn_add_pfx)
         notebook.append_page(pfx_box, Gtk.Label(label="Custom Prefixes"))
 
+        # ── Tab 4: Task Columns ──────────────────────────────────────────
         cols_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         for m in ("top", "bottom", "start", "end"):
             getattr(cols_box, f"set_margin_{m}")(16)
@@ -565,7 +630,9 @@ class SettingsDialog(Gtk.Window):
         preset = self.preset_names[self.dd_preset.get_selected()]
         bg_hex = self._rgba_to_hex(self.btn_bg.get_rgba())
         acc_hex = self._rgba_to_hex(self.btn_acc.get_rgba())
-        _draw_boinc_theme_preview(cr, w, h, preset, bg_hex, acc_hex)
+        text_hex = PRESET_THEMES.get(preset, {}).get("text_hex", "#f0f4f8")
+        term_style = bool(self.chk_terminal_style.get_active()) if hasattr(self, "chk_terminal_style") else False
+        _draw_boinc_theme_preview(cr, w, h, preset, bg_hex, acc_hex, text_hex=text_hex, terminal_style=term_style)
 
     def _on_preset_changed(self, *_):
         name = self.preset_names[self.dd_preset.get_selected()]
@@ -573,6 +640,8 @@ class SettingsDialog(Gtk.Window):
             self._updating_preset = True
             self._set_btn_hex(self.btn_bg, PRESET_THEMES[name]["bg_hex"])
             self._set_btn_hex(self.btn_acc, PRESET_THEMES[name]["accent_hex"])
+            if hasattr(self, "chk_terminal_style"):
+                self.chk_terminal_style.set_active(bool(PRESET_THEMES[name].get("terminal_style", False)))
             self._updating_preset = False
         self._refresh_theme_preview()
 
@@ -704,7 +773,7 @@ class SettingsDialog(Gtk.Window):
             except ValueError as exc:
                 self.lbl_hosts_err.set_label(f"⚠ {exc}")
                 self.lbl_hosts_err.set_visible(True)
-                self.notebook.set_current_page(1)
+                self.notebook.set_current_page(self._TAB_KEYS["hosts"])
                 return
 
             entry = {
@@ -751,6 +820,7 @@ class SettingsDialog(Gtk.Window):
         self.cfg["theme"]["preset"] = self.preset_names[self.dd_preset.get_selected()]
         self.cfg["theme"]["bg_hex"] = self._rgba_to_hex(self.btn_bg.get_rgba())
         self.cfg["theme"]["accent_hex"] = self._rgba_to_hex(self.btn_acc.get_rgba())
+        self.cfg["theme"]["terminal_style"] = self.chk_terminal_style.get_active()
         self.cfg["hosts"] = new_hosts
         self.cfg["custom_prefixes"] = new_prefixes
         self.cfg["task_columns"] = {k: chk.get_active() for k, chk in self.col_checks.items()}
@@ -759,4 +829,3 @@ class SettingsDialog(Gtk.Window):
         config_manager.save_config(self.cfg)
         self.on_saved(self.cfg)
         self.close()
-
